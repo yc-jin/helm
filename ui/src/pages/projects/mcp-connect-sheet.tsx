@@ -570,15 +570,18 @@ export function McpConnectSheet({
                   </div>
                 ) : null}
 
-                {skillTargets && skillTargets.length > 0 ? (
+                {(() => {
+                  const visibleSkillTargets = (skillTargets ?? []).filter(
+                    t => t.detected || t.syncedCount > 0 || t.modifiedCount > 0,
+                  );
+                  if (visibleSkillTargets.length === 0) return null;
+                  return (
                   <div className="flex flex-col gap-1.5">
                     <p className="text-micro text-muted-foreground">
                       {"仅写入各工具的 helm-* 技能子目录，不触碰其他技能；检测到本地改动时默认跳过。"}
                     </p>
                     <div className="flex flex-col divide-y divide-border/40 rounded-xl border border-border/50">
-                      {skillTargets
-                        .filter(t => t.detected || t.syncedCount > 0 || t.modifiedCount > 0)
-                        .map(target => {
+                      {visibleSkillTargets.map(target => {
                           const total = target.skills.length;
                           const syncing = busyKeys.has(`skill:${target.targetId}`);
                           const allSynced =
@@ -663,7 +666,8 @@ export function McpConnectSheet({
                         })}
                     </div>
                   </div>
-                ) : null}
+                  );
+                })()}
 
                 {cliShim ? (
                   <div className="flex flex-col gap-1.5 rounded-xl border border-border/50 bg-surface-2/60 p-2.5 dark:bg-surface-5/50">

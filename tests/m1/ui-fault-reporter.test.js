@@ -24,7 +24,8 @@ test('sanitizeFaultText redacts user paths, URL queries, bearer tokens, and secr
   const { sanitizeFaultText } = loadReporterModule();
   const raw =
     'Error at C:\\Users\\demo\\work\\helm\\app.tsx via https://api.example.com/v1?token=secret123#frag ' +
-    'with Bearer eyJhbGciOi.secret.sig and sk-proj1234567890 and ghp_abc123456789 and api_key=mysecret\n\x00';
+    'with Bearer eyJhbGciOi.secret.sig and sk-proj1234567890 and ghp_abc123456789 and api_key=mysecret ' +
+    'and {"apiKey":"jsonApiSecret","accessToken":"tok999","password":"pw 123"}\n\x00';
   const clean = sanitizeFaultText(raw, 500);
   assert.ok(!clean.includes('demo'), 'Windows user path must be redacted');
   assert.ok(!clean.includes('secret123'), 'URL query must be stripped');
@@ -33,6 +34,9 @@ test('sanitizeFaultText redacts user paths, URL queries, bearer tokens, and secr
   assert.ok(!clean.includes('sk-proj1234567890'), 'sk- key must be redacted');
   assert.ok(!clean.includes('ghp_abc123456789'), 'ghp_ token must be redacted');
   assert.ok(!clean.includes('mysecret'), 'api_key value must be redacted');
+  assert.ok(!clean.includes('jsonApiSecret'), 'JSON quoted apiKey must be redacted');
+  assert.ok(!clean.includes('tok999'), 'JSON quoted accessToken must be redacted');
+  assert.ok(!clean.includes('pw 123'), 'JSON quoted password must be redacted');
   assert.ok(!clean.includes('\x00'), 'control chars must be stripped');
   assert.ok(clean.includes('https://api.example.com/v1'), 'URL origin/path remains useful');
 });

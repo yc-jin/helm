@@ -3283,6 +3283,10 @@ pub fn run() -> Result<(), String> {
             agent_mesh_host::mesh_signals_list,
             agent_mesh_host::mesh_signals_ack,
             agent_mesh_host::mesh_report_ui_fault,
+            agent_mesh_host::mesh_comm_send,
+            agent_mesh_host::mesh_comm_dismiss_notice,
+            agent_mesh_host::mesh_comm_update_policy,
+            agent_mesh_host::mesh_comm_ack_all,
         ]))
         .on_window_event(|window, event| {
             if window.label() == MAIN {

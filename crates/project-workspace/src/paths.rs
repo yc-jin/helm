@@ -11,9 +11,12 @@ pub(super) const MAX_DIFF_BYTES: usize = 256 * 1024;
 pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub(super) fn ignored_dir(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     matches!(
-        name,
+        lower.as_str(),
         ".git"
+            | ".svn"
+            | ".hg"
             | "node_modules"
             | "target"
             | "dist"
@@ -66,7 +69,12 @@ pub fn is_sensitive_path(rel_path: &str) -> bool {
     rel_path
         .split(['/', '\\'])
         .filter(|s| !s.is_empty())
-        .any(|seg| seg == ".git" || is_sensitive_name(seg))
+        .any(|seg| {
+            seg.eq_ignore_ascii_case(".git")
+                || seg.eq_ignore_ascii_case(".svn")
+                || seg.eq_ignore_ascii_case(".hg")
+                || is_sensitive_name(seg)
+        })
 }
 
 pub fn normalize_path(target: &Path) -> String {
@@ -222,11 +230,11 @@ fn resolve_trusted_bin(bin: &str) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-struct ProcessJobGuard(windows_sys::Win32::Foundation::HANDLE);
+pub struct ProcessJobGuard(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
 impl ProcessJobGuard {
-    fn create_and_assign(child: &std::process::Child) -> Option<Self> {
+    pub fn create_and_assign(child: &std::process::Child) -> Option<Self> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::JobObjects::{
@@ -261,7 +269,7 @@ impl ProcessJobGuard {
         }
     }
 
-    fn terminate(&self) {
+    pub fn terminate(&self) {
         use windows_sys::Win32::System::JobObjects::TerminateJobObject;
         // SAFETY: `self.0` is an owned live Job Object handle.
         unsafe {

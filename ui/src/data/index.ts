@@ -37,3 +37,5 @@ export {
 } from "./governance-host";
 export type * from "./governance-host";
 export type * from "./mesh-host";
+export { agentCommStore, useAgentCommSummary } from "./agent-comm-store";
+export type { AgentCommSummaryBridge } from "./agent-comm-store";

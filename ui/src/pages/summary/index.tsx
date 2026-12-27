@@ -25,6 +25,7 @@ import {
   widgetTone,
   type ChartTone,
 } from "@ui/kit";
+import { AgentCommSummary } from "./agent-comm-summary";
 import {
   getGlobals,
   getUsageBridge,
@@ -95,9 +96,13 @@ function Frame({ title, sub, action, children }: { title: string; sub?: string; 
   );
 }
 function Lead({ figure, unit, unknown, caption }: { figure: string | null; unit?: string; unknown?: "未定价"; caption?: ReactNode }) {
+  const charLen = figure ? figure.length : 0;
+  const density = charLen >= 20 ? "xlong" : charLen >= 15 ? "long" : charLen >= 11 ? "medium" : undefined;
   return (
-    <div className="flex min-w-0 flex-col gap-1" data-summary-lead>
-      <Figure text={figure} size="md" unit={unit} unknown={unknown} />
+    <div className="flex min-w-0 max-w-full flex-col gap-1" data-summary-lead="">
+      <div className="summary-lead-val" data-figure-density={density}>
+        <Figure text={figure} size={density ? "inherit" : "md"} unit={unit} unknown={unknown} />
+      </div>
       {caption ? <span className="text-caption text-muted-foreground">{caption}</span> : null}
     </div>
   );
@@ -1781,14 +1786,15 @@ function ProjectsSummary({ active = true }: { active?: boolean }) {
   }, [active, insights]);
 
   const activeProject = projectSel.projects.find(p => p.id === projectSel.selectedId) ?? projectSel.projects[0] ?? null;
-  const activeGit = projectSel.activeGit;
-  const projectCount = Math.max(view?.projectOptions?.length ?? 0, projectSel.projects.length);
+  const activeGit = projectSel.activeGit && activeProject && projectSel.activeGit.projectId === activeProject.id ? projectSel.activeGit : null;
+  const projectCount = projectSel.projects.length || (view?.projectOptions?.length ?? 0);
   const budgets = snap.general?.budgetOverview?.budgets ?? [];
   const alerted = budgets.filter(b => b.state === "exceeded" || b.state === "possibly-exceeded").length;
   const worktrees = activeGit?.worktrees ?? [];
   const wtCount = worktrees.length || activeProject?.worktreeCount || 0;
-  const dirtyCount = activeProject?.dirtyCount ?? 0;
-  const conflictCount = activeGit?.conflicts.length ?? activeProject?.conflictCount ?? 0;
+  const liveWorktreeDirty = worktrees.reduce((sum, wt) => sum + wt.dirtyFiles.length, 0);
+  const dirtyCount = activeGit ? Math.max(liveWorktreeDirty, activeGit.changes.length) : (activeProject?.dirtyCount ?? 0);
+  const conflictCount = activeGit ? activeGit.conflicts.length : (activeProject?.conflictCount ?? 0);
 
   const projectList = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1942,12 +1948,16 @@ function ProjectsSummary({ active = true }: { active?: boolean }) {
           {projectList.length ? (
             <div className="flex flex-col gap-0.5" data-summary-projects-list>
               {projectList.slice(0, 6).map(proj => {
+                const isSelected = activeProject?.id === proj.id;
+                const rowDirty = isSelected && activeGit ? dirtyCount : proj.dirtyCount;
+                const rowConflicts = isSelected && activeGit ? conflictCount : proj.conflictCount;
+                const rowWorktrees = isSelected && activeGit ? wtCount : proj.worktreeCount;
                 const detailParts = [proj.branch ?? (proj.isGit ? "Git" : "目录")];
-                if (proj.worktreeCount > 1) detailParts.push(proj.worktreeCount + " 工作树");
-                const val = proj.conflictCount > 0
-                  ? proj.conflictCount + " 冲突"
-                  : proj.dirtyCount > 0
-                    ? proj.dirtyCount + " 变动"
+                if (rowWorktrees > 1) detailParts.push(rowWorktrees + " 工作树");
+                const val = rowConflicts > 0
+                  ? rowConflicts + " 冲突"
+                  : rowDirty > 0
+                    ? rowDirty + " 变动"
                     : "干净";
                 return (
                   <Line
@@ -1955,8 +1965,8 @@ function ProjectsSummary({ active = true }: { active?: boolean }) {
                     name={proj.name}
                     detail={detailParts.join(" · ")}
                     value={val}
-                    valueTone={proj.conflictCount > 0 || proj.dirtyCount > 0 ? "warn" : "muted"}
-                    active={activeProject?.id === proj.id}
+                    valueTone={rowConflicts > 0 || rowDirty > 0 ? "warn" : "muted"}
+                    active={isSelected}
                     onClick={() => {
                       projectNavigation.selectProject(proj.id);
                       showView("projects");
@@ -1995,7 +2005,7 @@ function ProjectsSummary({ active = true }: { active?: boolean }) {
   );
 }
 
-type SummaryBucket = "quota" | "stats" | "projects" | "sessions" | "sources";
+type SummaryBucket = "quota" | "stats" | "projects" | "projects-board" | "sessions" | "sources";
 const BUCKET_OF: Record<string, SummaryBucket> = {
   quota: "quota",
   stats: "stats",
@@ -2003,6 +2013,7 @@ const BUCKET_OF: Record<string, SummaryBucket> = {
   cost: "stats",
   logs: "stats",
   projects: "projects",
+  "projects-board": "projects-board",
   sessions: "sessions",
   sources: "sources",
 };
@@ -2010,6 +2021,7 @@ const BUCKET_PAGES: Record<SummaryBucket, (props: { active: boolean }) => ReactN
   quota: QuotaSummary,
   stats: StatsSummary,
   projects: ProjectsSummary,
+  "projects-board": AgentCommSummary,
   sessions: SessionsSummary,
   sources: SourcesSummary,
 };

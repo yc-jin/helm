@@ -489,10 +489,18 @@ export function summarizeGovernanceState(
 
   if (!latest) {
     const quickReady = tierReadinessCounts(state.doctor, "quick", state.ignoredTools);
+    const customTrusted = (state.customRules ?? []).filter(
+      r => r.trusted && r.enabled && isToolInTier(r.tier, "quick"),
+    ).length;
+    const totalReady = quickReady.ready + customTrusted;
+    const totalCount = quickReady.total + customTrusted;
     return {
       tone: "neutral",
       headline: "尚未运行代码检查",
-      subline: `已有 ${quickReady.ready}/${quickReady.total} 项快速检查就绪。`,
+      subline:
+        totalCount > 0
+          ? `已有 ${totalReady}/${totalCount} 项检查就绪${customTrusted > 0 ? `（含 ${customTrusted} 项已信任扩展规则）` : ""}。`
+          : "当前项目未检测到内置快速检查，可直接通过 Agent 接入自定义检查规则。",
       nextStep: "点「快速自检」花几秒检查当前改动。",
       topbarLabel: "待自检",
       railTail: "待自检",

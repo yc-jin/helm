@@ -198,7 +198,8 @@ fn help_json() -> Value {
             "sources": "helm --cli sources",
             "sessions": "helm --cli sessions [search|detail] [--query <q>] [--agent <id>] [--cwd <dir>] [--session <key>]",
             "health": "helm --cli health",
-            "signals": "helm --cli signals [list|all|ack] [--id <signal_id>] [--resolved true|false]"
+            "signals": "helm --cli signals [list|all|ack] [--cwd <dir>] [--project <id>] [--id <signal_id>] [--resolved true|false]",
+            "comm": "helm --cli comm [list|post|ack] [--cwd <dir>] [--project <id>] [--agent <id>] [--unread] [--title <text>] [--body <text>] [--kind sync_write|agent_reply|hot_alert] [--id <event_id>]"
         }
     })
 }
@@ -1151,34 +1152,51 @@ pub(crate) fn run_cli_args(
         "visual-gate" | "visual_gate" | "vgate" => cmd_visual_gate(usage_dir, &scheduler, &action, &flags),
         "compare" => cmd_compare(usage_dir, &scheduler, &action, &flags),
         "perf" | "perf-autopsy" => cmd_perf(usage_dir, &scheduler, &action, &flags, stdin_override),
-        "quota" => {
-            let tool = if action == "alerts" { "helm_quota_alerts" } else { "helm_quota_overview" };
-            execute_tool(usage_dir, &scheduler, tool, &json!({})).map(|v| (v, None))
-        }
-        "stats" | "usage" => {
-            let range = if action.is_empty() {
-                flags.str("range").unwrap_or("7d")
+        "quota" => match action.as_str() {
+            "" | "overview" => execute_tool(usage_dir, &scheduler, "helm_quota_overview", &json!({})).map(|v| (v, None)),
+            "alerts" => execute_tool(usage_dir, &scheduler, "helm_quota_alerts", &json!({})).map(|v| (v, None)),
+            _ => Err(format!("CLI_UNKNOWN_SUBCOMMAND:quota {action}")),
+        },
+        "stats" | "usage" => match action.as_str() {
+            "" => {
+                let range = flags.str("range").unwrap_or("7d");
+                execute_tool(usage_dir, &scheduler, "helm_usage_stats", &json!({ "range": range })).map(|v| (v, None))
+            }
+            "today" | "24h" | "7d" | "30d" | "all" => {
+                execute_tool(usage_dir, &scheduler, "helm_usage_stats", &json!({ "range": action })).map(|v| (v, None))
+            }
+            _ => Err(format!("CLI_UNKNOWN_SUBCOMMAND:{group} {action}")),
+        },
+        "sources" => {
+            if !action.is_empty() && action != "list" && action != "health" {
+                Err(format!("CLI_UNKNOWN_SUBCOMMAND:sources {action}"))
             } else {
-                action.as_str()
-            };
-            execute_tool(usage_dir, &scheduler, "helm_usage_stats", &json!({ "range": range })).map(|v| (v, None))
+                execute_tool(usage_dir, &scheduler, "helm_usage_sources_health", &json!({})).map(|v| (v, None))
+            }
         }
-        "sources" => execute_tool(usage_dir, &scheduler, "helm_usage_sources_health", &json!({})).map(|v| (v, None)),
-        "sessions" => {
-            if action == "detail" || action == "get" {
+        "sessions" => match action.as_str() {
+            "detail" | "get" => {
                 let sk = flags.str("session").or_else(|| flags.str("key")).unwrap_or("");
                 execute_tool(usage_dir, &scheduler, "helm_session_detail", &json!({ "session_key": sk })).map(|v| (v, None))
-            } else {
+            }
+            "" | "search" | "list" | "ls" => {
                 let mut obj = Map::new();
                 if let Some(q) = flags.str("query") { obj.insert("query".to_owned(), json!(q)); }
                 if let Some(a) = flags.str("agent") { obj.insert("agent".to_owned(), json!(a)); }
                 if let Some(c) = flags.str("cwd") { obj.insert("cwd".to_owned(), json!(c)); }
                 execute_tool(usage_dir, &scheduler, "helm_sessions_search", &Value::Object(obj)).map(|v| (v, None))
             }
+            _ => Err(format!("CLI_UNKNOWN_SUBCOMMAND:sessions {action}")),
+        },
+        "health" => {
+            if !action.is_empty() && action != "status" && action != "live" {
+                Err(format!("CLI_UNKNOWN_SUBCOMMAND:health {action}"))
+            } else {
+                execute_tool(usage_dir, &scheduler, "helm_app_health", &json!({})).map(|v| (v, None))
+            }
         }
-        "health" => execute_tool(usage_dir, &scheduler, "helm_app_health", &json!({})).map(|v| (v, None)),
-        "signals" => {
-            if action == "ack" {
+        "signals" => match action.as_str() {
+            "ack" => {
                 let id = flags.str("id").unwrap_or("");
                 let mut args = json!({ "signal_id": id, "acked": true });
                 if let Some(res_str) = flags.str("resolved") {
@@ -1186,10 +1204,40 @@ pub(crate) fn run_cli_args(
                     args["resolved"] = json!(resolved);
                 }
                 execute_tool(usage_dir, &scheduler, "helm_signals_ack", &args).map(|v| (v, None))
-            } else {
-                execute_tool(usage_dir, &scheduler, "helm_signals_list", &json!({ "include_resolved": action == "all" })).map(|v| (v, None))
             }
-        }
+            "" | "list" | "ls" | "all" => {
+                let mut obj = Map::new();
+                merge_scope_flags(&mut obj, &flags);
+                obj.insert("include_resolved".to_owned(), json!(action == "all"));
+                execute_tool(usage_dir, &scheduler, "helm_signals_list", &Value::Object(obj)).map(|v| (v, None))
+            }
+            _ => Err(format!("CLI_UNKNOWN_SUBCOMMAND:signals {action}")),
+        },
+        "comm" => match action.as_str() {
+            "post" => {
+                let mut obj = Map::new();
+                merge_scope_flags(&mut obj, &flags);
+                if let Some(a) = flags.str("agent") { obj.insert("agent".to_owned(), json!(a)); }
+                if let Some(t) = flags.str("title") { obj.insert("title".to_owned(), json!(t)); }
+                if let Some(b) = flags.str("body") { obj.insert("body".to_owned(), json!(b)); }
+                if let Some(k) = flags.str("kind") { obj.insert("kind".to_owned(), json!(k)); }
+                execute_tool(usage_dir, &scheduler, "helm_comm_post", &Value::Object(obj)).map(|v| (v, None))
+            }
+            "ack" => {
+                let mut obj = Map::new();
+                if let Some(a) = flags.str("agent") { obj.insert("agent".to_owned(), json!(a)); }
+                if let Some(id) = flags.str("id") { obj.insert("event_ids".to_owned(), json!([id])); }
+                execute_tool(usage_dir, &scheduler, "helm_comm_ack", &Value::Object(obj)).map(|v| (v, None))
+            }
+            "" | "list" | "ls" => {
+                let mut obj = Map::new();
+                merge_scope_flags(&mut obj, &flags);
+                if let Some(a) = flags.str("agent") { obj.insert("agent".to_owned(), json!(a)); }
+                if flags.flag("unread") { obj.insert("unread_only".to_owned(), json!(true)); }
+                execute_tool(usage_dir, &scheduler, "helm_comm_list", &Value::Object(obj)).map(|v| (v, None))
+            }
+            _ => Err(format!("CLI_UNKNOWN_SUBCOMMAND:comm {action}")),
+        },
         _ => Err(format!("CLI_UNKNOWN_GROUP:{group}")),
     };
 
@@ -1484,5 +1532,43 @@ mod tests {
         assert_ne!(code, 0);
         assert!(out.is_empty());
         assert!(err.contains("CLI_UNKNOWN_GROUP"));
+
+        // 6. help_json includes comm; comm post/list with --cwd; unknown subcommands rejected strictly
+        let (code, help_out, _) = run_cli_args(&usage, &vec_s(&["help"]), None);
+        assert_eq!(code, 0);
+        assert!(serde_json::from_str::<Value>(&help_out).unwrap()["groups"]["comm"].is_string());
+
+        let (code, post_out, post_err) = run_cli_args(
+            &usage,
+            &vec_s(&[
+                "comm", "post", "--cwd", &repo_str, "--agent", "codex",
+                "--title", "CLI 留言", "--body", "通过 CLI 带 cwd 写入",
+            ]),
+            None,
+        );
+        assert_eq!(code, 0, "stderr={post_err}");
+        let posted: Value = serde_json::from_str(&post_out).unwrap();
+        assert!(posted["event"]["projectId"].as_str().is_some());
+
+        let (code, list_out, list_err) = run_cli_args(
+            &usage,
+            &vec_s(&["comm", "list", "--cwd", &repo_str, "--agent", "codex"]),
+            None,
+        );
+        assert_eq!(code, 0, "stderr={list_err}");
+        assert!(list_out.contains("CLI 留言"));
+
+        for bad in [
+            vec_s(&["comm", "typo"]),
+            vec_s(&["quota", "typo"]),
+            vec_s(&["sessions", "typo"]),
+            vec_s(&["signals", "typo"]),
+            vec_s(&["stats", "typo"]),
+        ] {
+            let (c, o, e) = run_cli_args(&usage, &bad, None);
+            assert_ne!(c, 0, "expected unknown subcommand error for {:?}", bad);
+            assert!(o.is_empty());
+            assert!(e.contains("CLI_UNKNOWN_SUBCOMMAND"), "stderr={e}");
+        }
     }
 }

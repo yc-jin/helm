@@ -1,66 +1,62 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconActivity,
-  IconAlertCircle,
-  IconArrowRight,
+  IconAlertTriangle,
   IconBook,
-  IconChecks,
-  IconCopy,
-  IconExternalLink,
+  IconCheck,
+  IconChevronDown,
+  IconCircleDot,
+  IconDots,
   IconEyeCheck,
-  IconFolder,
-  IconGitBranch,
-  IconGitCommit,
-  IconGitFork,
-  IconGitPullRequest,
-  IconPalette,
+  IconLayoutGrid,
   IconPlugConnected,
   IconPlus,
   IconRefresh,
   IconSend,
-  IconShieldCheck,
   IconSparkles,
-  IconTerminal2,
 } from "@tabler/icons-react";
 import {
-  AgentAvatarStack,
-  AgentConcentricSpinner,
-  AgentHeatProgress,
   AgentMark,
+  Appear,
   Button,
-  DeclarativeSurfaceRenderer,
+  Disclosure,
+  DockMorph,
   EmptyState,
-  HairlineRow,
   IconButton,
-  InlineConfirmAction,
+  Marquee,
   Menu,
-  OpenWithMenu,
+  PositionRail,
+  PresenceItem,
+  PresenceList,
   Segmented,
-  SplitPane,
-  TreeChevron,
+  SideRow,
+  TextArea,
   toast,
-  type TaskAgentChip,
+  type RailMark,
 } from "@ui/kit";
+import { isComposing } from "@ui/kit/ime";
+import { useKitMotion } from "@ui/kit/motion-mode";
 import {
+  agentCommStore,
   getProjectBridge,
   type ActionBoardSnapshot,
+  type AgentMcpStatus,
+  type CommActionLink,
+  type CommPolicyPatch,
+  type CommSnapshot,
+  type DeliveryMode,
   type DerivedWorktreeSeat,
   type MeshSnapshot,
+  type PendingNotice,
   type ProjectEntry,
+  type ProjectGovernanceState,
   type ProjectTab,
-  type ResolvedCustomView,
   type ReviewProfile,
   type ReviewSession,
-  type WorkspaceItem,
+  type StorageScanResult,
 } from "@ui/data";
-import { copyPlainText, formatRunWhen } from "./governance-panels";
-import { AgentSurfaceSlot, filterWorkspaceItems } from "./agent-surface-slot";
-import { ContextHealthStrip } from "./context-health-strip";
-import {
-  BUILD_CUSTOM_VIEW_PROMPT,
-  CustomViewIcon,
-  CustomViewPanel,
-} from "./custom-view-panel";
+import { AgentSurfaceSlot } from "./agent-surface-slot";
+import { CustomViewIcon, CustomViewPanel } from "./custom-view-panel";
 import { HandoffBundleSheet, SessionBloatSheet } from "./handoff-drawer";
 import { LessonsPanel } from "./lessons-panel";
 import { ExperienceComparePanel } from "./experience-compare-panel";
@@ -68,125 +64,72 @@ import { PerfAutopsyPanel } from "./perf-autopsy-panel";
 import type { TimelineSheetTarget } from "./timeline-sheet";
 import type { GitSubView } from "./git-tab";
 
-type FleetFilter = "all" | "attention" | "active" | "collab";
-type ItemFilter = "all" | "decision" | "plan_todo" | "finding" | "consensus";
-type HubSelection =
-  | { kind: "overview" }
-  | { kind: "seat"; key: string }
-  | { kind: "view"; id: string }
+type LeftNavSelection =
+  | { kind: "feed"; scope: "all" | "pending" | "sync" }
+  | { kind: "agent"; agent: string }
+  | { kind: "views"; viewId?: string | null }
   | { kind: "compare" }
   | { kind: "perf" }
   | { kind: "lessons" };
 
-const TERMINAL_AGENTS = [
-  { id: "claude", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "opencode", label: "OpenCode" },
-  { id: "gemini", label: "Gemini CLI" },
-  { id: "qoder", label: "Qoder" },
-  { id: "qwen", label: "Qwen Code" },
-];
+type CenterMode = "feed" | "pending" | "workspace";
 
-function isCancellableReview(status: ReviewSession["status"]): boolean {
-  return (
-    status === "waiting_for_agent" ||
-    status === "open" ||
-    status === "in_progress" ||
-    status === "awaiting_fix" ||
-    status === "awaiting_reverify" ||
-    status === "escalated"
+const CONTEXT_TAG_OPTIONS = ["代码检查", "空间发现", "错题本", "额度"] as const;
+
+function formatClock(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatShortAge(iso?: string | null): string {
+  if (!iso) return "";
+  const mins = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
+  if (!Number.isFinite(mins) || mins < 1) return "刚刚";
+  if (mins < 60) return `${mins}分前`;
+  if (mins < 1440) return `${Math.floor(mins / 60)}时前`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
+}
+
+function prettyJson(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return "{}";
+  }
+}
+
+function isAgentEligibleForScope(ag: AgentMcpStatus, hasScopedProject: boolean): boolean {
+  return hasScopedProject || ag.scope !== "project";
+}
+
+function defaultChannelForAgents(agents: AgentMcpStatus[], hasScopedProject: boolean): string | null {
+  const eligible = agents.filter(a => isAgentEligibleForScope(a, hasScopedProject));
+  const connected = eligible.find(
+    a => a.mcpConnected && a.health !== "stale_path" && a.health !== "shadow_config",
   );
+  if (connected) return connected.agent;
+  const installed = eligible.find(a => a.installed);
+  return installed?.agent ?? eligible[0]?.agent ?? agents[0]?.agent ?? null;
 }
 
-function seatKey(seat: DerivedWorktreeSeat): string {
-  return `${seat.projectId}:${seat.worktreeId}`;
-}
-
-function seatTone(seat: DerivedWorktreeSeat): "err" | "warn" | "ok" | "work" | "idle" {
-  if (seat.status === "idle") return "idle";
-  if (seat.status === "needs_you") return "err";
-  if (seat.status === "in_review") return "warn";
-  if (seat.status === "ready" || seat.status === "merged_cleanup") return "ok";
-  return "work";
-}
-
-function seatProgress(seat: DerivedWorktreeSeat): number {
-  if (seat.status === "ready" || seat.status === "merged_cleanup") return 100;
-  if (seat.status === "in_review") return 78;
-  if (seat.status === "needs_you") {
-    if (seat.prNumber) return 62;
-    return seat.dirtyCount > 0 ? 48 : 34;
+function channelDisplayStatus(
+  ag: AgentMcpStatus,
+  lastActiveAt?: string | null,
+  hasScopedProject = true,
+): { label: string; tone: "ok" | "warn" | "muted"; dot: boolean } {
+  if (!isAgentEligibleForScope(ag, hasScopedProject)) {
+    return { label: "需选项目", tone: "muted", dot: false };
   }
-  if (seat.status === "working") {
-    return seat.dirtyCount > 0 ? Math.min(72, 28 + Math.min(seat.dirtyCount, 10) * 4) : 22;
+  if (ag.health === "stale_path" || ag.health === "shadow_config") {
+    return { label: "异常", tone: "warn", dot: false };
   }
-  return 0;
-}
-
-function seatAgents(seat: DerivedWorktreeSeat): TaskAgentChip[] {
-  const ids = seat.activeAgents?.length
-    ? seat.activeAgents
-    : seat.primaryAgent
-      ? [seat.primaryAgent]
-      : [];
-  return [...new Set(ids)].map(id => ({
-    id,
-    agent: id,
-    label: id.charAt(0).toUpperCase() + id.slice(1),
-  }));
-}
-
-function compactTokens(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "";
-  if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
-  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
-  if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`;
-  return String(Math.round(value));
-}
-
-function seatStages(seat: DerivedWorktreeSeat) {
-  const isNeedsYou = seat.status === "needs_you";
-  const isReview = seat.status === "in_review";
-  const isReady = seat.status === "ready" || seat.status === "merged_cleanup";
-  const isWorking = seat.status === "working";
-  const isIdle = seat.status === "idle";
-  return [
-    {
-      id: "wt",
-      label: seat.isMain ? "主工作树" : "隔离工作树",
-      detail: seat.branch || seat.worktreeName,
-      state: "done" as const,
-    },
-    {
-      id: "edit",
-      label: "工作区改动",
-      detail: seat.dirtyCount > 0 ? `${seat.dirtyCount} 处未提交` : isIdle ? "工作区干净" : "已提交",
-      state: isWorking ? ("active" as const) : isIdle ? ("idle" as const) : ("done" as const),
-    },
-    {
-      id: "gate",
-      label: "门禁与冲突",
-      detail:
-        seat.conflictCount > 0
-          ? `${seat.conflictCount} 处冲突`
-          : seat.governanceTripped
-            ? "连续失败熔断"
-            : isNeedsYou
-              ? seat.statusLabel
-              : "通过",
-      state: isNeedsYou
-        ? ("error" as const)
-        : isReview || isReady
-          ? ("done" as const)
-          : ("idle" as const),
-    },
-    {
-      id: "pr",
-      label: "评审与合并",
-      detail: seat.prNumber ? `PR #${seat.prNumber}` : isReady ? "可合并" : "待提交",
-      state: isReady ? ("done" as const) : isReview ? ("active" as const) : ("idle" as const),
-    },
-  ];
+  if (ag.mcpConnected) {
+    const age = formatShortAge(lastActiveAt);
+    return { label: age || "在线", tone: "ok", dot: true };
+  }
+  return { label: "", tone: "muted", dot: false };
 }
 
 export function AgentBoard({
@@ -197,8 +140,11 @@ export function AgentBoard({
   meshLoading,
   boardSnapshot,
   boardLoading,
+  governance = null,
+  storage = null,
   query,
   onRefreshMesh,
+  onCommUpdated,
   onOpenConnect,
   onOpenLibrary,
   onOpenStylePanel,
@@ -211,6 +157,7 @@ export function AgentBoard({
   onInspectReview,
   onNavigateStorage,
   onNavigateGovernance,
+  onNavigateWorkbench,
   onNavigatePage,
   onRunGovernanceTier,
   onOpenFile,
@@ -224,8 +171,11 @@ export function AgentBoard({
   meshLoading: boolean;
   boardSnapshot: ActionBoardSnapshot | null;
   boardLoading: boolean;
+  governance?: ProjectGovernanceState | null;
+  storage?: StorageScanResult | null;
   query: string;
   onRefreshMesh: () => Promise<void> | void;
+  onCommUpdated?: (comm: CommSnapshot) => void;
   onOpenConnect: () => void;
   onOpenLibrary: () => void;
   onOpenStylePanel: () => void;
@@ -238,6 +188,7 @@ export function AgentBoard({
   onInspectReview?: (session: ReviewSession) => void;
   onNavigateStorage: () => void;
   onNavigateGovernance: () => void;
+  onNavigateWorkbench?: () => void;
   onNavigatePage?: (page: string) => void;
   onRunGovernanceTier?: (tier: "quick" | "pre_commit" | "full") => void;
   onOpenFile?: (
@@ -250,23 +201,54 @@ export function AgentBoard({
   onOpenFolder?: (projectId: string, worktreeId: string | null) => void;
   onOpenUrl?: (url: string) => void;
 }) {
+  void boardSnapshot;
+  void boardLoading;
+  void onOpenSeat;
+  void onOpenSeatTab;
+  void onOpenTimeline;
+  void onCopySeatHandoff;
+  void onOpenCreateWorktree;
+  void onStartReview;
+  void onInspectReview;
+  void onOpenFolder;
+  void onOpenUrl;
+
   const bridge = getProjectBridge();
-  const [fleetFilter, setFleetFilter] = useState<FleetFilter>("all");
-  const [itemFilter, setItemFilter] = useState<ItemFilter>("all");
-  const [showClosed, setShowClosed] = useState(false);
-  const [showIdle, setShowIdle] = useState(false);
-  const [selection, setSelection] = useState<HubSelection>(() =>
-    openCompareSeq > 0 ? { kind: "compare" } : { kind: "overview" },
-  );
-  useEffect(() => {
-    if (openCompareSeq > 0) {
-      setSelection({ kind: "compare" });
-    }
-  }, [openCompareSeq]);
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [launchingAgent, setLaunchingAgent] = useState<string | null>(null);
-  const [importingTplId, setImportingTplId] = useState<string | null>(null);
-  const [activityOpen, setActivityOpen] = useState(false);
+  const { full } = useKitMotion();
+  const hasScopedProject = Boolean(project);
+  const actionProject = project ?? projects[0] ?? null;
+  const agents = meshSnapshot?.agents ?? [];
+  const comm = meshSnapshot?.comm ?? null;
+
+  const [nav, setNav] = useState<LeftNavSelection>(() => {
+    if (openCompareSeq > 0) return { kind: "compare" };
+    const first = defaultChannelForAgents(agents, hasScopedProject);
+    return first ? { kind: "agent", agent: first } : { kind: "feed", scope: "all" };
+  });
+  const [centerMode, setCenterMode] = useState<CenterMode>("feed");
+  const [showAllCli, setShowAllCli] = useState(false);
+  const [showAllEditor, setShowAllEditor] = useState(false);
+
+  // Inline pending notice edit state (borderless in-place @ui/kit TextArea)
+  const [editingNoticeId, setEditingNoticeId] = useState<string | null>(null);
+  const [editingNoticeBody, setEditingNoticeBody] = useState("");
+  const [editingNoticeDelivery, setEditingNoticeDelivery] = useState<DeliveryMode>("inbox");
+  const [busyNoticeIds, setBusyNoticeIds] = useState<Set<string>>(() => new Set());
+  const sendingNoticeRef = useRef<Set<string>>(new Set());
+
+  // Bottom spatial-continuity manual notice dock
+  const [dockOpen, setDockOpen] = useState(false);
+  const [dockDelivery, setDockDelivery] = useState<DeliveryMode>("inbox");
+  const [dockText, setDockText] = useState("");
+  const [dockTags, setDockTags] = useState<string[]>(["代码检查", "空间发现", "错题本"]);
+  const [dockSending, setDockSending] = useState(false);
+  const dockSendingRef = useRef(false);
+
+  // PositionRail active tracking (updated by both rail clicks and stream scroll)
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [activeRailKey, setActiveRailKey] = useState<string | null>(null);
+
+  // Drawers preserved losslessly
   const [bloatSessionKey, setBloatSessionKey] = useState<string | null>(null);
   const [handoffTarget, setHandoffTarget] = useState<{
     projectId: string | null;
@@ -276,839 +258,859 @@ export function AgentBoard({
     sessionTitle?: string | null;
   } | null>(null);
 
-  const activeProject = project ?? projects[0] ?? null;
-  const agents = meshSnapshot?.agents ?? [];
-  const connectedAgents = useMemo(
-    () =>
-      agents.filter(
-        a => a.mcpConnected && a.health !== "stale_path" && a.health !== "shadow_config",
-      ),
-    [agents],
+  // Select default connected channel once agents arrive on first mount
+  const initializedAgentRef = useRef(false);
+  useEffect(() => {
+    if (initializedAgentRef.current || agents.length === 0) return;
+    initializedAgentRef.current = true;
+    if (openCompareSeq > 0) return;
+    const first = defaultChannelForAgents(agents, hasScopedProject);
+    if (first) setNav({ kind: "agent", agent: first });
+  }, [agents, openCompareSeq, hasScopedProject]);
+
+  useEffect(() => {
+    if (openCompareSeq > 0) {
+      setNav({ kind: "compare" });
+    }
+  }, [openCompareSeq]);
+
+  // Data-driven CLI vs Editor channels (zero hardcoding!)
+  const { cliChannels, editorChannels, connectedAgents } = useMemo(() => {
+    const sortByRelevance = (list: AgentMcpStatus[]) =>
+      [...list].sort((a, b) => {
+        const rank = (x: AgentMcpStatus) => {
+          if (!isAgentEligibleForScope(x, hasScopedProject)) return 2.5;
+          if (x.mcpConnected && x.health === "connected") return 0;
+          if (x.health === "stale_path" || x.health === "shadow_config") return 1;
+          return x.installed ? 2 : 3;
+        };
+        return rank(a) - rank(b);
+      });
+    const cli = sortByRelevance(agents.filter(a => a.channelKind === "cli"));
+    const editor = sortByRelevance(agents.filter(a => a.channelKind !== "cli"));
+    const connected = agents.filter(
+      a =>
+        isAgentEligibleForScope(a, hasScopedProject) &&
+        a.mcpConnected &&
+        a.health !== "stale_path" &&
+        a.health !== "shadow_config",
+    );
+    return { cliChannels: cli, editorChannels: editor, connectedAgents: connected };
+  }, [agents, hasScopedProject]);
+
+  const baseCliCount = Math.max(3, cliChannels.filter(a => a.installed || a.mcpConnected).length);
+  const baseEditorCount = Math.max(3, editorChannels.filter(a => a.installed || a.mcpConnected).length);
+  const visibleCli = showAllCli ? cliChannels : cliChannels.slice(0, baseCliCount);
+  const visibleEditor = showAllEditor ? editorChannels : editorChannels.slice(0, baseEditorCount);
+
+  const selectedAgentId = nav.kind === "agent" ? nav.agent : null;
+  const selectedAgentObj = useMemo(
+    () => (selectedAgentId ? agents.find(a => a.agent === selectedAgentId) ?? null : null),
+    [agents, selectedAgentId],
   );
-  const repairCount = useMemo(
-    () => agents.filter(a => a.health === "stale_path" || a.health === "shadow_config").length,
-    [agents],
+  const targetNoticeAgent = useMemo(() => {
+    if (selectedAgentObj) return selectedAgentObj;
+    const fallbackId = defaultChannelForAgents(agents, hasScopedProject);
+    return agents.find(a => a.agent === fallbackId) ?? null;
+  }, [selectedAgentObj, agents, hasScopedProject]);
+  const targetCanCliTrigger = Boolean(targetNoticeAgent?.cliAvailable);
+
+  // Clear draft text when switching target agent so messages never go to the wrong channel by mistake
+  const prevTargetAgentRef = useRef<string | null>(targetNoticeAgent?.agent ?? null);
+  useEffect(() => {
+    const nextId = targetNoticeAgent?.agent ?? null;
+    if (prevTargetAgentRef.current && nextId && prevTargetAgentRef.current !== nextId) {
+      setDockText("");
+      setEditingNoticeId(null);
+    }
+    prevTargetAgentRef.current = nextId;
+  }, [targetNoticeAgent?.agent]);
+
+  useEffect(() => {
+    if (!targetCanCliTrigger && dockDelivery === "cli_trigger") {
+      setDockDelivery("inbox");
+    }
+  }, [targetCanCliTrigger, dockDelivery]);
+
+  // Scroll inline notice editor into view when opened so actions stay 100% visible
+  useEffect(() => {
+    if (!editingNoticeId || !scrollRef.current) return;
+    const el = scrollRef.current.querySelector<HTMLElement>(
+      `[data-pending-notice="${CSS.escape(editingNoticeId)}"]`,
+    );
+    el?.scrollIntoView({ behavior: full ? "smooth" : "auto", block: "nearest" });
+  }, [editingNoticeId, full]);
+
+  const handleUpdatePolicy = useCallback(
+    async (patch: CommPolicyPatch) => {
+      if (!bridge?.meshCommUpdatePolicy) return;
+      try {
+        const res = await bridge.meshCommUpdatePolicy(patch, project?.id ?? null);
+        if (res.ok) {
+          onCommUpdated?.(res.comm);
+        } else {
+          toast.show("同步策略更新失败，请重试", { tone: "warn" });
+        }
+      } catch {
+        toast.show("同步策略更新异常，请重试", { tone: "warn" });
+      }
+    },
+    [bridge, project?.id, onCommUpdated],
   );
-  const connectedChips: TaskAgentChip[] = useMemo(
-    () => connectedAgents.map(a => ({ id: a.agent, agent: a.agent, label: a.label })),
-    [connectedAgents],
+
+  const handleRepairAgent = useCallback(
+    async (ag: AgentMcpStatus) => {
+      if (!bridge?.meshConnectMcp || (ag.scope === "project" && !project)) {
+        onOpenConnect();
+        return;
+      }
+      try {
+        const res = await bridge.meshConnectMcp(ag.agent, true, project?.id ?? null);
+        if (res.ok) {
+          toast.show(`已修复 ${ag.label} 连接配置`);
+          await onRefreshMesh();
+        } else {
+          onOpenConnect();
+        }
+      } catch {
+        toast.show(`修复 ${ag.label} 连接失败，请在连接管理中重试`, { tone: "warn" });
+        onOpenConnect();
+      }
+    },
+    [bridge, project, onOpenConnect, onRefreshMesh],
   );
+
+  // Publish live state & actions into the unified shell right summary panel (#summaryPanel)
+  useEffect(() => {
+    agentCommStore.publish({
+      project,
+      projects,
+      selectedAgent: selectedAgentId,
+      meshSnapshot,
+      commSnapshot: comm,
+      governance,
+      storage,
+      loading: meshLoading,
+      onSelectAgent: agentId => {
+        if (agentId) {
+          setNav({ kind: "agent", agent: agentId });
+          setCenterMode("feed");
+        } else {
+          setNav({ kind: "feed", scope: "all" });
+          setCenterMode("feed");
+        }
+      },
+      onSelectPending: () => {
+        setNav({ kind: "feed", scope: "pending" });
+        setCenterMode("pending");
+      },
+      onRefresh: () => {
+        void onRefreshMesh();
+      },
+      onOpenConnect,
+      onOpenHandoff: () =>
+        setHandoffTarget({
+          projectId: actionProject?.id ?? null,
+          projectName: actionProject?.name ?? null,
+        }),
+      onNavigateGovernance,
+      onNavigateStorage,
+      onNavigateWorkbench: () => {
+        if (onNavigateWorkbench) onNavigateWorkbench();
+        else onNavigateGovernance();
+      },
+      onUpdatePolicy: handleUpdatePolicy,
+      onRepairAgent: ag => void handleRepairAgent(ag),
+    });
+  }, [
+    project,
+    actionProject,
+    projects,
+    selectedAgentId,
+    meshSnapshot,
+    comm,
+    governance,
+    storage,
+    meshLoading,
+    onRefreshMesh,
+    onOpenConnect,
+    onNavigateGovernance,
+    onNavigateStorage,
+    onNavigateWorkbench,
+    handleUpdatePolicy,
+    handleRepairAgent,
+  ]);
 
   const needle = query.trim().toLowerCase();
 
-  const matchSeat = (s: DerivedWorktreeSeat) =>
-    !needle ||
-    s.projectName.toLowerCase().includes(needle) ||
-    (s.branch ?? "").toLowerCase().includes(needle) ||
-    (s.taskTitle ?? "").toLowerCase().includes(needle) ||
-    s.worktreeName.toLowerCase().includes(needle) ||
-    s.statusLabel.toLowerCase().includes(needle) ||
-    (s.prNumber ? String(s.prNumber).includes(needle) : false);
-
-  const needsYouSeats = useMemo(
-    () => (boardSnapshot?.lanes.needsYou ?? []).filter(matchSeat),
-    [boardSnapshot?.lanes.needsYou, needle],
-  );
-  const workingSeats = useMemo(
-    () => (boardSnapshot?.lanes.working ?? []).filter(matchSeat),
-    [boardSnapshot?.lanes.working, needle],
-  );
-  const inReviewSeats = useMemo(
-    () => (boardSnapshot?.lanes.inReview ?? []).filter(matchSeat),
-    [boardSnapshot?.lanes.inReview, needle],
-  );
-  const readySeats = useMemo(
-    () => (boardSnapshot?.lanes.ready ?? []).filter(matchSeat),
-    [boardSnapshot?.lanes.ready, needle],
-  );
-  const idleSeats = useMemo(
-    () => (boardSnapshot?.idleSeats ?? []).filter(matchSeat),
-    [boardSnapshot?.idleSeats, needle],
-  );
-
-  const activeFleetSeats = useMemo(
-    () => [...workingSeats, ...inReviewSeats, ...readySeats],
-    [workingSeats, inReviewSeats, readySeats],
-  );
-  const allSeats = useMemo(
-    () => [...needsYouSeats, ...activeFleetSeats, ...idleSeats],
-    [needsYouSeats, activeFleetSeats, idleSeats],
-  );
-
-  const workspaceItems: WorkspaceItem[] = useMemo(() => {
-    const raw = meshSnapshot?.workspaceItems ?? [];
-    if (!needle) return raw;
-    return raw.filter(
-      it =>
-        it.title.toLowerCase().includes(needle) ||
-        (it.summary ?? "").toLowerCase().includes(needle) ||
-        (it.projectName ?? "").toLowerCase().includes(needle) ||
-        it.sourceAgent.toLowerCase().includes(needle) ||
-        it.tags.some(t => t.toLowerCase().includes(needle)),
-    );
-  }, [meshSnapshot?.workspaceItems, needle]);
-
-  const boardItems = useMemo(
-    () =>
-      filterWorkspaceItems(workspaceItems, {
-        page: "projects.board",
-        projectId: project?.id ?? null,
-        showClosed: true,
-        includeFallbackUnmounted: true,
-      }),
-    [workspaceItems, project?.id],
-  );
-
-  const openBoardItems = useMemo(
-    () =>
-      filterWorkspaceItems(workspaceItems, {
-        page: "projects.board",
-        projectId: project?.id ?? null,
-        showClosed: false,
-        includeFallbackUnmounted: true,
-      }),
-    [workspaceItems, project?.id],
-  );
-
-  const pendingDecisions = useMemo(
-    () => openBoardItems.filter(i => i.kind === "decision" && i.status === "pending_human"),
-    [openBoardItems],
-  );
-
-  const activeReviews: ReviewSession[] = useMemo(
-    () =>
-      (meshSnapshot?.sessions ?? []).filter(s => {
-        if (project && s.projectId !== project.id) return false;
-        return isCancellableReview(s.status);
-      }),
-    [meshSnapshot?.sessions, project],
-  );
-
-  const visibleBoardItems = useMemo(
-    () =>
-      filterWorkspaceItems(workspaceItems, {
-        page: "projects.board",
-        projectId: project?.id ?? null,
-        filterKind: itemFilter,
-        showClosed,
-        includeFallbackUnmounted: true,
-      }),
-    [workspaceItems, project?.id, itemFilter, showClosed],
-  );
-
-  const activities = useMemo(() => {
-    const raw = meshSnapshot?.activities ?? [];
-    if (!project?.id) return raw;
-    return raw.filter(a => !a.projectId || a.projectId === project.id);
-  }, [meshSnapshot?.activities, project?.id]);
-
-  const selectedSeat: DerivedWorktreeSeat | null = useMemo(() => {
-    if (selection.kind !== "seat") return null;
-    return allSeats.find(s => seatKey(s) === selection.key) ?? null;
-  }, [selection, allSeats]);
-
-  const customViews: ResolvedCustomView[] = useMemo(() => {
-    const raw = meshSnapshot?.customViews ?? [];
-    if (!needle) return raw;
-    return raw.filter(
-      item =>
-        item.view.title.toLowerCase().includes(needle) ||
-        (item.view.description ?? "").toLowerCase().includes(needle) ||
-        item.view.sourceAgent.toLowerCase().includes(needle),
-    );
-  }, [meshSnapshot?.customViews, needle]);
-
-  const projectViewTemplates = useMemo(
-    () => meshSnapshot?.projectViewTemplates ?? [],
-    [meshSnapshot?.projectViewTemplates],
-  );
-
-  const selectedCustomView: ResolvedCustomView | null = useMemo(() => {
-    if (selection.kind !== "view") return null;
-    return customViews.find(v => v.view.id === selection.id) ?? null;
-  }, [selection, customViews]);
-
-  const lessons = useMemo(() => meshSnapshot?.lessons ?? [], [meshSnapshot?.lessons]);
-  const compareSessions = useMemo(
-    () => meshSnapshot?.compareSessions ?? [],
-    [meshSnapshot?.compareSessions],
-  );
+  const allEvents = comm?.events ?? [];
+  const allPending = comm?.pendingNotices ?? [];
+  const customViews = meshSnapshot?.customViews ?? [];
+  const lessons = meshSnapshot?.lessons ?? [];
+  const compareSessions = meshSnapshot?.compareSessions ?? [];
+  const perfRuns = meshSnapshot?.perfRuns ?? [];
+  const perfEvidenceCards = meshSnapshot?.perfEvidenceCards ?? [];
+  const workspaceItems = meshSnapshot?.workspaceItems ?? [];
   const visualGatePolicy = meshSnapshot?.visualGatePolicy ?? null;
-  const visualGateRules = useMemo(
-    () => meshSnapshot?.visualGateRules ?? [],
-    [meshSnapshot?.visualGateRules],
-  );
-  const perfRuns = useMemo(() => meshSnapshot?.perfRuns ?? [], [meshSnapshot?.perfRuns]);
-  const perfEvidenceCards = useMemo(
-    () => meshSnapshot?.perfEvidenceCards ?? [],
-    [meshSnapshot?.perfEvidenceCards],
-  );
-  const scopedPerfCards = useMemo(
-    () =>
-      activeProject
-        ? perfEvidenceCards.filter(c => c.projectId === activeProject.id)
-        : perfEvidenceCards,
-    [perfEvidenceCards, activeProject],
-  );
-  const regressedPerfCount = useMemo(
-    () => scopedPerfCards.filter(c => c.verdict === "regressed").length,
-    [scopedPerfCards],
-  );
-  const contextHealth = meshSnapshot?.contextHealth ?? null;
+  const visualGateRules = meshSnapshot?.visualGateRules ?? [];
 
-  const handleImportTemplate = async (templateId: string) => {
-    if (!bridge?.meshViewImportTemplate || !activeProject) return;
-    setImportingTplId(templateId);
-    try {
-      const res = await bridge.meshViewImportTemplate(activeProject.id, templateId);
-      if (res.ok) {
-        toast.show(`已导入工作面「${res.resolved.view.title}」`);
-        setSelection({ kind: "view", id: res.resolved.view.id });
-        await onRefreshMesh();
-      } else {
-        toast.show("导入模板失败，请检查 .helm/views.json", { tone: "warn" });
+  const matchesNeedle = useCallback(
+    (parts: (string | null | undefined)[]) =>
+      !needle || parts.some(p => (p ?? "").toLowerCase().includes(needle)),
+    [needle],
+  );
+
+  // Scoped events & pending notices for current selection
+  const scopedEvents = useMemo(() => {
+    return allEvents
+      .filter(ev => {
+        if (nav.kind === "agent" && ev.agent !== nav.agent && ev.agent !== "all") return false;
+        if (nav.kind === "feed" && nav.scope === "sync" && ev.kind !== "sync_write" && ev.kind !== "agent_reply") {
+          return false;
+        }
+        return matchesNeedle([ev.title, ev.body, ev.agent, ev.projectName, ...ev.contextTags]);
+      })
+      .slice()
+      .reverse();
+  }, [allEvents, nav, matchesNeedle]);
+
+  const scopedPending = useMemo(() => {
+    return allPending.filter(n => {
+      if (nav.kind === "agent" && n.agent !== nav.agent && n.agent !== "all") return false;
+      return matchesNeedle([n.title, n.body, n.agent, n.sourceReason, ...n.contextTags]);
+    });
+  }, [allPending, nav, matchesNeedle]);
+
+  const isWorkspaceNav =
+    nav.kind === "views" || nav.kind === "compare" || nav.kind === "perf" || nav.kind === "lessons";
+  const effectiveCenterMode: CenterMode =
+    nav.kind === "feed" && nav.scope === "pending" ? "pending" : centerMode;
+
+  const railMarks: RailMark[] = useMemo(() => {
+    if (isWorkspaceNav || effectiveCenterMode === "workspace") return [];
+    const list: RailMark[] = [];
+    if (effectiveCenterMode === "feed") {
+      for (const ev of scopedEvents) {
+        list.push({
+          key: `ev:${ev.id}`,
+          weight: Math.max(1, Math.min(4, Math.ceil(ev.body.length / 60))),
+          flag: ev.kind === "hot_alert" || ev.status === "failed",
+          hit: Boolean(needle),
+          tip: () => (
+            <span className="text-micro">
+              {`${ev.title} · ${formatClock(ev.createdAt)}`}
+            </span>
+          ),
+        });
       }
-    } finally {
-      setImportingTplId(null);
     }
-  };
+    for (const ntc of scopedPending) {
+      list.push({
+        key: `ntc:${ntc.id}`,
+        weight: 2,
+        flag: true,
+        hit: Boolean(needle),
+        tip: () => <span className="text-micro">{ntc.title}</span>,
+      });
+    }
+    return list;
+  }, [isWorkspaceNav, effectiveCenterMode, scopedEvents, scopedPending, needle]);
 
-  const selectedSeatReviews = useMemo(() => {
-    if (!selectedSeat) return [];
-    return (meshSnapshot?.sessions ?? []).filter(
-      s => s.projectId === selectedSeat.projectId && isCancellableReview(s.status),
-    );
-  }, [meshSnapshot?.sessions, selectedSeat]);
-
-  const selectedSeatItems = useMemo(() => {
-    if (!selectedSeat) return [];
-    return workspaceItems.filter(it => it.projectId === selectedSeat.projectId);
-  }, [workspaceItems, selectedSeat]);
-
-  const selectedSeatActivities = useMemo(() => {
-    if (!selectedSeat) return [];
-    return (meshSnapshot?.activities ?? []).filter(
-      a => !a.projectId || a.projectId === selectedSeat.projectId,
-    );
-  }, [meshSnapshot?.activities, selectedSeat]);
-
-  const escalatedReviews = useMemo(
-    () => activeReviews.filter(r => r.status === "escalated"),
-    [activeReviews],
-  );
-  const nonEscalatedReviews = useMemo(
-    () => activeReviews.filter(r => r.status !== "escalated"),
-    [activeReviews],
-  );
-  const nonPendingBoardItems = useMemo(
-    () => openBoardItems.filter(i => !(i.kind === "decision" && i.status === "pending_human")),
-    [openBoardItems],
+  const jumpToRailKey = useCallback(
+    (key: string) => {
+      setActiveRailKey(key);
+      const container = scrollRef.current;
+      if (!container) return;
+      const target = container.querySelector<HTMLElement>(`[data-comm-item="${CSS.escape(key)}"]`);
+      target?.scrollIntoView({ behavior: full ? "smooth" : "auto", block: "center" });
+    },
+    [full],
   );
 
-  const totalAttentionCount =
-    needsYouSeats.length + pendingDecisions.length + escalatedReviews.length;
-
-  const collabReviewRows = useMemo(
-    () => (fleetFilter === "collab" ? activeReviews : nonEscalatedReviews).slice(0, 5),
-    [fleetFilter, activeReviews, nonEscalatedReviews],
-  );
-  const collabItemRows = useMemo(
-    () => (fleetFilter === "collab" ? openBoardItems : nonPendingBoardItems).slice(0, 8),
-    [fleetFilter, openBoardItems, nonPendingBoardItems],
-  );
-  const collabGroupCount = collabReviewRows.length + collabItemRows.length;
-
-  const handleCancelReview = async (session: ReviewSession) => {
-    if (!bridge?.meshCancelReview) return;
-    setCancellingId(session.sessionId);
-    try {
-      const res = await bridge.meshCancelReview(session.projectId, session.sessionId, "已取消");
-      if (res.ok) {
-        toast.show(`已取消「${session.title}」`);
-        await onRefreshMesh();
-      } else {
-        toast.show("取消审查失败，请重试", { tone: "warn" });
+  // Keep PositionRail active mark synced with scroll viewport
+  const syncActiveRailFromScroll = useCallback(() => {
+    const container = scrollRef.current;
+    if (!container || railMarks.length < 2) return;
+    const box = container.getBoundingClientRect();
+    const anchorY = box.top + box.height * 0.38;
+    const items = container.querySelectorAll<HTMLElement>("[data-comm-item]");
+    let bestKey: string | null = null;
+    let bestDist = Infinity;
+    for (const el of items) {
+      const r = el.getBoundingClientRect();
+      const mid = (r.top + r.bottom) / 2;
+      const dist = Math.abs(mid - anchorY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestKey = el.dataset.commItem ?? null;
       }
-    } catch {
-      toast.show("取消审查失败，请重试", { tone: "warn" });
-    } finally {
-      setCancellingId(null);
     }
-  };
+    if (bestKey) setActiveRailKey(prev => (prev === bestKey ? prev : bestKey));
+  }, [railMarks.length]);
 
-  const handleLaunchTerminal = async (seat: DerivedWorktreeSeat, agentId: string) => {
-    if (!bridge?.meshLaunchAgentTerminal) {
-      toast.show("当前环境暂不支持启动外部终端", { tone: "warn" });
+  const handleLinkAction = useCallback(
+    (link: CommActionLink) => {
+      switch (link.target) {
+        case "governance":
+          onNavigateGovernance();
+          break;
+        case "storage":
+          onNavigateStorage();
+          break;
+        case "connect":
+          onOpenConnect();
+          break;
+        case "quota":
+          onNavigatePage?.("quota");
+          break;
+        case "git":
+          if (onNavigateWorkbench) onNavigateWorkbench();
+          else onNavigateGovernance();
+          break;
+        default:
+          break;
+      }
+    },
+    [onNavigateGovernance, onNavigateStorage, onOpenConnect, onNavigatePage, onNavigateWorkbench],
+  );
+
+  const handleSendPendingNotice = useCallback(
+    async (ntc: PendingNotice, bodyOverride?: string, deliveryOverride?: DeliveryMode) => {
+      if (!bridge?.meshCommSend || sendingNoticeRef.current.has(ntc.id)) return;
+      const body = (bodyOverride ?? ntc.body).trim();
+      if (!body) {
+        toast.show("通知内容不能为空", { tone: "warn" });
+        return;
+      }
+      sendingNoticeRef.current.add(ntc.id);
+      setBusyNoticeIds(prev => new Set(prev).add(ntc.id));
+      try {
+        const delivery = deliveryOverride ?? ntc.suggestedDelivery ?? "inbox";
+        const res = await bridge.meshCommSend({
+          agent: ntc.agent,
+          body,
+          delivery,
+          projectId: ntc.projectId ?? project?.id ?? null,
+          projectName: ntc.projectName ?? project?.name ?? null,
+          contextTags: ntc.contextTags,
+          pendingNoticeId: ntc.id,
+        });
+        if (res.ok) {
+          onCommUpdated?.(res.comm);
+          setEditingNoticeId(prev => (prev === ntc.id ? null : prev));
+          toast.show(
+            delivery === "cli_trigger"
+              ? "已触发命令行并记录回执"
+              : "已写入留言信箱，对方下次读取时自动接收",
+          );
+        } else {
+          toast.show(
+            res.error === "CLI_DISPATCH_UNAVAILABLE"
+              ? "当前通道不支持命令行直发，请改用留言信箱"
+              : "发送失败，请重试",
+            { tone: "warn" },
+          );
+        }
+      } catch {
+        toast.show("发送通知异常，请重试", { tone: "warn" });
+      } finally {
+        sendingNoticeRef.current.delete(ntc.id);
+        setBusyNoticeIds(prev => {
+          const next = new Set(prev);
+          next.delete(ntc.id);
+          return next;
+        });
+      }
+    },
+    [bridge, project?.id, project?.name, onCommUpdated],
+  );
+
+  const handleDismissPendingNotice = useCallback(
+    async (ntc: PendingNotice) => {
+      if (!bridge?.meshCommDismissNotice || sendingNoticeRef.current.has(ntc.id)) return;
+      sendingNoticeRef.current.add(ntc.id);
+      setBusyNoticeIds(prev => new Set(prev).add(ntc.id));
+      try {
+        const res = await bridge.meshCommDismissNotice(ntc.id, project?.id ?? null);
+        if (res.ok) {
+          onCommUpdated?.(res.comm);
+          setEditingNoticeId(prev => (prev === ntc.id ? null : prev));
+          toast.show("已忽略该待确认通知");
+        } else {
+          toast.show("忽略通知失败，请重试", { tone: "warn" });
+        }
+      } catch {
+        toast.show("忽略通知异常，请重试", { tone: "warn" });
+      } finally {
+        sendingNoticeRef.current.delete(ntc.id);
+        setBusyNoticeIds(prev => {
+          const next = new Set(prev);
+          next.delete(ntc.id);
+          return next;
+        });
+      }
+    },
+    [bridge, project?.id, onCommUpdated],
+  );
+
+  const handleSendManualDock = useCallback(async () => {
+    if (!bridge?.meshCommSend || !targetNoticeAgent || dockSendingRef.current) return;
+    const text = dockText.trim();
+    if (!text) {
+      toast.show("请先输入通知内容", { tone: "warn" });
       return;
     }
-    setLaunchingAgent(agentId);
+    dockSendingRef.current = true;
+    setDockSending(true);
     try {
-      const res = await bridge.meshLaunchAgentTerminal(seat.projectId, agentId, {
-        worktreeId: seat.worktreeId,
+      const res = await bridge.meshCommSend({
+        agent: targetNoticeAgent.agent,
+        body: text,
+        delivery: dockDelivery,
+        projectId: project?.id ?? null,
+        projectName: project?.name ?? null,
+        contextTags: dockTags,
       });
       if (res.ok) {
-        toast.show(res.message || `已在 ${seat.branch || seat.worktreeName} 启动 ${agentId}`);
+        onCommUpdated?.(res.comm);
+        setDockText("");
+        setDockOpen(false);
+        toast.show(
+          dockDelivery === "cli_trigger"
+            ? `已向 ${targetNoticeAgent.label} 发起只读命令行触发`
+            : `已将通知放入 ${targetNoticeAgent.label} 留言信箱`,
+        );
       } else {
-        toast.show("启动终端失败，请确认该 CLI 已加入 PATH", { tone: "warn" });
+        toast.show(
+          res.error === "CLI_DISPATCH_BUSY"
+            ? "该命令行通道正在执行上一条指令，请稍候"
+            : res.error === "CLI_DISPATCH_UNAVAILABLE"
+              ? "未检测到该工具本机命令行，已建议改用留言信箱"
+              : "发送未完成，请重试",
+          { tone: "warn" },
+        );
       }
     } catch {
-      toast.show("启动终端失败，请确认该 CLI 已加入 PATH", { tone: "warn" });
+      toast.show("发送手动通知异常，请重试", { tone: "warn" });
     } finally {
-      setLaunchingAgent(null);
+      dockSendingRef.current = false;
+      setDockSending(false);
     }
+  }, [bridge, targetNoticeAgent, dockText, dockDelivery, project?.id, project?.name, dockTags, onCommUpdated]);
+
+  const handleAckAll = useCallback(async () => {
+    if (!bridge?.meshCommAckAll) return;
+    try {
+      const res = await bridge.meshCommAckAll({
+        agent: selectedAgentId,
+        projectId: project?.id ?? null,
+      });
+      if (res.ok) {
+        onCommUpdated?.(res.comm);
+        toast.show(res.updated > 0 ? `已将 ${res.updated} 条通知标为已读` : "当前没有未读通知");
+      } else {
+        toast.show("标记已读失败，请重试", { tone: "warn" });
+      }
+    } catch {
+      toast.show("标记已读异常，请重试", { tone: "warn" });
+    }
+  }, [bridge, selectedAgentId, project?.id, onCommUpdated]);
+
+  const activeCustomView = useMemo(() => {
+    if (nav.kind !== "views") return null;
+    if (nav.viewId) return customViews.find(v => v.view.id === nav.viewId) ?? customViews[0] ?? null;
+    return customViews[0] ?? null;
+  }, [nav, customViews]);
+
+  const channelTodayCount = selectedAgentId
+    ? (comm?.stats.perAgentToday?.[selectedAgentId] ?? scopedEvents.length)
+    : (comm?.stats.totalToday ?? scopedEvents.length);
+
+  const scopeLabel = project ? project.name : "全部项目";
+
+  const headerTitle =
+    nav.kind === "agent"
+      ? (selectedAgentObj?.label ?? nav.agent)
+      : nav.kind === "feed"
+        ? nav.scope === "pending"
+          ? "待确认通知"
+          : nav.scope === "sync"
+            ? "同步记录"
+            : "全部通道动态"
+        : nav.kind === "views"
+          ? (activeCustomView?.view.title ?? "自定义视图")
+          : nav.kind === "compare"
+            ? "视觉对比审查"
+            : nav.kind === "perf"
+              ? "性能实测验尸"
+              : "项目错题本";
+
+  const headerSub =
+    nav.kind === "agent" || nav.kind === "feed"
+      ? `${scopeLabel} · 今日 ${channelTodayCount} 次`
+      : nav.kind === "views"
+        ? `${customViews.length} 个工作面`
+        : nav.kind === "compare"
+          ? `${compareSessions.length} 组对比会话`
+          : nav.kind === "perf"
+            ? `${perfEvidenceCards.length} 组性能证据`
+            : `${lessons.length} 条长期经验`;
+
+  const toggleDockTag = (tag: string) => {
+    setDockTags(prev => (prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]));
   };
 
-  const openSeatTarget = (seat: DerivedWorktreeSeat, tab: ProjectTab, gitSubView?: GitSubView) => {
-    if (onOpenSeatTab) {
-      onOpenSeatTab(seat, tab, gitSubView);
-    } else {
-      onOpenSeat(seat);
-    }
-  };
-
-  const renderSeatRailRow = (seat: DerivedWorktreeSeat) => {
-    const key = seatKey(seat);
-    const active = selectedSeat ? seatKey(selectedSeat) === key : false;
-    const tone = seatTone(seat);
-    const title = seat.taskTitle || seat.branch || seat.worktreeName;
-    const chips = seatAgents(seat);
-    const progress = seatProgress(seat);
-    const costText = seat.estimatedCostUsd > 0 ? `$${seat.estimatedCostUsd.toFixed(2)}` : "";
-    const isWorking = seat.status === "working" || seat.status === "in_review";
-
+  const renderChannelRow = (ag: AgentMcpStatus) => {
+    const selected = nav.kind === "agent" && nav.agent === ag.agent;
+    const status = channelDisplayStatus(ag, comm?.stats.lastActiveAt?.[ag.agent], hasScopedProject);
+    const eligible = isAgentEligibleForScope(ag, hasScopedProject);
     return (
-      <button
-        key={key}
-        type="button"
-        className="pj-hub-seat-row"
-        data-active={active ? "true" : undefined}
-        data-board-card={key}
-        onClick={() => setSelection({ kind: "seat", key })}
+      <SideRow
+        key={ag.agent}
+        level={1}
+        selected={selected}
+        onClick={() => {
+          setNav({ kind: "agent", agent: ag.agent });
+          setCenterMode("feed");
+        }}
+        lead={<AgentMark agent={ag.agent} variant="icon" size={16} />}
+        tail={
+          status.label ? (
+            <span className="pj-comm-tree-status" data-tone={status.tone}>
+              {status.dot ? <span className="pj-comm-tree-dot" aria-hidden="true" /> : null}
+              <span>{status.label}</span>
+            </span>
+          ) : undefined
+        }
+        title={ag.note || ag.label}
       >
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {isWorking ? (
-              <AgentConcentricSpinner size={12} tone="accent" />
-            ) : (
-              <span className="pj-seat-dot" data-tone={tone} aria-hidden="true" />
-            )}
-            <span className="truncate text-caption font-semibold text-foreground">{title}</span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {seat.prNumber ? (
-              <span className="pj-pill pj-pill-neutral tabular-nums">{`#${seat.prNumber}`}</span>
-            ) : null}
-            {costText ? (
-              <span className="text-micro text-muted-foreground tabular-nums">{costText}</span>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="mt-1 flex min-w-0 items-center justify-between gap-2">
-          <span className="min-w-0 flex-1 truncate text-micro text-muted-foreground">
-            {`${seat.projectName}${seat.branch && seat.branch !== title ? ` · ${seat.branch}` : ""}`}
-            {seat.dirtyCount > 0 ? ` · ${seat.dirtyCount} 改` : ""}
-          </span>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {tone === "err" ? (
-              <span className="text-micro font-medium text-destructive">{seat.statusLabel}</span>
-            ) : tone === "warn" ? (
-              <span className="text-micro font-medium pj-tone-warn">{seat.statusLabel}</span>
-            ) : tone === "ok" && seat.cleanupReady ? (
-              <span className="text-micro font-medium pj-tone-ok">{"可清理"}</span>
-            ) : null}
-            {chips.length > 0 ? <AgentAvatarStack items={chips} size={16} max={3} /> : null}
-          </div>
-        </div>
-
-        {progress > 0 ? (
-          <div className="mt-1.5">
-            <AgentHeatProgress percent={progress} showPercent={false} />
-          </div>
-        ) : null}
-      </button>
+        <Marquee
+          text={ag.label}
+          className={
+            "block truncate " +
+            (eligible && (ag.mcpConnected || ag.installed) ? "text-foreground" : "text-muted-foreground")
+          }
+        />
+      </SideRow>
     );
   };
 
-  const showAttentionGroup =
-    (fleetFilter === "all" || fleetFilter === "attention") && totalAttentionCount > 0;
-  const showActiveGroup =
-    (fleetFilter === "all" || fleetFilter === "active") && activeFleetSeats.length > 0;
-  const showCollabGroup =
-    (fleetFilter === "all" || fleetFilter === "collab") && collabGroupCount > 0;
-
   return (
-    <div className="pj-hub-shell" data-agent-board>
-      <SplitPane
-        direction="horizontal"
-        initialSize={332}
-        minFirst={276}
-        minSecond={460}
-        storageKey="qd.projects.hub.v2"
-        ariaLabel="调整 Agent 介入中枢队列与工作台宽度"
-        first={
-          <aside className="pj-hub-rail" aria-label="Agent 介入队列与工作树" data-hub-rail>
-            {/* Compact Hub Connection Pulse */}
-            <div className="pj-hub-rail-head">
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className="pj-status-dot"
-                  data-tone={connectedAgents.length > 0 && repairCount === 0 ? "ok" : "warn"}
-                  aria-hidden="true"
-                />
-                <span className="truncate text-caption font-semibold text-foreground tabular-nums">
-                  {repairCount > 0
-                    ? `${repairCount} 个连接待修复`
-                    : connectedAgents.length > 0
-                      ? `已接通 ${connectedAgents.length} 个 Agent`
-                      : "未连接外部 Agent"}
+    <div className="pj-comm-stage" data-agent-comm-board>
+      {/* Left Floating Card: Flat Thin-Line Tree Address Book (100% @ui/kit SideRow + Button) */}
+      <aside className="pj-comm-nav-card" aria-label="通道与工作面导航" data-comm-nav>
+        <div className="pj-comm-nav-scroll">
+          <div className="pj-comm-nav-group">
+            <SideRow
+              selected={nav.kind === "feed" && nav.scope === "all"}
+              onClick={() => {
+                setNav({ kind: "feed", scope: "all" });
+                setCenterMode("feed");
+              }}
+              lead={<IconCircleDot size={14} className="text-muted-foreground" aria-hidden="true" />}
+              tail={String(comm?.stats.totalToday ?? allEvents.length)}
+            >
+              {"全部"}
+            </SideRow>
+            <SideRow
+              selected={nav.kind === "feed" && nav.scope === "pending"}
+              onClick={() => {
+                setNav({ kind: "feed", scope: "pending" });
+                setCenterMode("pending");
+              }}
+              lead={<IconAlertTriangle size={14} className="text-muted-foreground" aria-hidden="true" />}
+              tail={
+                <span className={allPending.length > 0 ? "font-semibold text-warn-text" : undefined}>
+                  {allPending.length}
                 </span>
-                {connectedChips.length > 0 ? (
-                  <button
-                    type="button"
-                    className="kit-avatar-trigger"
-                    onClick={onOpenConnect}
-                    aria-label="管理 Agent 连接"
-                    title="管理 Agent 连接"
-                  >
-                    <AgentAvatarStack items={connectedChips} size={18} max={4} />
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  variant={connectedAgents.length === 0 || repairCount > 0 ? "primary" : "secondary"}
-                  size="compact"
-                  leadingIcon={IconPlugConnected}
-                  onClick={onOpenConnect}
-                >
-                  {repairCount > 0 ? "修复" : connectedAgents.length === 0 ? "连接" : "连接管理"}
-                </Button>
-                <IconButton
-                  icon={IconBook}
-                  size="compact"
-                  label="规范剧本与界面风格"
-                  onClick={onOpenLibrary}
-                />
-              </div>
-            </div>
+              }
+            >
+              {"待确认"}
+            </SideRow>
+            <SideRow
+              selected={nav.kind === "feed" && nav.scope === "sync"}
+              onClick={() => {
+                setNav({ kind: "feed", scope: "sync" });
+                setCenterMode("feed");
+              }}
+              lead={<IconRefresh size={14} className="text-muted-foreground" aria-hidden="true" />}
+              tail={String(comm?.stats.syncWritesToday ?? 0)}
+            >
+              {"同步记录"}
+            </SideRow>
+          </div>
 
-            {/* Filter Segmented */}
-            <div className="pj-hub-rail-filter">
-              <Segmented
+          <div className="pj-comm-nav-group">
+            <div className="pj-comm-nav-heading">{"命令行"}</div>
+            {visibleCli.map(renderChannelRow)}
+            {cliChannels.length > baseCliCount ? (
+              <Button
+                variant="ghost"
                 size="compact"
-                fullWidth
-                value={fleetFilter}
-                onChange={v => setFleetFilter(v as FleetFilter)}
-                aria-label="筛选中枢队列"
+                className="justify-start pl-5 text-micro text-muted-foreground"
+                onClick={() => setShowAllCli(v => !v)}
+              >
+                {showAllCli ? "收起" : `更多 (${cliChannels.length - baseCliCount})`}
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="pj-comm-nav-group">
+            <div className="pj-comm-nav-heading">{"编辑器"}</div>
+            {visibleEditor.map(renderChannelRow)}
+            {editorChannels.length > baseEditorCount ? (
+              <Button
+                variant="ghost"
+                size="compact"
+                className="justify-start pl-5 text-micro text-muted-foreground"
+                onClick={() => setShowAllEditor(v => !v)}
+              >
+                {showAllEditor ? "收起" : `更多 (${editorChannels.length - baseEditorCount})`}
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="pj-comm-nav-group">
+            <div className="pj-comm-nav-heading">{"工作面"}</div>
+            <SideRow
+              selected={nav.kind === "views"}
+              onClick={() => setNav({ kind: "views", viewId: customViews[0]?.view.id ?? null })}
+              lead={<IconLayoutGrid size={14} className="text-muted-foreground" aria-hidden="true" />}
+              tail={String(customViews.length)}
+            >
+              {"自定义视图"}
+            </SideRow>
+            <SideRow
+              selected={nav.kind === "compare" || nav.kind === "perf"}
+              onClick={() => setNav({ kind: "compare" })}
+              lead={<IconEyeCheck size={14} className="text-muted-foreground" aria-hidden="true" />}
+              tail={String(compareSessions.length + perfEvidenceCards.length)}
+            >
+              {"对比与性能"}
+            </SideRow>
+            <SideRow
+              selected={nav.kind === "lessons"}
+              onClick={() => setNav({ kind: "lessons" })}
+              lead={<IconBook size={14} className="text-muted-foreground" aria-hidden="true" />}
+              tail={String(lessons.length)}
+            >
+              {"错题本"}
+            </SideRow>
+          </div>
+        </div>
+
+        <footer className="pj-comm-nav-foot">
+          <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground tabular-nums">
+            <span
+              className="pj-comm-tree-dot"
+              data-tone={connectedAgents.length > 0 ? "ok" : "muted"}
+              aria-hidden="true"
+            />
+            <span>{`已连 ${connectedAgents.length} 个`}</span>
+          </span>
+          <Button variant="ghost" size="compact" onClick={onOpenConnect}>
+            {"管理 ›"}
+          </Button>
+        </footer>
+      </aside>
+
+      {/* Center Floating Card: Unified Communication Stream + Rail + Flex-Flow Bottom Morph Dock */}
+      <section className="pj-comm-main-card" aria-label="Agent 互联主视图" data-comm-main>
+        <header className="pj-comm-main-head">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="pj-comm-avatar-badge" aria-hidden="true">
+              {selectedAgentObj ? (
+                <AgentMark agent={selectedAgentObj.agent} variant="icon" size={20} />
+              ) : nav.kind === "views" ? (
+                <CustomViewIcon icon={activeCustomView?.view.icon} size={18} />
+              ) : nav.kind === "compare" || nav.kind === "perf" ? (
+                <IconActivity size={18} className="text-foreground" />
+              ) : nav.kind === "lessons" ? (
+                <IconBook size={18} className="text-foreground" />
+              ) : (
+                <IconSparkles size={18} className="text-foreground" />
+              )}
+            </div>
+            <div className="flex min-w-0 flex-col">
+              <h2 className="truncate text-subtitle font-semibold text-foreground">{headerTitle}</h2>
+              <span className="truncate text-micro text-muted-foreground tabular-nums">{headerSub}</span>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {!isWorkspaceNav ? (
+              <Segmented<CenterMode>
+                size="compact"
+                value={effectiveCenterMode}
+                onChange={next => {
+                  if (nav.kind === "feed" && nav.scope === "pending" && next !== "pending") {
+                    setNav({ kind: "feed", scope: "all" });
+                  }
+                  setCenterMode(next);
+                }}
+                aria-label="主区视图切换"
                 items={[
-                  { value: "all", label: "全部" },
+                  { value: "feed", label: "动态" },
                   {
-                    value: "attention",
-                    label: "需介入",
-                    count: totalAttentionCount > 0 ? totalAttentionCount : undefined,
-                    countTone: totalAttentionCount > 0 ? "danger" : undefined,
+                    value: "pending",
+                    label: "待确认",
+                    count: scopedPending.length > 0 ? scopedPending.length : undefined,
+                    countTone: scopedPending.length > 0 ? "warn" : undefined,
                   },
-                  {
-                    value: "active",
-                    label: "活跃",
-                    count: activeFleetSeats.length > 0 ? activeFleetSeats.length : undefined,
-                  },
-                  {
-                    value: "collab",
-                    label: "协同",
-                    count: openBoardItems.length > 0 ? openBoardItems.length : undefined,
-                  },
+                  { value: "workspace", label: "工作面" },
                 ]}
               />
-            </div>
+            ) : nav.kind === "compare" || nav.kind === "perf" ? (
+              <Segmented<"compare" | "perf">
+                size="compact"
+                value={nav.kind}
+                onChange={next => setNav({ kind: next })}
+                aria-label="对比与性能切换"
+                items={[
+                  { value: "compare", label: "视觉对比" },
+                  { value: "perf", label: "性能实测" },
+                ]}
+              />
+            ) : null}
 
-            {/* Unified Orca Fleet & Attention Queue */}
-            <div className="pj-hub-rail-scroll">
-              {/* Overview Entry */}
-              <button
-                type="button"
-                className="pj-hub-overview-row"
-                data-active={selection.kind === "overview" ? "true" : undefined}
-                aria-current={selection.kind === "overview" ? "page" : undefined}
-                onClick={() => setSelection({ kind: "overview" })}
-              >
-                <IconSparkles size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-left text-caption font-medium text-foreground">
-                  {project ? `${project.name} · 协同总览` : "全局协同总览"}
-                </span>
-                <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                  {openBoardItems.length > 0
-                    ? `${openBoardItems.length} 项`
-                    : `${needsYouSeats.length + activeFleetSeats.length} 席`}
-                </span>
-              </button>
+            <Menu
+              align="end"
+              trigger={
+                <IconButton icon={IconDots} label="更多操作" size="compact" onClick={() => {}} />
+              }
+              items={[
+                { label: "全部标为已读", onSelect: () => void handleAckAll() },
+                {
+                  label: "生成交接包",
+                  onSelect: () =>
+                    setHandoffTarget({
+                      projectId: actionProject?.id ?? null,
+                      projectName: actionProject?.name ?? null,
+                    }),
+                },
+                { label: "连接管理", onSelect: onOpenConnect },
+                { label: "剧本与界面样式", onSelect: onOpenLibrary },
+              ]}
+            />
+          </div>
+        </header>
 
-              {/* Experience Compare Studio Entry */}
-              <button
-                type="button"
-                className="pj-hub-overview-row"
-                data-active={selection.kind === "compare" ? "true" : undefined}
-                aria-current={selection.kind === "compare" ? "page" : undefined}
-                data-hub-compare-entry
-                onClick={() => setSelection({ kind: "compare" })}
-              >
-                <IconEyeCheck size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-left text-caption font-medium text-foreground">
-                  {"体验对比台"}
-                </span>
-                <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                  {visualGatePolicy?.mode === "blocking" ? "硬门禁" : `${compareSessions.length} 组`}
-                </span>
-              </button>
-
-              {/* Performance Autopsy Studio Entry */}
-              <button
-                type="button"
-                className="pj-hub-overview-row"
-                data-active={selection.kind === "perf" ? "true" : undefined}
-                aria-current={selection.kind === "perf" ? "page" : undefined}
-                data-hub-perf-entry
-                onClick={() => setSelection({ kind: "perf" })}
-              >
-                <IconActivity size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-left text-caption font-medium text-foreground">
-                  {"性能验尸台"}
-                </span>
-                <span
-                  className={`shrink-0 text-micro tabular-nums ${
-                    regressedPerfCount > 0 ? "font-medium text-destructive" : "text-muted-foreground"
-                  }`}
-                >
-                  {regressedPerfCount > 0 ? `${regressedPerfCount} 处回退` : `${scopedPerfCards.length} 组`}
-                </span>
-              </button>
-
-              {/* Project Lessons / Pitfalls Entry */}
-              <button
-                type="button"
-                className="pj-hub-overview-row"
-                data-active={selection.kind === "lessons" ? "true" : undefined}
-                aria-current={selection.kind === "lessons" ? "page" : undefined}
-                data-hub-lessons-entry
-                onClick={() => setSelection({ kind: "lessons" })}
-              >
-                <IconBook size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-left text-caption font-medium text-foreground">
-                  {"项目错题本"}
-                </span>
-                <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                  {`${lessons.length} 条`}
-                </span>
-              </button>
-
-              {/* Group 1: Attention / Needs Intervention */}
-              {showAttentionGroup ? (
-                <section className="pj-hub-group" aria-label="需要你介入" data-hub-group="attention">
-                  <div className="pj-hub-group-head">
-                    <span className="pj-hub-group-title">{"需要你介入"}</span>
-                    <span className="text-micro font-medium text-destructive tabular-nums">
-                      {totalAttentionCount}
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
-                    {pendingDecisions.map(dec => (
-                      <button
-                        key={dec.id}
-                        type="button"
-                        className="pj-hub-seat-row"
-                        data-active={!selectedSeat && itemFilter === "decision" ? "true" : undefined}
-                        onClick={() => {
-                          setSelection({ kind: "overview" });
-                          setItemFilter("decision");
-                        }}
-                      >
-                        <div className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <span className="pj-seat-dot" data-tone="warn" aria-hidden="true" />
-                            <span className="truncate text-caption font-semibold text-foreground">{dec.title}</span>
-                          </span>
-                          <span className="pj-pill pj-pill-warn shrink-0">{"待拍板"}</span>
-                        </div>
-                        <div className="mt-1 flex items-center justify-between gap-2 text-micro text-muted-foreground">
-                          <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                            <AgentMark agent={dec.sourceAgent} variant="icon" size={14} />
-                            <span className="truncate">{dec.projectName || dec.sourceAgent}</span>
-                          </span>
-                          <span className="shrink-0 tabular-nums">{formatRunWhen(dec.updatedAt)}</span>
-                        </div>
-                      </button>
-                    ))}
-                    {escalatedReviews.map(rev => (
-                      <button
-                        key={rev.sessionId}
-                        type="button"
-                        className="pj-hub-seat-row"
-                        onClick={() => {
-                          if (onInspectReview) onInspectReview(rev);
-                          else onNavigateGovernance();
-                        }}
-                      >
-                        <div className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <span className="pj-seat-dot" data-tone="err" aria-hidden="true" />
-                            <span className="truncate text-caption font-semibold text-foreground">{rev.title}</span>
-                          </span>
-                          <span className="pj-pill pj-pill-error shrink-0">{"审查升级"}</span>
-                        </div>
-                        <div className="mt-1 flex items-center justify-between gap-2 text-micro text-muted-foreground">
-                          <span className="truncate">{rev.projectName}</span>
-                          <span className="shrink-0 tabular-nums">{`R${rev.currentRound}/${rev.maxRounds}`}</span>
-                        </div>
-                      </button>
-                    ))}
-                    {needsYouSeats.map(renderSeatRailRow)}
-                  </div>
-                </section>
-              ) : null}
-
-              {/* Group 2: Active Worktree Fleet */}
-              {showActiveGroup ? (
-                <section className="pj-hub-group" aria-label="活跃工作树" data-hub-group="active">
-                  <div className="pj-hub-group-head">
-                    <span className="pj-hub-group-title">{"活跃工作树"}</span>
-                    <span className="text-micro text-muted-foreground tabular-nums">{activeFleetSeats.length}</span>
-                  </div>
-                  <div className="flex flex-col">{activeFleetSeats.map(renderSeatRailRow)}</div>
-                </section>
-              ) : null}
-
-              {/* Group 3: Agent Collab & Active Reviews quick jump */}
-              {showCollabGroup ? (
-                <section className="pj-hub-group" aria-label="协同任务与审查" data-hub-group="collab">
-                  <div className="pj-hub-group-head">
-                    <span className="pj-hub-group-title">{"协同与审查"}</span>
-                    <span className="text-micro text-muted-foreground tabular-nums">
-                      {collabGroupCount}
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
-                    {collabReviewRows.map(rev => (
-                      <button
-                        key={rev.sessionId}
-                        type="button"
-                        className="pj-hub-seat-row"
-                        onClick={() => {
-                          if (onInspectReview) onInspectReview(rev);
-                          else onNavigateGovernance();
-                        }}
-                      >
-                        <div className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <IconShieldCheck size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                            <span className="truncate text-caption font-medium text-foreground">{rev.title}</span>
-                          </span>
-                          <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                            {`R${rev.currentRound}/${rev.maxRounds}`}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex items-center justify-between gap-2 text-micro text-muted-foreground">
-                          <span className="truncate">{rev.projectName}</span>
-                          <span className="shrink-0">
-                            {rev.status === "escalated"
-                              ? "需决定"
-                              : rev.status === "waiting_for_agent" || rev.status === "open"
-                                ? "待接单"
-                                : "进行中"}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
-                    {collabItemRows.map(it => (
-                      <button
-                        key={it.id}
-                        type="button"
-                        className="pj-hub-seat-row"
-                        onClick={() => {
-                          setSelection({ kind: "overview" });
-                          setItemFilter(
-                            it.kind === "decision"
-                              ? "decision"
-                              : it.kind === "plan" || it.kind === "todo"
-                                ? "plan_todo"
-                                : it.kind === "finding"
-                                  ? "finding"
-                                  : it.kind === "consensus"
-                                    ? "consensus"
-                                    : "all",
-                          );
-                        }}
-                      >
-                        <div className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="truncate text-caption font-medium text-foreground">{it.title}</span>
-                          <span className="shrink-0 text-micro text-muted-foreground">
-                            {it.kind === "decision"
-                              ? "待拍板"
-                              : it.kind === "plan"
-                                ? "计划"
-                                : it.kind === "todo"
-                                  ? "待办"
-                                  : it.kind === "finding"
-                                    ? "发现"
-                                    : it.kind === "consensus"
-                                      ? "风格"
-                                      : "模块"}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex items-center justify-between gap-2 text-micro text-muted-foreground">
-                          <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                            <AgentMark agent={it.sourceAgent} variant="icon" size={14} />
-                            <span className="truncate">{it.projectName || it.sourceAgent}</span>
-                          </span>
-                          <span className="shrink-0 tabular-nums">{formatRunWhen(it.updatedAt)}</span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              ) : null}
-
-              {/* Empty state when filter returns nothing */}
-              {!showAttentionGroup && !showActiveGroup && !showCollabGroup && !boardLoading ? (
-                <div className="px-3 py-6 text-center text-micro text-muted-foreground">
-                  {needle ? "没有匹配当前关键词的席位或事项。" : "当前筛选下暂无活跃项。"}
-                </div>
-              ) : null}
-
-              {/* Group 4: Custom Views (only rendered when views or project templates exist) */}
-              {customViews.length > 0 || projectViewTemplates.length > 0 ? (
-                <section className="pj-hub-group" aria-label="自定义工作面" data-hub-group="views">
-                  <div className="pj-hub-group-head">
-                    <span className="pj-hub-group-title">{"自定义工作面"}</span>
-                    <span className="text-micro text-muted-foreground tabular-nums">
-                      {customViews.length}
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
-                    {customViews.map(cv => {
-                      const active = selectedCustomView?.view.id === cv.view.id;
-                      return (
-                        <button
-                          key={cv.view.id}
-                          type="button"
-                          className="pj-hub-seat-row"
-                          data-active={active ? "true" : undefined}
-                          data-hub-view-item={cv.view.id}
-                          onClick={() => setSelection({ kind: "view", id: cv.view.id })}
-                        >
-                          <div className="flex min-w-0 items-center justify-between gap-2">
-                            <span className="flex min-w-0 flex-1 items-center gap-2">
-                              <CustomViewIcon icon={cv.view.icon} size={13} />
-                              <span className="truncate text-caption font-medium text-foreground">
-                                {cv.view.title}
-                              </span>
-                            </span>
-                            {cv.view.pendingConfirm ? (
-                              <span className="pj-pill pj-pill-warn shrink-0">{"待确认"}</span>
-                            ) : cv.view.pinned ? (
-                              <span className="shrink-0 text-micro text-muted-foreground">{"钉住"}</span>
-                            ) : null}
-                          </div>
-                          <div className="mt-0.5 flex items-center justify-between gap-2 text-micro text-muted-foreground">
-                            <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                              <AgentMark agent={cv.view.sourceAgent} variant="icon" size={14} />
-                              <span className="truncate">{cv.view.sourceAgent}</span>
-                            </span>
-                            <span className="shrink-0 tabular-nums">
-                              {formatRunWhen(cv.resolvedAt)}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                    {projectViewTemplates.map(tpl => (
-                      <div key={tpl.id} className="pj-hub-seat-row" data-hub-view-template={tpl.id}>
-                        <div className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <CustomViewIcon icon={tpl.icon} size={13} />
-                            <span className="truncate text-caption font-medium text-foreground">
-                              {tpl.title}
-                            </span>
-                          </span>
-                          <Button
-                            variant="secondary"
-                            size="compact"
-                            loading={importingTplId === tpl.id}
-                            onClick={() => void handleImportTemplate(tpl.id)}
-                          >
-                            {"导入"}
-                          </Button>
-                        </div>
-                        <div className="mt-0.5 text-micro text-muted-foreground">
-                          {"项目模板 .helm/views.json（未启用）"}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ) : null}
-
-              {/* Collapsible Idle Worktrees (Orca clean repos drawer) */}
-              {idleSeats.length > 0 ? (
-                <div className="pj-hub-idle-section">
-                  <button
-                    type="button"
-                    className="pj-hub-idle-toggle"
-                    aria-expanded={showIdle}
-                    onClick={() => setShowIdle(v => !v)}
-                  >
-                    <TreeChevron open={showIdle} />
-                    <span className="min-w-0 flex-1 truncate text-left tabular-nums">
-                      {`空闲工作树 (${idleSeats.length})`}
-                    </span>
-                  </button>
-                  {showIdle ? (
-                    <div className="flex flex-col">{idleSeats.map(renderSeatRailRow)}</div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          </aside>
-        }
-        second={
-          <section className="pj-hub-main" aria-label="Agent 深度介入工作台" data-hub-inspector>
-            {selection.kind === "compare" ? (
+        {/* Body */}
+        {nav.kind === "compare" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+            <Appear from="up" key="ws-compare">
               <ExperienceComparePanel
-                projectId={activeProject?.id ?? null}
-                projectName={activeProject?.name ?? null}
+                projectId={actionProject?.id ?? null}
+                projectName={actionProject?.name ?? null}
                 compareSessions={compareSessions}
                 workspaceItems={workspaceItems}
                 visualGatePolicy={visualGatePolicy}
                 visualGateRules={visualGateRules}
                 onChanged={onRefreshMesh}
-                onOpenPerfAutopsy={() => setSelection({ kind: "perf" })}
+                onOpenPerfAutopsy={() => setNav({ kind: "perf" })}
               />
-            ) : selection.kind === "perf" ? (
+            </Appear>
+          </div>
+        ) : nav.kind === "perf" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+            <Appear from="up" key="ws-perf">
               <PerfAutopsyPanel
-                projectId={activeProject?.id ?? null}
-                projectName={activeProject?.name ?? null}
+                projectId={actionProject?.id ?? null}
+                projectName={actionProject?.name ?? null}
                 perfRuns={perfRuns}
                 perfEvidenceCards={perfEvidenceCards}
                 onChanged={onRefreshMesh}
-                onOpenCompare={() => setSelection({ kind: "compare" })}
+                onOpenCompare={() => setNav({ kind: "compare" })}
               />
-            ) : selection.kind === "lessons" ? (
+            </Appear>
+          </div>
+        ) : nav.kind === "lessons" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+            <Appear from="up" key="ws-lessons">
               <LessonsPanel
                 lessons={lessons}
-                projectId={activeProject?.id ?? null}
-                projectName={activeProject?.name ?? null}
+                projectId={actionProject?.id ?? null}
+                projectName={actionProject?.name ?? null}
                 onChanged={onRefreshMesh}
               />
-            ) : selectedCustomView ? (
-              <CustomViewPanel
-                key={selectedCustomView.view.id}
-                item={selectedCustomView}
-                projectId={activeProject?.id ?? null}
+            </Appear>
+          </div>
+        ) : nav.kind === "views" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+            <Appear from="up" key={`ws-view-${activeCustomView?.view.id ?? "empty"}`}>
+              {customViews.length > 1 ? (
+                <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                  {customViews.map(v => (
+                    <Button
+                      key={v.view.id}
+                      variant={activeCustomView?.view.id === v.view.id ? "secondary" : "ghost"}
+                      size="compact"
+                      onClick={() => setNav({ kind: "views", viewId: v.view.id })}
+                    >
+                      {v.view.title}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+              {activeCustomView ? (
+                <CustomViewPanel
+                  key={activeCustomView.view.id}
+                  item={activeCustomView}
+                  projectId={actionProject?.id ?? null}
+                  onChanged={onRefreshMesh}
+                  onDeleted={() => setNav({ kind: "feed", scope: "all" })}
+                  onOpenFile={
+                    onOpenFile
+                      ? (pid, relPath, line) => onOpenFile(pid, null, "system", relPath, line)
+                      : undefined
+                  }
+                  onNavigatePage={target => {
+                    if (onNavigatePage) onNavigatePage(target);
+                    else if (target === "projects.governance") onNavigateGovernance();
+                    else if (target === "projects.storage") onNavigateStorage();
+                  }}
+                  onRunGovernanceTier={onRunGovernanceTier}
+                  onOpenStylePanel={onOpenStylePanel}
+                  onBuildHandoff={sessKey =>
+                    setHandoffTarget({
+                      projectId: actionProject?.id ?? null,
+                      projectName: actionProject?.name ?? null,
+                      sessionKey: sessKey ?? null,
+                    })
+                  }
+                  onOpenAddLesson={() => setNav({ kind: "lessons" })}
+                  onOpenAgentTerminal={agentId => {
+                    const pid = activeCustomView.view.projectId ?? actionProject?.id ?? null;
+                    if (!pid || !bridge?.meshLaunchAgentTerminal) return;
+                    void bridge.meshLaunchAgentTerminal(pid, agentId, {});
+                  }}
+                />
+              ) : (
+                <div className="py-10">
+                  <EmptyState
+                    message="还没有已保存的自定义视图，连接 Agent 后可直接同步。"
+                    action={
+                      <Button variant="secondary" size="compact" onClick={onOpenConnect}>
+                        {"连接管理"}
+                      </Button>
+                    }
+                  />
+                </div>
+              )}
+            </Appear>
+          </div>
+        ) : effectiveCenterMode === "workspace" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
+            <Appear from="up" key={`chan-ws-${selectedAgentId ?? "all"}`}>
+              <AgentSurfaceSlot
+                page="projects.board"
+                items={workspaceItems}
+                projectId={project?.id ?? null}
+                includeFallbackUnmounted
                 onChanged={onRefreshMesh}
-                onDeleted={() => setSelection({ kind: "overview" })}
                 onOpenFile={
                   onOpenFile
-                    ? (pid, relPath, line) => onOpenFile(pid, null, "system", relPath, line)
+                    ? (pid, wtId, relPath, line) => onOpenFile(pid, wtId, "system", relPath, line)
                     : undefined
                 }
                 onNavigatePage={target => {
@@ -1120,924 +1122,487 @@ export function AgentBoard({
                 onOpenStylePanel={onOpenStylePanel}
                 onBuildHandoff={sessKey =>
                   setHandoffTarget({
-                    projectId: activeProject?.id ?? null,
-                    projectName: activeProject?.name ?? null,
+                    projectId: actionProject?.id ?? null,
+                    projectName: actionProject?.name ?? null,
                     sessionKey: sessKey ?? null,
                   })
                 }
-                onOpenAddLesson={() => setSelection({ kind: "lessons" })}
-                onOpenAgentTerminal={agentId => {
-                  const pid = selectedCustomView.view.projectId ?? activeProject?.id ?? null;
-                  if (!pid || !bridge?.meshLaunchAgentTerminal) {
-                    toast.show("请先选择一个项目再打开 Agent 终端", { tone: "warn" });
-                    return;
-                  }
-                  void bridge.meshLaunchAgentTerminal(pid, agentId, {}).then(res => {
-                    if (!res.ok) toast.show("启动 Agent 终端失败", { tone: "warn" });
-                  });
-                }}
+                onOpenAddLesson={() => setNav({ kind: "lessons" })}
               />
-            ) : selectedSeat ? (
-              /* === ORCA WORKTREE INTERVENTION CONSOLE === */
-              <div className="pj-hub-inspector-inner" data-hub-seat-inspector={seatKey(selectedSeat)}>
-                {/* Command Header */}
-                <header className="pj-hub-seat-header">
-                  <div className="flex flex-col gap-1">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      {selectedSeat.status === "working" || selectedSeat.status === "in_review" ? (
-                        <AgentConcentricSpinner size={14} tone="accent" />
-                      ) : (
-                        <span className="pj-seat-dot" data-tone={seatTone(selectedSeat)} aria-hidden="true" />
-                      )}
-                      <h2 className="truncate text-subtitle font-semibold text-foreground">
-                        {selectedSeat.taskTitle || selectedSeat.branch || selectedSeat.worktreeName}
-                      </h2>
-                      <span
-                        className={
-                          "pj-pill shrink-0 " +
-                          (seatTone(selectedSeat) === "err"
-                            ? "pj-pill-error"
-                            : seatTone(selectedSeat) === "warn"
-                              ? "pj-pill-warn"
-                              : seatTone(selectedSeat) === "ok"
-                                ? "pj-pill-ok"
-                                : "pj-pill-neutral")
-                        }
-                      >
-                        {selectedSeat.statusLabel}
-                      </span>
-                      {selectedSeat.prNumber ? (
-                        <button
-                          type="button"
-                          className="pj-pill pj-pill-neutral shrink-0 cursor-pointer tabular-nums"
-                          onClick={() => {
-                            if (selectedSeat.prUrl && onOpenUrl) onOpenUrl(selectedSeat.prUrl);
-                            else openSeatTarget(selectedSeat, "github");
-                          }}
-                        >
-                          <IconGitPullRequest size={11} aria-hidden="true" />
-                          <span>{`#${selectedSeat.prNumber}`}</span>
-                          {selectedSeat.prUrl ? <IconExternalLink size={10} aria-hidden="true" /> : null}
-                        </button>
-                      ) : null}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-micro text-muted-foreground">
-                      <span className="font-medium text-foreground">{selectedSeat.projectName}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1 font-mono">
-                        <IconGitBranch size={12} aria-hidden="true" />
-                        <span>{selectedSeat.branch || "detached"}</span>
-                      </span>
-                      {selectedSeat.ahead || selectedSeat.behind ? (
-                        <span className="font-mono tabular-nums">{`↑${selectedSeat.ahead} ↓${selectedSeat.behind}`}</span>
-                      ) : null}
-                      {selectedSeat.estimatedCostUsd > 0 ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{`$${selectedSeat.estimatedCostUsd.toFixed(2)}`}</span>
-                        </>
-                      ) : null}
-                      {selectedSeat.totalTokens > 0 ? (
-                        <span className="tabular-nums">{`${compactTokens(selectedSeat.totalTokens)} tok`}</span>
-                      ) : null}
-                    </div>
-                    <div
-                      className="max-w-full truncate font-mono text-micro text-muted-foreground"
-                      title={selectedSeat.worktreePath}
-                    >
-                      {selectedSeat.worktreePath}
-                    </div>
-                  </div>
-
-                  {/* Direct Intervention Action Cluster */}
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    <Menu
-                      align="end"
-                      trigger={
-                        <Button
-                          variant="primary"
-                          size="compact"
-                          leadingIcon={IconTerminal2}
-                          loading={Boolean(launchingAgent)}
-                          onClick={() => {}}
-                        >
-                          {"终端启 Agent"}
-                        </Button>
-                      }
-                      items={TERMINAL_AGENTS.map(a => ({
-                        label: `用 ${a.label} 打开此工作树`,
-                        onSelect: () => void handleLaunchTerminal(selectedSeat, a.id),
-                      }))}
-                    />
-                    <Button
-                      variant="secondary"
-                      size="compact"
-                      leadingIcon={IconGitCommit}
-                      onClick={() => openSeatTarget(selectedSeat, "git", "changes")}
-                    >
-                      {selectedSeat.dirtyCount > 0 ? `看变更 (${selectedSeat.dirtyCount})` : "看变更"}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="compact"
-                      leadingIcon={IconShieldCheck}
-                      onClick={() => openSeatTarget(selectedSeat, "governance")}
-                    >
-                      {"代码检查"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      trailingIcon={IconArrowRight}
-                      onClick={() =>
-                        onOpenTimeline({
-                          projectId: selectedSeat.projectId,
-                          projectName: selectedSeat.projectName,
-                          title: selectedSeat.taskTitle || selectedSeat.branch || selectedSeat.worktreeName,
-                          worktreeId: selectedSeat.worktreeId,
-                          branch: selectedSeat.branch,
-                          prNumber: selectedSeat.prNumber,
-                          prUrl: selectedSeat.prUrl,
-                          primaryAgent: selectedSeat.primaryAgent,
-                        })
-                      }
-                    >
-                      {"时间线"}
-                    </Button>
-                    <IconButton
-                      icon={IconSend}
-                      size="compact"
-                      label="生成该工作树无损交接包"
-                      onClick={() =>
-                        setHandoffTarget({
-                          projectId: selectedSeat.projectId,
-                          projectName: selectedSeat.projectName,
-                          worktreeId: selectedSeat.worktreeId,
-                        })
-                      }
-                    />
-                    <IconButton
-                      icon={IconCopy}
-                      size="compact"
-                      label="复制该工作树交接单给 Agent"
-                      onClick={() => onCopySeatHandoff(selectedSeat)}
-                    />
-                    <OpenWithMenu
-                      iconOnly
-                      targetKind="dir"
-                      title={`打开方式：${selectedSeat.worktreeName}`}
-                      onOpen={appId => onOpenFile?.(selectedSeat.projectId, selectedSeat.worktreeId, appId, ".")}
-                    />
-                    {onOpenFolder ? (
-                      <IconButton
-                        icon={IconFolder}
-                        size="compact"
-                        label="在资源管理器中打开目录"
-                        onClick={() => onOpenFolder(selectedSeat.projectId, selectedSeat.worktreeId)}
-                      />
-                    ) : null}
-                  </div>
-                </header>
-
-                {/* Scrollable Intervention Body */}
-                <div className="pj-hub-inspector-scroll">
-                  {/* Blocker Callout (only when action is genuinely required) */}
-                  {selectedSeat.status === "needs_you" || selectedSeat.conflictCount > 0 || selectedSeat.governanceTripped ? (
-                    <div className="pj-hub-callout" data-tone="error">
-                      <IconAlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-caption font-semibold text-foreground">{selectedSeat.statusLabel}</div>
-                        {selectedSeat.statusDetail ? (
-                          <div className="mt-0.5 text-micro text-muted-foreground">{selectedSeat.statusDetail}</div>
-                        ) : null}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {selectedSeat.conflictCount > 0 ? (
-                          <Button
-                            variant="secondary"
-                            size="compact"
-                            onClick={() => openSeatTarget(selectedSeat, "git", "worktrees")}
-                          >
-                            {"查看冲突"}
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant="primary"
-                          size="compact"
-                          onClick={() => openSeatTarget(selectedSeat, selectedSeat.targetTab)}
-                        >
-                          {"立即处理"}
-                        </Button>
-                      </div>
-                    </div>
+            </Appear>
+          </div>
+        ) : (
+          <div className="pj-comm-stream-shell">
+            <div className="pj-comm-stream-row">
+              <div
+                ref={scrollRef}
+                className="pj-comm-stream"
+                onScroll={syncActiveRailFromScroll}
+              >
+                <Appear
+                  from="up"
+                  key={`${nav.kind}:${nav.kind === "agent" ? nav.agent : nav.scope}:${effectiveCenterMode}`}
+                  className="pj-comm-stream-inner"
+                >
+                  {effectiveCenterMode === "feed" && scopedEvents.length > 0 ? (
+                    <div className="pj-comm-day-label">{"今天"}</div>
                   ) : null}
 
-                  {/* 4-Stage Orca Pipeline Strip */}
-                  <section className="pj-hub-stage-strip" aria-label="工作树推进阶段">
-                    {seatStages(selectedSeat).map((st, idx) => (
-                      <div key={st.id} className="pj-hub-stage-step" data-state={st.state}>
-                        <div className="flex items-center gap-1.5">
-                          <span className="pj-hub-stage-num tabular-nums">{idx + 1}</span>
-                          <span className="truncate text-caption font-medium text-foreground">{st.label}</span>
-                        </div>
-                        <span className="truncate text-micro text-muted-foreground tabular-nums">{st.detail}</span>
-                      </div>
-                    ))}
-                  </section>
+                  {effectiveCenterMode === "feed"
+                    ? scopedEvents.map(ev => {
+                        const railKey = `ev:${ev.id}`;
+                        const agentLabel =
+                          agents.find(a => a.agent === ev.agent)?.label ?? ev.agent;
+                        const showAgentTarget = nav.kind !== "agent" && ev.agent !== "all";
 
-                  {/* Quick Signal Summary + Scope Chips */}
-                  <section className="pj-hub-section">
-                    <div className="pj-hub-section-head">
-                      <span className="text-caption font-semibold text-foreground">{"工作区事实与快捷审查"}</span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {onStartReview ? (
-                          <>
-                            <Button
-                              variant="ghost"
-                              size="compact"
-                              onClick={() => onStartReview(selectedSeat.projectId, "fast")}
-                            >
-                              {"增量审查"}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="compact"
-                              onClick={() => onStartReview(selectedSeat.projectId, "frontend")}
-                            >
-                              {"视觉精审"}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="compact"
-                              onClick={() => onStartReview(selectedSeat.projectId, "release")}
-                            >
-                              {"发版终审"}
-                            </Button>
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div className="pj-hub-facts-bar">
-                      <span>{`改动 ${selectedSeat.dirtyCount}`}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className={selectedSeat.conflictCount > 0 ? "text-destructive font-medium" : undefined}>
-                        {`冲突 ${selectedSeat.conflictCount}`}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className={selectedSeat.scopeOverlapCount > 0 ? "pj-tone-warn font-medium" : undefined}>
-                        {`范围重叠 ${selectedSeat.scopeOverlapCount}`}
-                      </span>
-                      {selectedSeat.ciFailedCount > 0 || selectedSeat.ciPassedCount > 0 || selectedSeat.ciPendingCount > 0 ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className={selectedSeat.ciFailedCount > 0 ? "text-destructive font-medium" : undefined}>
-                            {`CI 通过 ${selectedSeat.ciPassedCount} / 失败 ${selectedSeat.ciFailedCount}`}
-                          </span>
-                        </>
-                      ) : null}
-                      {selectedSeat.unresolvedReviewCount > 0 ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="pj-tone-warn font-medium">{`未决评论 ${selectedSeat.unresolvedReviewCount}`}</span>
-                        </>
-                      ) : null}
-                    </div>
-
-                    {selectedSeat.allowedPaths.length > 0 ? (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <span className="text-micro text-muted-foreground">{"任务范围"}</span>
-                        {selectedSeat.allowedPaths.map(p => (
-                          <code key={p} className="pj-pill pj-pill-neutral font-mono">
-                            {p}
-                          </code>
-                        ))}
-                      </div>
-                    ) : null}
-                  </section>
-
-                  {/* Active Reviews for this seat's project */}
-                  {selectedSeatReviews.length > 0 ? (
-                    <section className="pj-hub-section">
-                      <div className="pj-hub-section-head">
-                        <span className="text-caption font-semibold text-foreground">
-                          {`进行中的独立审查 (${selectedSeatReviews.length})`}
-                        </span>
-                      </div>
-                      <div className="flex flex-col">
-                        {selectedSeatReviews.map(sess => (
-                          <HairlineRow
-                            key={sess.sessionId}
-                            leading={<IconShieldCheck size={14} aria-hidden="true" />}
-                            title={sess.title}
-                            meta={`第 ${sess.currentRound}/${sess.maxRounds} 轮 · P0 ${sess.counts.p0} / P1 ${sess.counts.p1}`}
-                            trailing={
-                              <>
-                                <Button
-                                  variant="ghost"
-                                  size="compact"
-                                  onClick={() => {
-                                    if (onInspectReview) onInspectReview(sess);
-                                    else openSeatTarget(selectedSeat, "governance");
-                                  }}
-                                >
-                                  {"查看账本"}
-                                </Button>
-                                <InlineConfirmAction
-                                  label="取消"
-                                  confirmLabel="确认取消"
-                                  busy={cancellingId === sess.sessionId}
-                                  onConfirm={() => handleCancelReview(sess)}
-                                />
-                              </>
-                            }
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  ) : null}
-
-                  {/* Project-Scoped Agent Workspace Bus (Decisions / Plans / Todos / Findings / Consensus) */}
-                  {selectedSeatItems.length > 0 ? (
-                    <section className="pj-hub-section">
-                      <AgentSurfaceSlot
-                        page="projects.board"
-                        items={selectedSeatItems}
-                        projectId={selectedSeat.projectId}
-                        showClosed={false}
-                        includeFallbackUnmounted
-                        onChanged={onRefreshMesh}
-                        onOpenFile={
-                          onOpenFile
-                            ? (pid, wtId, relPath, line) => onOpenFile(pid, wtId, "system", relPath, line)
-                            : undefined
-                        }
-                        onNavigatePage={target => {
-                          if (onNavigatePage) onNavigatePage(target);
-                          else if (target === "projects.governance") openSeatTarget(selectedSeat, "governance");
-                          else if (target === "projects.storage") onNavigateStorage();
-                        }}
-                        onRunGovernanceTier={onRunGovernanceTier}
-                        onOpenStylePanel={onOpenStylePanel}
-                        onBuildHandoff={sessKey =>
-                          setHandoffTarget({
-                            projectId: selectedSeat.projectId,
-                            projectName: selectedSeat.projectName,
-                            worktreeId: selectedSeat.worktreeId,
-                            sessionKey: sessKey ?? null,
-                          })
-                        }
-                        onOpenAddLesson={() => setSelection({ kind: "lessons" })}
-                        onOpenAgentTerminal={(agentId, pid, wtId) => {
-                          if (!bridge?.meshLaunchAgentTerminal) return;
-                          void bridge.meshLaunchAgentTerminal(pid, agentId, { worktreeId: wtId }).then(res => {
-                            if (!res.ok) toast.show("启动 Agent 终端失败", { tone: "warn" });
-                          });
-                        }}
-                      />
-                    </section>
-                  ) : null}
-
-                  {/* Recent MCP / Hook activity for this project */}
-                  {selectedSeatActivities.length > 0 ? (
-                    <section className="pj-hub-section">
-                      <div className="pj-hub-section-head">
-                        <span className="text-caption font-semibold text-foreground">
-                          {`最近动态 (${selectedSeatActivities.length})`}
-                        </span>
-                      </div>
-                      <div className="flex flex-col">
-                        {selectedSeatActivities.slice(0, 8).map(act => (
-                          <div key={act.id} className="pj-mesh-activity-row">
-                            <AgentMark agent={act.agent} variant="icon" size={14} />
-                            <span className="min-w-0 flex-1 truncate text-micro text-foreground" title={act.summary}>
-                              {act.summary}
-                            </span>
-                            <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                              {formatRunWhen(act.timestamp)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
-              /* === GLOBAL AGENT INTERVENTION OVERVIEW === */
-              <div className="pj-hub-inspector-inner" data-hub-overview>
-                {/* Top Metrics & Toolbar Bar */}
-                <header className="pj-hub-overview-bar">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
-                    <button
-                      type="button"
-                      className="pj-hub-stat"
-                      onClick={() => {
-                        setFleetFilter("attention");
-                        setItemFilter("decision");
-                      }}
-                    >
-                      <span className="text-micro text-muted-foreground">{"待你拍板"}</span>
-                      <span
-                        className={
-                          "text-subtitle font-semibold tabular-nums " +
-                          (pendingDecisions.length > 0 ? "text-destructive" : "text-foreground")
-                        }
-                      >
-                        {pendingDecisions.length}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="pj-hub-stat"
-                      onClick={() => {
-                        if (needsYouSeats[0]) setSelection({ kind: "seat", key: seatKey(needsYouSeats[0]) });
-                        else setFleetFilter("attention");
-                      }}
-                    >
-                      <span className="text-micro text-muted-foreground">{"需介入工作树"}</span>
-                      <span
-                        className={
-                          "text-subtitle font-semibold tabular-nums " +
-                          (needsYouSeats.length > 0 ? "text-destructive" : "text-foreground")
-                        }
-                      >
-                        {needsYouSeats.length}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="pj-hub-stat"
-                      onClick={() => {
-                        if (activeFleetSeats[0]) setSelection({ kind: "seat", key: seatKey(activeFleetSeats[0]) });
-                        else setFleetFilter("active");
-                      }}
-                    >
-                      <span className="text-micro text-muted-foreground">{"活跃工作树"}</span>
-                      <span className="text-subtitle font-semibold text-foreground tabular-nums">
-                        {activeFleetSeats.length}
-                      </span>
-                    </button>
-                    <button type="button" className="pj-hub-stat" onClick={onOpenConnect}>
-                      <span className="text-micro text-muted-foreground">{"已接通 Agent"}</span>
-                      <span className="text-subtitle font-semibold text-foreground tabular-nums">
-                        {connectedAgents.length}
-                      </span>
-                    </button>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {activeProject ? (
-                      <Button
-                        variant="secondary"
-                        size="compact"
-                        leadingIcon={IconSend}
-                        onClick={() =>
-                          setHandoffTarget({
-                            projectId: activeProject.id,
-                            projectName: activeProject.name,
-                          })
-                        }
-                      >
-                        {"生成交接包"}
-                      </Button>
-                    ) : null}
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      leadingIcon={IconSparkles}
-                      onClick={() =>
-                        void copyPlainText(
-                          BUILD_CUSTOM_VIEW_PROMPT,
-                          "已复制新建自定义工作面指令，粘贴给任意 Agent 即可生成",
-                        )
-                      }
-                    >
-                      {"新建工作面"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      leadingIcon={IconPalette}
-                      onClick={onOpenStylePanel}
-                    >
-                      {"界面风格"}
-                    </Button>
-                    <IconButton
-                      icon={IconRefresh}
-                      size="compact"
-                      label="刷新中枢状态"
-                      disabled={meshLoading || boardLoading}
-                      onClick={() => void onRefreshMesh()}
-                    />
-                  </div>
-                </header>
-
-                {/* Filter Strip */}
-                <div className="pj-hub-subbar">
-                  <Segmented
-                    size="compact"
-                    value={itemFilter}
-                    onChange={v => setItemFilter(v as ItemFilter)}
-                    aria-label="按协同内容类型筛选"
-                    items={[
-                      { value: "all", label: "全部" },
-                      {
-                        value: "decision",
-                        label: "待拍板",
-                        count: pendingDecisions.length > 0 ? String(pendingDecisions.length) : undefined,
-                        countTone: pendingDecisions.length > 0 ? "danger" : undefined,
-                      },
-                      { value: "plan_todo", label: "计划与待办" },
-                      { value: "finding", label: "新发现" },
-                      { value: "consensus", label: "共识风格" },
-                    ]}
-                  />
-                  <Button variant="ghost" size="compact" onClick={() => setShowClosed(v => !v)}>
-                    {showClosed ? "隐藏已完结" : "查看已完结"}
-                  </Button>
-                </div>
-
-                {/* Scrollable Overview Content */}
-                <div className="pj-hub-inspector-scroll">
-                  {/* Context Window Health Alert Strip (zero-noise: renders only when sessions need attention) */}
-                  <ContextHealthStrip
-                    summary={contextHealth}
-                    onInspectBloat={item => setBloatSessionKey(item.sessionKey)}
-                    onHandoff={item =>
-                      setHandoffTarget({
-                        projectId: activeProject?.id ?? null,
-                        projectName: item.projectName ?? activeProject?.name ?? null,
-                        sessionKey: item.sessionKey,
-                        sessionTitle: item.title,
-                      })
-                    }
-                  />
-
-                  {/* Pinned page_slot custom views targeting projects.board */}
-                  {customViews
-                    .filter(
-                      cv =>
-                        cv.view.mount.kind === "page_slot" &&
-                        cv.view.mount.page === "projects.board" &&
-                        cv.resolvedBlocks.length > 0,
-                    )
-                    .map(cv => (
-                      <section key={cv.view.id} className="pj-hub-section" data-hub-slot-view={cv.view.id}>
-                        <div className="pj-hub-section-head">
-                          <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-foreground">
-                            <CustomViewIcon icon={cv.view.icon} size={14} />
-                            <span>{cv.view.title}</span>
-                            {cv.view.pendingConfirm ? (
-                              <span className="pj-pill pj-pill-warn">{"待确认"}</span>
-                            ) : null}
-                          </span>
-                          <Button
-                            variant="ghost"
-                            size="compact"
-                            onClick={() => setSelection({ kind: "view", id: cv.view.id })}
-                          >
-                            {"管理工作面"}
-                          </Button>
-                        </div>
-                        <DeclarativeSurfaceRenderer
-                          blocks={cv.resolvedBlocks}
-                          onOpenFile={
-                            onOpenFile && (cv.view.projectId ?? activeProject?.id)
-                              ? (relPath, line) =>
-                                  onOpenFile(
-                                    (cv.view.projectId ?? activeProject?.id)!,
-                                    null,
-                                    "system",
-                                    relPath,
-                                    line,
-                                  )
-                              : undefined
-                          }
-                          onAction={act => {
-                            const pid = cv.view.projectId ?? activeProject?.id ?? null;
-                            switch (act.intent) {
-                              case "refresh_view":
-                                void onRefreshMesh();
-                                break;
-                              case "copy_text":
-                                if (act.value) void copyPlainText(act.value, "已复制");
-                                break;
-                              case "open_file":
-                                if (act.value && pid && onOpenFile) onOpenFile(pid, null, "system", act.value, act.line);
-                                break;
-                              case "navigate_page":
-                                if (act.value) {
-                                  if (onNavigatePage) onNavigatePage(act.value);
-                                  else if (act.value === "projects.governance") onNavigateGovernance();
-                                  else if (act.value === "projects.storage") onNavigateStorage();
+                        // 1. Quiet aggregated read record
+                        if (ev.kind === "read_info" && ev.direction === "read_aggregate") {
+                          return (
+                            <div key={ev.id} className="pj-comm-read-row" data-comm-item={railKey}>
+                              <Disclosure
+                                flush
+                                highlight="trigger"
+                                summary={
+                                  <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                                    <span className="flex min-w-0 items-center gap-2.5">
+                                      <span className="pj-comm-soft-tag">{"读取信息"}</span>
+                                      <span className="truncate text-caption text-muted-foreground">
+                                        {ev.body}
+                                      </span>
+                                    </span>
+                                    <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
+                                      {`${ev.callCount} 次调用`}
+                                    </span>
+                                  </span>
                                 }
-                                break;
-                              case "run_governance_tier": {
-                                const tier = act.value === "full" || act.value === "pre_commit" ? act.value : "quick";
-                                onRunGovernanceTier?.(tier);
-                                break;
-                              }
-                              case "open_storage_cleanup":
-                                if (onNavigatePage) onNavigatePage("projects.storage");
-                                else onNavigateStorage();
-                                break;
-                              case "open_style_panel":
-                                onOpenStylePanel?.();
-                                break;
-                              case "build_handoff":
-                                setHandoffTarget({
-                                  projectId: pid,
-                                  projectName: activeProject?.name ?? null,
-                                  sessionKey: act.value ?? null,
-                                });
-                                break;
-                              case "add_lesson":
-                                setSelection({ kind: "lessons" });
-                                break;
-                              case "open_agent_terminal": {
-                                const targetAgent = act.value?.trim() || "claude";
-                                if (pid && bridge?.meshLaunchAgentTerminal) {
-                                  void bridge.meshLaunchAgentTerminal(pid, targetAgent, {}).then(res => {
-                                    if (!res.ok) toast.show("启动 Agent 终端失败", { tone: "warn" });
-                                  });
-                                } else {
-                                  toast.show("请先选择一个项目再打开 Agent 终端", { tone: "warn" });
-                                }
-                                break;
-                              }
-                              default:
-                                break;
-                            }
-                          }}
-                        />
-                      </section>
-                    ))}
+                              >
+                                <pre className="pj-comm-json">
+                                  {prettyJson(ev.wireDetail ?? { agent: ev.agent, calls: ev.callCount })}
+                                </pre>
+                              </Disclosure>
+                            </div>
+                          );
+                        }
 
-                  {/* Immediate Attention Worktrees Strip (never leaves overview hollow when worktrees need you!) */}
-                  {itemFilter === "all" && needsYouSeats.length > 0 ? (
-                    <section className="pj-hub-section" data-hub-overview-attention>
-                      <div className="pj-hub-section-head">
-                        <span className="text-caption font-semibold text-foreground">
-                          {`需要介入的工作树 (${needsYouSeats.length})`}
-                        </span>
-                      </div>
-                      <div className="flex flex-col">
-                        {needsYouSeats.map(seat => (
-                          <HairlineRow
-                            key={seatKey(seat)}
-                            leading={<span className="pj-seat-dot" data-tone="err" aria-hidden="true" />}
-                            title={
-                              <span className="inline-flex flex-wrap items-center gap-2">
-                                <span>{`${seat.projectName} · ${seat.taskTitle || seat.branch || seat.worktreeName}`}</span>
-                                <span className="pj-pill pj-pill-error">{seat.statusLabel}</span>
-                              </span>
-                            }
-                            meta={
-                              <>
-                                <span className="font-mono">{seat.branch || "detached"}</span>
-                                {seat.dirtyCount > 0 ? <span className="tabular-nums">{`${seat.dirtyCount} 处改动`}</span> : null}
-                                {seat.estimatedCostUsd > 0 ? <span className="tabular-nums">{`$${seat.estimatedCostUsd.toFixed(2)}`}</span> : null}
-                              </>
-                            }
-                            trailing={
-                              <>
-                                <Button
-                                  variant="secondary"
-                                  size="compact"
-                                  onClick={() => setSelection({ kind: "seat", key: seatKey(seat) })}
-                                >
-                                  {"介入处理"}
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="compact"
-                                  trailingIcon={IconArrowRight}
-                                  onClick={() => openSeatTarget(seat, seat.targetTab)}
-                                >
-                                  {"去工作台"}
-                                </Button>
-                              </>
-                            }
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  ) : null}
-
-                  {/* Active Reviews */}
-                  {activeReviews.length > 0 ? (
-                    <section className="pj-hub-section" data-board-active-reviews>
-                      <div className="pj-hub-section-head">
-                        <span className="text-caption font-semibold text-foreground">
-                          {`活跃审查闭环 (${activeReviews.length})`}
-                        </span>
-                      </div>
-                      <div className="flex flex-col">
-                        {activeReviews.slice(0, 5).map(sess => (
-                          <HairlineRow
-                            key={sess.sessionId}
-                            leading={<IconShieldCheck size={14} aria-hidden="true" />}
-                            title={
-                              <span className="inline-flex flex-wrap items-center gap-2">
-                                <span>{sess.title}</span>
-                                <span
-                                  className="kit-status-tag"
-                                  data-tone={
-                                    sess.status === "escalated"
-                                      ? "error"
-                                      : sess.status === "in_progress"
-                                        ? "accent"
-                                        : "neutral"
+                        // 2. Outbound Helm reminder / manual notice (right-aligned soft card, zero border)
+                        if (ev.direction === "helm_to_agent" || ev.direction === "manual_notice") {
+                          const senderLabel =
+                            ev.direction === "manual_notice" ? "手动通知" : "Helm 自动提醒";
+                          return (
+                            <div key={ev.id} className="pj-comm-outbound" data-comm-item={railKey}>
+                              <div className="pj-comm-outbound-meta tabular-nums">
+                                <span>{showAgentTarget ? `${senderLabel} → ${agentLabel}` : senderLabel}</span>
+                                <span>{formatClock(ev.createdAt)}</span>
+                              </div>
+                              <div className="pj-comm-outbound-bubble">
+                                <p className="whitespace-pre-wrap text-body leading-relaxed text-foreground">
+                                  {ev.body}
+                                </p>
+                              </div>
+                              <div className="pj-comm-outbound-foot">
+                                <Disclosure
+                                  flush
+                                  highlight="trigger"
+                                  summary={
+                                    <span className="text-micro text-muted-foreground tabular-nums">
+                                      {`${ev.status === "read" ? "已读" : "已投递"}${ev.delivery === "cli_trigger" ? " · 命令行" : ""} · 详情`}
+                                    </span>
                                   }
                                 >
-                                  {sess.status === "escalated"
-                                    ? "需你决定"
-                                    : sess.status === "waiting_for_agent" || sess.status === "open"
-                                      ? "待 Agent 接单"
-                                      : "进行中"}
-                                </span>
-                              </span>
-                            }
-                            meta={`${sess.projectName} · 第 ${sess.currentRound}/${sess.maxRounds} 轮`}
-                            trailing={
-                              <>
-                                <Button
-                                  variant="ghost"
-                                  size="compact"
-                                  trailingIcon={IconArrowRight}
-                                  onClick={() => {
-                                    if (onInspectReview) onInspectReview(sess);
-                                    else onNavigateGovernance();
-                                  }}
-                                >
-                                  {"查看账本"}
-                                </Button>
-                                <InlineConfirmAction
-                                  label="取消"
-                                  confirmLabel="确认取消"
-                                  busy={cancellingId === sess.sessionId}
-                                  onConfirm={() => handleCancelReview(sess)}
-                                />
-                              </>
-                            }
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  ) : null}
+                                  <pre className="pj-comm-json">
+                                    {prettyJson(
+                                      ev.wireDetail ?? {
+                                        delivery: ev.delivery,
+                                        status: ev.status,
+                                        contextTags: ev.contextTags,
+                                      },
+                                    )}
+                                  </pre>
+                                </Disclosure>
+                              </div>
+                            </div>
+                          );
+                        }
 
-                  {/* Program-Level Agent Workspace Surface */}
-                  {visibleBoardItems.length > 0 ? (
-                    <section className="pj-hub-section">
-                      <AgentSurfaceSlot
-                        page="projects.board"
-                        items={workspaceItems}
-                        projectId={project?.id ?? null}
-                        filterKind={itemFilter}
-                        showClosed={showClosed}
-                        includeFallbackUnmounted
-                        onChanged={onRefreshMesh}
-                        onOpenFile={
-                          onOpenFile
-                            ? (pid, wtId, relPath, line) => onOpenFile(pid, wtId, "system", relPath, line)
-                            : undefined
-                        }
-                        onNavigatePage={target => {
-                          if (onNavigatePage) onNavigatePage(target);
-                          else if (target === "projects.governance") onNavigateGovernance();
-                          else if (target === "projects.storage") onNavigateStorage();
-                        }}
-                        onRunGovernanceTier={onRunGovernanceTier}
-                        onOpenStylePanel={onOpenStylePanel}
-                        onBuildHandoff={sessKey =>
-                          setHandoffTarget({
-                            projectId: project?.id ?? activeProject?.id ?? null,
-                            projectName: project?.name ?? activeProject?.name ?? null,
-                            sessionKey: sessKey ?? null,
-                          })
-                        }
-                        onOpenAddLesson={() => setSelection({ kind: "lessons" })}
-                        onOpenAgentTerminal={(agentId, pid, wtId) => {
-                          if (!bridge?.meshLaunchAgentTerminal) return;
-                          void bridge.meshLaunchAgentTerminal(pid, agentId, { worktreeId: wtId }).then(res => {
-                            if (!res.ok) toast.show("启动 Agent 终端失败", { tone: "warn" });
-                          });
-                        }}
-                      />
-                    </section>
-                  ) : boardItems.length > 0 ? (
-                    <div className="py-6">
-                      <EmptyState
-                        message={itemFilter !== "all" ? "当前筛选下没有内容。" : "所有协同事项均已完结。"}
-                        action={
-                          <div className="flex flex-wrap items-center gap-2">
-                            {itemFilter !== "all" ? (
-                              <Button variant="secondary" size="compact" onClick={() => setItemFilter("all")}>
-                                {"显示全部"}
-                              </Button>
+                        // 3. Inbound Agent report / reply (borderless prose directly on card surface)
+                        return (
+                          <article key={ev.id} className="pj-comm-inbound" data-comm-item={railKey}>
+                            <div className="pj-comm-inbound-head">
+                              <span className="text-caption font-semibold text-foreground">{agentLabel}</span>
+                              <span className="text-micro text-muted-foreground tabular-nums">
+                                {formatClock(ev.createdAt)}
+                              </span>
+                            </div>
+                            <p className="whitespace-pre-wrap text-body leading-relaxed text-foreground">
+                              {ev.body}
+                            </p>
+                            {ev.links.length > 0 ? (
+                              <div className="pj-comm-links">
+                                {ev.links.map((lk, idx) => (
+                                  <div key={`${ev.id}-lk-${idx}`} className="pj-comm-link-row">
+                                    <span className="flex min-w-0 items-baseline gap-2.5">
+                                      <span className="shrink-0 text-caption font-medium text-foreground">
+                                        {lk.target === "governance"
+                                          ? "新增检查建议"
+                                          : lk.target === "storage"
+                                            ? "过期构建产物"
+                                            : "关联项目项"}
+                                      </span>
+                                      {lk.detail ? (
+                                        <span className="truncate text-caption text-muted-foreground">
+                                          {lk.detail}
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                    <Button
+                                      variant="ghost"
+                                      size="compact"
+                                      onClick={() => handleLinkAction(lk)}
+                                    >
+                                      {`${lk.label} ›`}
+                                    </Button>
+                                  </div>
+                                ))}
+                              </div>
                             ) : null}
-                            {!showClosed ? (
-                              <Button variant="ghost" size="compact" onClick={() => setShowClosed(true)}>
-                                {"查看已完结"}
-                              </Button>
+                            {ev.wireDetail ? (
+                              <div className="pj-comm-detail-wrap">
+                                <Disclosure
+                                  flush
+                                  highlight="trigger"
+                                  summary={
+                                    <span className="text-micro text-muted-foreground tabular-nums">
+                                      {`调用详情 · ${ev.callCount} 次${ev.durationMs ? ` · ${ev.durationMs}ms` : ""}`}
+                                    </span>
+                                  }
+                                >
+                                  <pre className="pj-comm-json">{prettyJson(ev.wireDetail)}</pre>
+                                </Disclosure>
+                              </div>
                             ) : null}
+                          </article>
+                        );
+                      })
+                    : null}
+
+                  {/* Pending Notices — ZERO outer box, ZERO hard top divider, sits directly on card paper */}
+                  <PresenceList>
+                    {scopedPending.map(ntc => {
+                      const isEditing = editingNoticeId === ntc.id;
+                      const busy = busyNoticeIds.has(ntc.id);
+                      const ntcAgentObj = agents.find(a => a.agent === ntc.agent);
+                      const ntcCanCli = Boolean(ntcAgentObj?.cliAvailable);
+                      const attachSummary = [
+                        ...ntc.contextTags,
+                        (isEditing ? editingNoticeDelivery : ntc.suggestedDelivery) === "cli_trigger"
+                          ? "命令行触发"
+                          : "留言信箱",
+                      ].join(" · ");
+
+                      return (
+                        <PresenceItem
+                          key={ntc.id}
+                          itemKey={ntc.id}
+                          className="pj-comm-pending"
+                          attributes={{
+                            "data-comm-item": `ntc:${ntc.id}`,
+                            "data-pending-notice": ntc.id,
+                          }}
+                        >
+                          <div className="pj-comm-pending-head">
+                            <span className="inline-flex min-w-0 items-center gap-2">
+                              <span className="pj-comm-pending-dot" aria-hidden="true" />
+                              <span className="truncate text-caption font-semibold text-foreground">
+                                {ntc.title}
+                              </span>
+                            </span>
+                            <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
+                              {formatShortAge(ntc.updatedAt) || "刚刚"}
+                            </span>
                           </div>
+
+                          {isEditing ? (
+                            <div className="flex flex-col gap-2">
+                              <TextArea
+                                label="编辑待确认通知内容"
+                                labelHidden
+                                appearance="soft"
+                                rows={3}
+                                fullWidth
+                                autoFocus
+                                value={editingNoticeBody}
+                                onChange={setEditingNoticeBody}
+                                onKeyDown={e => {
+                                  if (isComposing(e)) return;
+                                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                                    e.preventDefault();
+                                    void handleSendPendingNotice(ntc, editingNoticeBody, editingNoticeDelivery);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    setEditingNoticeId(null);
+                                  }
+                                }}
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-micro text-muted-foreground">
+                                    {`附带：${ntc.contextTags.join(" · ") || "当前项目"}`}
+                                  </span>
+                                  {ntcCanCli ? (
+                                    <Segmented<DeliveryMode>
+                                      size="compact"
+                                      value={editingNoticeDelivery}
+                                      onChange={setEditingNoticeDelivery}
+                                      aria-label="选择通知送达方式"
+                                      items={[
+                                        { value: "inbox", label: "留言信箱" },
+                                        { value: "cli_trigger", label: "命令行触发" },
+                                      ]}
+                                    />
+                                  ) : null}
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <Button
+                                    variant="ghost"
+                                    size="compact"
+                                    disabled={busy}
+                                    onClick={() => void handleDismissPendingNotice(ntc)}
+                                  >
+                                    {"忽略"}
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="compact"
+                                    disabled={busy}
+                                    onClick={() => setEditingNoticeId(null)}
+                                  >
+                                    {"取消编辑"}
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    size="compact"
+                                    loading={busy}
+                                    onClick={() =>
+                                      void handleSendPendingNotice(
+                                        ntc,
+                                        editingNoticeBody,
+                                        editingNoticeDelivery,
+                                      )
+                                    }
+                                  >
+                                    {"发送"}
+                                  </Button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <p className="whitespace-pre-wrap text-body leading-relaxed text-foreground">
+                                {ntc.body}
+                              </p>
+                              <div className="pj-comm-pending-foot">
+                                <span className="truncate text-micro text-muted-foreground">
+                                  {`附带：${attachSummary}`}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <Button
+                                    variant="ghost"
+                                    size="compact"
+                                    disabled={busy}
+                                    onClick={() => void handleDismissPendingNotice(ntc)}
+                                  >
+                                    {"忽略"}
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="compact"
+                                    disabled={busy}
+                                    onClick={() => {
+                                      setDockOpen(false);
+                                      setEditingNoticeId(ntc.id);
+                                      setEditingNoticeBody(ntc.body);
+                                      setEditingNoticeDelivery(ntc.suggestedDelivery ?? "inbox");
+                                    }}
+                                  >
+                                    {"修改"}
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    size="compact"
+                                    loading={busy}
+                                    onClick={() => void handleSendPendingNotice(ntc)}
+                                  >
+                                    {"发送"}
+                                  </Button>
+                                </div>
+                              </div>
+                            </>
+                          )}
+                        </PresenceItem>
+                      );
+                    })}
+                  </PresenceList>
+
+                  {((effectiveCenterMode === "feed" && scopedEvents.length === 0 && scopedPending.length === 0) ||
+                    (effectiveCenterMode === "pending" && scopedPending.length === 0)) ? (
+                    <div className="py-12">
+                      <EmptyState
+                        message={
+                          effectiveCenterMode === "pending"
+                            ? "当前没有待确认的通知。"
+                            : connectedAgents.length === 0
+                              ? "还没有已连接的 Agent 通道，先接入后即可自动同步动态。"
+                              : needle
+                                ? "没有匹配的互联记录。"
+                                : "当前通道暂无新的互联动态。"
+                        }
+                        action={
+                          connectedAgents.length === 0 ? (
+                            <Button variant="primary" size="compact" leadingIcon={IconPlugConnected} onClick={onOpenConnect}>
+                              {"连接 Agent"}
+                            </Button>
+                          ) : null
                         }
                       />
                     </div>
-                  ) : (
-                    /* Actionable Hub Launchpad when no workspace items exist yet */
-                    <section className="pj-hub-section" data-hub-launchpad>
-                      <div className="pj-hub-section-head">
-                        <span className="text-caption font-semibold text-foreground">{"Agent 协同空间"}</span>
-                        <span className="text-micro text-muted-foreground">
-                          {"外部 Agent 通过 MCP 同步的计划、待拍板与新发现会实时落在这里"}
-                        </span>
-                      </div>
-                      <div className="flex flex-col">
-                        <HairlineRow
-                          leading={<IconPlugConnected size={14} aria-hidden="true" />}
-                          title={connectedAgents.length > 0 ? "管理本机 Agent 连接与护栏" : "先连接一个本机 Agent"}
-                          meta={
-                            connectedAgents.length > 0
-                              ? `已接通 ${connectedAgents.map(a => a.label).slice(0, 4).join("、")}`
-                              : "支持自动识别全部已安装工具，写入前自动备份"
-                          }
-                          trailing={
-                            <Button
-                              variant={connectedAgents.length === 0 ? "primary" : "secondary"}
-                              size="compact"
-                              onClick={onOpenConnect}
-                            >
-                              {connectedAgents.length === 0 ? "立即连接" : "连接管理"}
-                            </Button>
-                          }
-                        />
-                        {onOpenCreateWorktree ? (
-                          <HairlineRow
-                            leading={<IconGitFork size={14} aria-hidden="true" />}
-                            title="分配隔离工作树并行开发"
-                            meta="为不同 Agent 分配独立分支与允许修改目录，避免工作区冲突"
-                            trailing={
-                              <Button variant="secondary" size="compact" onClick={onOpenCreateWorktree}>
-                                {"分配工作树"}
-                              </Button>
-                            }
-                          />
-                        ) : null}
-                        <HairlineRow
-                          leading={<IconChecks size={14} aria-hidden="true" />}
-                          title="发起代码检查或视觉独立精审"
-                          meta={activeProject ? `当前目标：${activeProject.name}` : "在代码检查页触发专项闭环"}
-                          trailing={
-                            <Button variant="ghost" size="compact" trailingIcon={IconArrowRight} onClick={onNavigateGovernance}>
-                              {"去代码检查"}
-                            </Button>
-                          }
-                        />
-                      </div>
-                    </section>
-                  )}
-
-                  {/* Collapsible Recent Live MCP & Hook Activity */}
-                  {activities.length > 0 ? (
-                    <section className="pj-hub-section">
-                      <button
-                        type="button"
-                        aria-expanded={activityOpen}
-                        onClick={() => setActivityOpen(v => !v)}
-                        className="pj-hub-activity-toggle"
-                      >
-                        <span className="inline-flex items-center gap-1.5 tabular-nums">
-                          <TreeChevron open={activityOpen} />
-                          <span>{`最近 MCP 与护栏动态 (${activities.length})`}</span>
-                        </span>
-                      </button>
-                      {activityOpen ? (
-                        <div className="flex flex-col pt-1">
-                          {activities.slice(0, 12).map(act => (
-                            <div key={act.id} className="pj-mesh-activity-row">
-                              <AgentMark agent={act.agent} variant="icon" size={14} />
-                              <span className="min-w-0 flex-1 truncate text-micro text-foreground" title={act.summary}>
-                                {act.summary}
-                              </span>
-                              <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                                {formatRunWhen(act.timestamp)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                    </section>
                   ) : null}
-                </div>
+                </Appear>
               </div>
-            )}
-          </section>
-        }
-      />
+
+              {/* Right-edge genuine @ui/kit PositionRail */}
+              {railMarks.length >= 2 ? (
+                <div className="pj-comm-rail-wrap">
+                  <PositionRail
+                    marks={railMarks}
+                    active={activeRailKey}
+                    onPick={jumpToRailKey}
+                    aria-label="互联动态快速定位"
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            {/* Bottom Flex-Flow Spatial-Continuity Dock (ZERO occlusion, ZERO layout padding transitions, 100% @ui/kit) */}
+            <div
+              className="pj-comm-dock"
+              data-comm-dock
+              data-open={dockOpen && editingNoticeId === null ? "true" : "false"}
+              hidden={editingNoticeId !== null}
+            >
+              <DockMorph
+                open={dockOpen}
+                hidden={editingNoticeId !== null}
+                collapsedClassName="flex justify-center"
+                expandedClassName="pj-comm-dock-card"
+                expandedLabel={`手动通知 ${targetNoticeAgent?.label ?? "Agent"}`}
+                collapsed={
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    leadingIcon={IconSend}
+                    className="pj-comm-dock-pill"
+                    onClick={() => setDockOpen(true)}
+                  >
+                    {`手动通知 ${targetNoticeAgent?.label ?? "Agent"}`}
+                  </Button>
+                }
+                expanded={
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                        <span className="shrink-0 text-caption font-semibold text-foreground">
+                          {`通知 ${targetNoticeAgent?.label ?? "Agent"}`}
+                        </span>
+                        <Segmented<DeliveryMode>
+                          size="compact"
+                          value={dockDelivery}
+                          onChange={setDockDelivery}
+                          aria-label="选择通知送达方式"
+                          items={[
+                            { value: "inbox", label: "留言信箱 · 不耗额度" },
+                            {
+                              value: "cli_trigger",
+                              label: "命令行触发 · 耗额度",
+                              disabled: !targetCanCliTrigger,
+                            },
+                          ]}
+                        />
+                      </div>
+                      <IconButton
+                        icon={IconChevronDown}
+                        label="收起手动通知"
+                        size="compact"
+                        onClick={() => setDockOpen(false)}
+                      />
+                    </div>
+
+                    <TextArea
+                      label="手动通知内容"
+                      labelHidden
+                      appearance="soft"
+                      rows={3}
+                      fullWidth
+                      autoFocus
+                      value={dockText}
+                      onChange={setDockText}
+                      placeholder="输入要通知对方的复核要点或提醒（只读协作，处理前先征求确认）…"
+                      onKeyDown={e => {
+                        if (isComposing(e)) return;
+                        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          void handleSendManualDock();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setDockOpen(false);
+                        }
+                      }}
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {CONTEXT_TAG_OPTIONS.map(tag => {
+                          const picked = dockTags.includes(tag);
+                          return (
+                            <Button
+                              key={tag}
+                              variant={picked ? "secondary" : "ghost"}
+                              size="compact"
+                              leadingIcon={picked ? IconCheck : IconPlus}
+                              aria-pressed={picked}
+                              onClick={() => toggleDockTag(tag)}
+                            >
+                              {tag}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          disabled={dockSending}
+                          onClick={() => setDockOpen(false)}
+                        >
+                          {"取消"}
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="compact"
+                          loading={dockSending}
+                          disabled={!dockText.trim() || !targetNoticeAgent}
+                          onClick={() => void handleSendManualDock()}
+                        >
+                          {"发送"}
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                }
+              />
+            </div>
+          </div>
+        )}
+      </section>
 
       <SessionBloatSheet
         open={Boolean(bloatSessionKey)}
@@ -2047,8 +1612,8 @@ export function AgentBoard({
         sessionKey={bloatSessionKey}
         onStartHandoff={(sk, title) =>
           setHandoffTarget({
-            projectId: activeProject?.id ?? null,
-            projectName: activeProject?.name ?? null,
+            projectId: actionProject?.id ?? null,
+            projectName: actionProject?.name ?? null,
             sessionKey: sk,
             sessionTitle: title,
           })
@@ -2060,8 +1625,8 @@ export function AgentBoard({
         onOpenChange={open => {
           if (!open) setHandoffTarget(null);
         }}
-        projectId={handoffTarget?.projectId ?? activeProject?.id ?? null}
-        projectName={handoffTarget?.projectName ?? activeProject?.name ?? null}
+        projectId={handoffTarget?.projectId ?? actionProject?.id ?? null}
+        projectName={handoffTarget?.projectName ?? actionProject?.name ?? null}
         worktreeId={handoffTarget?.worktreeId ?? null}
         sessionKey={handoffTarget?.sessionKey ?? null}
         sessionTitle={handoffTarget?.sessionTitle ?? null}

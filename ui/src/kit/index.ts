@@ -44,7 +44,7 @@ export type { DetailRow, WidgetColorMode, WidgetSurface } from "./widgets";
 export { Markdown, Highlight, parseMarkdown, extractMarkdownHeadings, clearMarkdownCache } from "./markdown";
 export { clearCodeTokenCache } from "./code-tokens";
 export type { MarkdownHeading } from "./markdown";
-export { Marquee, SlideIn, Appear, ViewportAppear, TabPanel, DropdownPanel } from "./marquee";
+export { Marquee, SlideIn, Appear, ViewportAppear, TabPanel, DropdownPanel, DockMorph, PresenceList, PresenceItem } from "./marquee";
 export { AccentProgressBar, ScanPulseRow, StepPills, StepStage, type StepPillItem } from "./step-flow";
 export {
   AgentAvatarStack,

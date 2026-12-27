@@ -2,6 +2,7 @@
   {
     "id": "antigravity",
     "label": "Antigravity",
+    "channelKind": "editor",
     "scope": "user",
     "format": "json_mcp_servers",
     "detectBins": ["agy.exe", "agy.cmd", "agy", "antigravity.exe", "antigravity"],
@@ -18,10 +19,15 @@
   {
     "id": "claude",
     "label": "Claude Code",
+    "channelKind": "cli",
+    "cliDispatch": {
+      "args": ["-p", "--permission-mode", "plan"],
+      "stdinPrompt": true
+    },
     "scope": "project",
     "format": "json_mcp_servers",
     "claudeMcpjsonApprove": true,
-    "detectBins": ["claude.cmd", "claude.exe", "claude.ps1", "claude"],
+    "detectBins": ["claude.exe", "claude.cmd", "claude"],
     "detectDirs": ["$HOME/.claude"],
     "pathRules": [
       { "mode": "create_default", "path": "$PROJECT/.mcp.json" }
@@ -41,9 +47,14 @@
   {
     "id": "codex",
     "label": "Codex",
+    "channelKind": "cli",
+    "cliDispatch": {
+      "args": ["exec", "--sandbox", "read-only", "-"],
+      "stdinPrompt": true
+    },
     "scope": "user",
     "format": "toml_codex",
-    "detectBins": ["codex.cmd", "codex.exe", "codex.ps1", "codex"],
+    "detectBins": ["codex.exe", "codex.cmd", "codex"],
     "detectDirs": ["$HOME/.codex"],
     "detectFiles": ["$HOME/.codex/config.toml"],
     "pathRules": [
@@ -66,9 +77,10 @@
   {
     "id": "cursor",
     "label": "Cursor",
+    "channelKind": "editor",
     "scope": "user",
     "format": "json_mcp_servers",
-    "detectBins": ["cursor.cmd", "cursor.exe", "cursor"],
+    "detectBins": ["cursor.exe", "cursor.cmd", "cursor"],
     "detectDirs": ["$HOME/.cursor"],
     "detectFiles": ["$HOME/.cursor/mcp.json"],
     "pathRules": [
@@ -89,9 +101,10 @@
   {
     "id": "opencode",
     "label": "OpenCode",
+    "channelKind": "cli",
     "scope": "user",
     "format": "json_mcp_local",
-    "detectBins": ["opencode.cmd", "opencode.exe", "opencode.ps1", "opencode"],
+    "detectBins": ["opencode.exe", "opencode.cmd", "opencode"],
     "detectDirs": ["$HOME/.config/opencode"],
     "detectFiles": ["$HOME/.config/opencode/opencode.jsonc", "$HOME/.config/opencode/opencode.json"],
     "pathRules": [
@@ -107,9 +120,10 @@
   {
     "id": "gemini",
     "label": "Gemini CLI",
+    "channelKind": "cli",
     "scope": "user",
     "format": "json_mcp_servers",
-    "detectBins": ["gemini.cmd", "gemini.exe", "gemini.ps1", "gemini"],
+    "detectBins": ["gemini.exe", "gemini.cmd", "gemini"],
     "detectFiles": ["$HOME/.gemini/settings.json"],
     "pathRules": [
       { "mode": "env_dir_file", "envVar": "GEMINI_CLI_HOME", "path": ".gemini/settings.json" },
@@ -131,6 +145,7 @@
   {
     "id": "qoder",
     "label": "Qoder",
+    "channelKind": "editor",
     "scope": "user",
     "format": "json_mcp_servers_stdio",
     "detectBins": ["qoderclicn.exe", "qoderclicn.cmd", "qoderclicn", "qodercn.exe", "qodercn", "qoder.exe", "qoder.cmd", "qodercli.exe", "qodercli", "qoder"],
@@ -159,6 +174,7 @@
   {
     "id": "copilot",
     "label": "GitHub Copilot",
+    "channelKind": "editor",
     "scope": "user",
     "format": "json_copilot_local",
     "detectBins": ["copilot.exe", "copilot.cmd", "copilot"],
@@ -173,9 +189,10 @@
   {
     "id": "qwen",
     "label": "Qwen Code",
+    "channelKind": "cli",
     "scope": "user",
     "format": "json_mcp_servers",
-    "detectBins": ["qwen.cmd", "qwen.exe", "qwen.ps1", "qwen"],
+    "detectBins": ["qwen.exe", "qwen.cmd", "qwen"],
     "detectDirs": ["$HOME/.qwen"],
     "detectFiles": ["$HOME/.qwen/settings.json"],
     "pathRules": [
@@ -186,9 +203,10 @@
   {
     "id": "mimo",
     "label": "MiMo Code",
+    "channelKind": "cli",
     "scope": "user",
     "format": "json_mcp_local",
-    "detectBins": ["mimocode.cmd", "mimocode.exe", "mimo.cmd", "mimo"],
+    "detectBins": ["mimocode.exe", "mimocode.cmd", "mimo.exe", "mimo.cmd", "mimo"],
     "detectDirs": ["$HOME/.config/mimocode", "$HOME/.mimocode"],
     "detectFiles": [
       "$HOME/.config/mimocode/mimocode.jsonc",
@@ -215,6 +233,7 @@
   {
     "id": "zcode",
     "label": "ZCode",
+    "channelKind": "cli",
     "scope": "user",
     "format": "json_nested_mcp_servers",
     "detectBins": ["zcode.exe", "zcode.cmd", "zcode"],
@@ -231,6 +250,7 @@
   {
     "id": "continue",
     "label": "Continue",
+    "channelKind": "editor",
     "scope": "user",
     "format": "yaml_continue_dropin",
     "detectBins": ["cn.cmd", "cn.exe", "continue"],
@@ -242,6 +262,7 @@
   {
     "id": "workbuddy",
     "label": "WorkBuddy",
+    "channelKind": "editor",
     "scope": "user",
     "format": "json_mcp_servers",
     "detectBins": ["workbuddy.exe", "workbuddy.cmd", "workbuddy"],
@@ -260,6 +281,7 @@
   {
     "id": "kimi",
     "label": "Kimi",
+    "channelKind": "cli",
     "scope": "user",
     "format": "json_mcp_servers",
     "detectBins": ["kimi.exe", "kimi.cmd", "kimi"],
@@ -276,6 +298,7 @@
   {
     "id": "cline",
     "label": "Cline",
+    "channelKind": "editor",
     "scope": "user",
     "format": "json_mcp_servers",
     "detectBins": ["cline.exe", "cline.cmd", "cline"],
@@ -300,6 +323,7 @@
   {
     "id": "kilo",
     "label": "Kilo Code",
+    "channelKind": "editor",
     "scope": "user",
     "format": "json_mcp_local",
     "detectBins": ["kilocode.exe", "kilocode.cmd", "kilo.exe", "kilo.cmd", "kilo"],
@@ -325,6 +349,7 @@
   {
     "id": "pi",
     "label": "Pi",
+    "channelKind": "cli",
     "scope": "user",
     "format": "json_mcp_servers",
     "detectBins": ["pi.exe", "pi.cmd", "pi"],
@@ -339,6 +364,7 @@
   {
     "id": "deepseek",
     "label": "DeepSeek Harness",
+    "channelKind": "cli",
     "scope": "user",
     "format": "manual_only",
     "detectBins": ["dsh.exe", "dsh.cmd", "dsh"],

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, animate, motion, useAnimationControls, useMotionValue } from "motion/react";
-import { instant, marquee, reducedFade, sidebarPopover, spring } from "@ui/design/motion";
+import { instant, marquee, reducedFade, sidebarPopover, spring, taskStage } from "@ui/design/motion";
 import { useKitMotion } from "./motion-mode";
 
 function MarqueeSlider({
@@ -177,5 +177,94 @@ export function DropdownPanel({
         </motion.div>
       ) : null}
     </AnimatePresence>
+  );
+}
+
+/** Spatial-continuity bottom dock morph (resting pill <-> expanded notice card) anchored at bottom center.
+ *  Lives inside @ui/kit so pages remain 100% free of direct motion/react or inline transition rules. */
+export function DockMorph({
+  open,
+  hidden = false,
+  collapsed,
+  expanded,
+  collapsedClassName,
+  expandedClassName,
+  expandedRole = "region",
+  expandedLabel,
+}: {
+  open: boolean;
+  hidden?: boolean;
+  collapsed: ReactNode;
+  expanded: ReactNode;
+  collapsedClassName?: string;
+  expandedClassName?: string;
+  expandedRole?: string;
+  expandedLabel?: string;
+}) {
+  const { full, fade } = useKitMotion();
+  const transition = full ? taskStage.panel : fade ? reducedFade : instant;
+  return (
+    <AnimatePresence mode="popLayout" initial={false}>
+      {hidden ? null : !open ? (
+        <motion.div
+          key="dock-pill"
+          initial={full ? { opacity: 0, y: 8, scale: 0.96 } : fade ? { opacity: 0 } : false}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={full ? { opacity: 0, y: 6, scale: 0.96 } : fade ? { opacity: 0 } : undefined}
+          transition={transition}
+          style={{ transformOrigin: "bottom center" }}
+          className={collapsedClassName}
+        >
+          {collapsed}
+        </motion.div>
+      ) : (
+        <motion.div
+          key="dock-card"
+          role={expandedRole}
+          aria-label={expandedLabel}
+          initial={full ? { opacity: 0, y: 14, scale: 0.97 } : fade ? { opacity: 0 } : false}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={full ? { opacity: 0, y: 10, scale: 0.97 } : fade ? { opacity: 0 } : undefined}
+          transition={transition}
+          style={{ transformOrigin: "bottom center" }}
+          className={expandedClassName}
+        >
+          {expanded}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** Presence list wrapper for in-flow cards (e.g. pending notices) with critically damped enter/exit. */
+export function PresenceList({ children }: { children: ReactNode }) {
+  return <AnimatePresence initial={false}>{children}</AnimatePresence>;
+}
+
+export function PresenceItem({
+  itemKey,
+  className,
+  attributes,
+  children,
+}: {
+  itemKey: string;
+  className?: string;
+  attributes?: Record<string, string | undefined>;
+  children: ReactNode;
+}) {
+  const { full, fade } = useKitMotion();
+  return (
+    <motion.div
+      key={itemKey}
+      layout={full ? "position" : false}
+      initial={full ? { opacity: 0, y: 6 } : fade ? { opacity: 0 } : false}
+      animate={{ opacity: 1, y: 0 }}
+      exit={full ? { opacity: 0, y: -4 } : fade ? { opacity: 0 } : undefined}
+      transition={full ? spring.fast : fade ? reducedFade : instant}
+      className={className}
+      {...attributes}
+    >
+      {children}
+    </motion.div>
   );
 }

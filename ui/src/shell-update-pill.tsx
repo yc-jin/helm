@@ -6,7 +6,7 @@ import { AccentProgressBar, AgentConcentricSpinner, Button } from "@ui/kit";
 import { updateActions, useUpdate } from "@ui/data/update-host";
 import { isComposing } from "@ui/kit/ime";
 import { useKitMotion } from "@ui/kit/motion-mode";
-import { reducedFade, sidebarPopover } from "@ui/design/motion";
+import { instant, reducedFade, sidebarPopover } from "@ui/design/motion";
 
 const DISMISSED_KEY = "helm.update.dismissed.v1";
 
@@ -57,7 +57,10 @@ export const TitlebarUpdatePill = memo(function TitlebarUpdatePill({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  const version = state.latest?.version ?? "";
+  const version = (state.latest?.version ?? "").trim();
+  const cleanVersion = version.replace(/^v/i, "");
+  const cleanCurrent = (state.current ?? "").trim().replace(/^v/i, "");
+  const sameVersion = Boolean(cleanCurrent && cleanVersion && cleanCurrent === cleanVersion);
   const activeStatus =
     state.status === "downloaded" ||
     state.status === "downloading" ||
@@ -70,7 +73,7 @@ export const TitlebarUpdatePill = memo(function TitlebarUpdatePill({
     state.status !== "verifying" &&
     dismissed === dismissToken;
 
-  const visible = ready && activeStatus && !isDismissed;
+  const visible = ready && activeStatus && !sameVersion && !isDismissed;
 
   useEffect(() => {
     if (!visible && open) setOpen(false);
@@ -183,9 +186,9 @@ export const TitlebarUpdatePill = memo(function TitlebarUpdatePill({
         onClick={() => setOpen(v => !v)}
       >
         {isDownloading ? (
-          <AgentConcentricSpinner size={12} tone="accent" />
+          <AgentConcentricSpinner size={11} tone="accent" />
         ) : isDownloaded ? (
-          <IconArrowUp size={12} stroke={2.1} aria-hidden="true" />
+          <IconArrowUp size={11} stroke={2.2} className="titlebar-update-icon" aria-hidden="true" />
         ) : (
           <i className="titlebar-update-dot" aria-hidden="true" />
         )}
@@ -207,7 +210,7 @@ export const TitlebarUpdatePill = memo(function TitlebarUpdatePill({
                     initial={full ? { opacity: 0, y: -4, scale: 0.98 } : fade ? { opacity: 0 } : false}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={full ? { opacity: 0, y: -3, scale: 0.98, transition: sidebarPopover.exit } : fade ? { opacity: 0, transition: reducedFade } : undefined}
-                    transition={full ? sidebarPopover : reducedFade}
+                    transition={full ? sidebarPopover : fade ? reducedFade : instant}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -220,9 +223,9 @@ export const TitlebarUpdatePill = memo(function TitlebarUpdatePill({
                                 ? "正在后台下载更新"
                                 : "发现新版本"}
                         </div>
-                        {version ? (
+                        {cleanVersion ? (
                           <div className="mt-0.5 font-mono text-micro text-muted-foreground tabular-nums">
-                            {state.current ? `v${state.current} → v${version}` : `v${version}`}
+                            {cleanCurrent ? `v${cleanCurrent} → v${cleanVersion}` : `v${cleanVersion}`}
                           </div>
                         ) : null}
                       </div>

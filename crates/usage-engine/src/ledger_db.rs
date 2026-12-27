@@ -2068,11 +2068,12 @@ impl LedgerDb {
         };
 
         let now = now_ms();
-        let cutoff_ms: Option<i64> = match range {
-            "today" | "24h" => Some(now.saturating_sub(24 * 60 * 60 * 1000)),
-            "7d" => Some(now.saturating_sub(7 * 24 * 60 * 60 * 1000)),
-            "30d" => Some(now.saturating_sub(30 * 24 * 60 * 60 * 1000)),
-            _ => None,
+        let (cutoff_ms, window_kind): (Option<i64>, &str) = match range {
+            "today" => (Some(Self::local_today_midnight_ms(now)), "local_calendar_today"),
+            "24h" => (Some(now.saturating_sub(24 * 60 * 60 * 1000)), "rolling_24h"),
+            "7d" => (Some(now.saturating_sub(7 * 24 * 60 * 60 * 1000)), "rolling_7d"),
+            "30d" => (Some(now.saturating_sub(30 * 24 * 60 * 60 * 1000)), "rolling_30d"),
+            _ => (None, "all_time"),
         };
         let where_clause = if cutoff_ms.is_some() {
             "is_duplicate = 0 AND ts_ms >= ?1"
@@ -2290,6 +2291,7 @@ impl LedgerDb {
         serde_json::json!({
             "available": true,
             "range": range,
+            "windowKind": window_kind,
             "totalTokens": total_tok,
             "inputUncachedTokens": input_uncached,
             "outputTokens": output_tok,
@@ -2417,7 +2419,40 @@ impl LedgerDb {
         })
     }
 
+    fn local_today_midnight_ms(now: i64) -> i64 {
+        use chrono::TimeZone;
+        let tz_name = crate::time::system_timezone();
+        let tz: chrono_tz::Tz = tz_name.parse().unwrap_or(chrono_tz::UTC);
+        let Some(utc_dt) = chrono::DateTime::from_timestamp_millis(now) else {
+            return now.saturating_sub(24 * 60 * 60 * 1000);
+        };
+        let local_date = utc_dt.with_timezone(&tz).date_naive();
+        let Some(naive_mid) = local_date.and_hms_opt(0, 0, 0) else {
+            return now.saturating_sub(24 * 60 * 60 * 1000);
+        };
+        match tz.from_local_datetime(&naive_mid) {
+            chrono::LocalResult::Single(at) => at.timestamp_millis(),
+            chrono::LocalResult::Ambiguous(first, _) => first.timestamp_millis(),
+            chrono::LocalResult::None => now.saturating_sub(24 * 60 * 60 * 1000),
+        }
+    }
+
+    fn escape_sql_like(needle: &str) -> String {
+        let mut out = String::with_capacity(needle.len() + 2);
+        out.push('%');
+        for ch in needle.chars() {
+            if matches!(ch, '!' | '%' | '_') {
+                out.push('!');
+            }
+            out.push(ch);
+        }
+        out.push('%');
+        out
+    }
+
     /// Lock-free read-only session search across all local agents.
+    /// Pushes all filters into parameterized SQL WHERE/HAVING so datasets with >300 sessions
+    /// never silently drop older matching sessions.
     pub fn search_sessions_readonly(
         dir: &Path,
         query: Option<&str>,
@@ -2427,7 +2462,7 @@ impl LedgerDb {
         limit: usize,
     ) -> Value {
         let Some(conn) = Self::open_readonly_conn(dir) else {
-            return serde_json::json!({ "available": false, "count": 0, "sessions": [] });
+            return serde_json::json!({ "available": false, "count": 0, "truncated": false, "sessions": [] });
         };
         let q_low = query.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
         let a_low = agent.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
@@ -2435,19 +2470,59 @@ impl LedgerDb {
         let min_tok = min_tokens.unwrap_or(0.0);
         let capped = limit.clamp(1, 50);
 
-        let mut out = Vec::new();
-        if let Ok(mut stmt) = conn.prepare(
+        let mut where_clauses: Vec<String> = Vec::new();
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+
+        if let Some(ref af) = a_low {
+            params.push(rusqlite::types::Value::Text(af.clone()));
+            where_clauses.push(format!("LOWER(s.agent) = ?{}", params.len()));
+        }
+        if let Some(ref cf) = cwd_low {
+            params.push(rusqlite::types::Value::Text(Self::escape_sql_like(cf)));
+            where_clauses.push(format!(
+                "LOWER(REPLACE(COALESCE(s.cwd, ''), '\\', '/')) LIKE ?{} ESCAPE '!'",
+                params.len()
+            ));
+        }
+        if let Some(ref qf) = q_low {
+            params.push(rusqlite::types::Value::Text(Self::escape_sql_like(qf)));
+            where_clauses.push(format!(
+                "LOWER(s.session_key || ' ' || s.agent || ' ' || COALESCE(s.title, '') || ' ' || COALESCE(s.cwd, '')) LIKE ?{} ESCAPE '!'",
+                params.len()
+            ));
+        }
+
+        let where_sql = if where_clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", where_clauses.join(" AND "))
+        };
+        let having_sql = if min_tok > 0.0 {
+            params.push(rusqlite::types::Value::Real(min_tok));
+            format!("HAVING COALESCE(SUM(r.total_tokens), 0.0) >= ?{}", params.len())
+        } else {
+            String::new()
+        };
+        params.push(rusqlite::types::Value::Integer((capped + 1) as i64));
+        let limit_idx = params.len();
+
+        let sql = format!(
             "SELECT s.session_key, s.agent, COALESCE(s.title, ''), COALESCE(s.cwd, ''),
                     MAX(COALESCE(r.timestamp, s.at, '')) AS latest_ts,
                     COALESCE(SUM(r.total_tokens), 0.0) AS tokens,
                     COUNT(r.id) AS turns
              FROM sessions s
              LEFT JOIN records r ON r.session_key = s.session_key AND r.is_duplicate = 0
+             {where_sql}
              GROUP BY s.session_key
+             {having_sql}
              ORDER BY latest_ts DESC
-             LIMIT 300",
-        ) {
-            if let Ok(rows) = stmt.query_map([], |r| {
+             LIMIT ?{limit_idx}"
+        );
+
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = conn.prepare(&sql) {
+            if let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -2459,25 +2534,6 @@ impl LedgerDb {
                 ))
             }) {
                 for (key, ag, title, cwd, latest_ts, tokens, turns) in rows.flatten() {
-                    if tokens < min_tok {
-                        continue;
-                    }
-                    if let Some(ref af) = a_low {
-                        if ag.to_ascii_lowercase() != *af {
-                            continue;
-                        }
-                    }
-                    if let Some(ref cf) = cwd_low {
-                        if !cwd.replace('\\', "/").to_ascii_lowercase().contains(cf) {
-                            continue;
-                        }
-                    }
-                    if let Some(ref qf) = q_low {
-                        let hay = format!("{key} {ag} {title} {cwd}").to_ascii_lowercase();
-                        if !hay.contains(qf) {
-                            continue;
-                        }
-                    }
                     out.push(serde_json::json!({
                         "sessionKey": key,
                         "agent": ag,
@@ -2487,15 +2543,17 @@ impl LedgerDb {
                         "totalTokens": tokens,
                         "turns": turns
                     }));
-                    if out.len() >= capped {
-                        break;
-                    }
                 }
             }
+        }
+        let truncated = out.len() > capped;
+        if truncated {
+            out.truncate(capped);
         }
         serde_json::json!({
             "available": true,
             "count": out.len(),
+            "truncated": truncated,
             "sessions": out
         })
     }
@@ -4015,5 +4073,91 @@ mod uri_tests {
             .unwrap();
         assert_eq!(codex_row["records"], 120);
         assert_eq!(codex_row["lastAttempt"], "2026-12-26T10:00:00Z");
+
+        let today_stats = super::LedgerDb::query_usage_stats_readonly(dir.path(), "today");
+        assert_eq!(today_stats["windowKind"], "local_calendar_today");
+        let rolling_stats = super::LedgerDb::query_usage_stats_readonly(dir.path(), "24h");
+        assert_eq!(rolling_stats["windowKind"], "rolling_24h");
+    }
+
+    #[test]
+    fn search_sessions_readonly_pushes_filters_past_300_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sessions = serde_json::Map::new();
+        let mut records = serde_json::Map::new();
+        // Create 310 recent codex sessions plus 1 older target claude session beyond position 300
+        for i in 0..310u32 {
+            let key = format!("codex:s-{i:04}");
+            let ts = format!("2026-12-26T10:{:02}:{:02}Z", (i / 60) % 60, i % 60);
+            sessions.insert(
+                key.clone(),
+                serde_json::json!({
+                    "agent": "codex",
+                    "title": format!("Recent codex task {i}"),
+                    "cwd": "E:/work/other",
+                    "at": ts
+                }),
+            );
+            records.insert(
+                format!("r-{i:04}"),
+                serde_json::json!({
+                    "id": format!("r-{i:04}"),
+                    "agent": "codex",
+                    "model": "gpt-5",
+                    "sessionKey": key,
+                    "timestamp": ts,
+                    "totalTokens": 500.0
+                }),
+            );
+        }
+        sessions.insert(
+            "claude:needle-old".to_owned(),
+            serde_json::json!({
+                "agent": "claude",
+                "title": "Deep Audit 100%_match",
+                "cwd": r"E:\work\TargetProj",
+                "at": "2025-01-01T00:00:00Z"
+            }),
+        );
+        records.insert(
+            "r-old".to_owned(),
+            serde_json::json!({
+                "id": "r-old",
+                "agent": "claude",
+                "model": "claude-opus-4",
+                "sessionKey": "claude:needle-old",
+                "timestamp": "2025-01-01T00:00:00Z",
+                "totalTokens": 9000.0
+            }),
+        );
+        let initial = serde_json::json!({
+            "version": 1,
+            "deviceId": "dev-310",
+            "salt": "salt-310",
+            "sequence": 1,
+            "updatedAt": "2026-12-26T12:00:00Z",
+            "records": records,
+            "duplicateIds": {},
+            "sessions": sessions,
+            "statuses": {}
+        });
+        let (_db, _meta) = super::LedgerDb::create_fresh(dir.path(), &initial).unwrap();
+
+        let found = super::LedgerDb::search_sessions_readonly(
+            dir.path(),
+            Some("100%_match"),
+            Some("claude"),
+            Some("targetproj"),
+            Some(5000.0),
+            10,
+        );
+        assert_eq!(found["available"], true);
+        assert_eq!(found["count"], 1, "must find older matching session beyond top 300: {found}");
+        assert_eq!(found["truncated"], false);
+        assert_eq!(found["sessions"][0]["sessionKey"], "claude:needle-old");
+
+        let paged = super::LedgerDb::search_sessions_readonly(dir.path(), None, Some("codex"), None, None, 5);
+        assert_eq!(paged["count"], 5);
+        assert_eq!(paged["truncated"], true);
     }
 }

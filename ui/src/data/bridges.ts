@@ -875,6 +875,28 @@ function installTauriReader(api: TauriApi) {
       summary: input.summary,
       severity: input.severity ?? "p1",
     }),
+    meshCommSend: input => invoke("mesh_comm_send", {
+      agent: input.agent,
+      body: input.body,
+      delivery: input.delivery ?? "inbox",
+      projectId: input.projectId ?? null,
+      projectName: input.projectName ?? null,
+      contextTags: input.contextTags ?? [],
+      pendingNoticeId: input.pendingNoticeId ?? null,
+    }),
+    meshCommDismissNotice: (noticeId, projectId) => invoke("mesh_comm_dismiss_notice", {
+      noticeId,
+      projectId: projectId ?? null,
+    }),
+    meshCommUpdatePolicy: (patch, projectId) => invoke("mesh_comm_update_policy", {
+      patch,
+      projectId: projectId ?? null,
+    }),
+    meshCommAckAll: options => invoke("mesh_comm_ack_all", {
+      agent: options?.agent ?? null,
+      eventIds: options?.eventIds ?? null,
+      projectId: options?.projectId ?? null,
+    }),
     openFolder: (projectId, worktreeId) => invoke("project_open_folder", { projectId, worktreeId: worktreeId ?? null }),
     openUrl: url => invoke("project_open_url", { url }),
   };

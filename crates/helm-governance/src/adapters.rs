@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 const MAX_DIAGNOSTICS_PER_CHECK: usize = 60;
 const MAX_RAW_OUTPUT_BYTES: usize = 24 * 1024;
 
-fn format_redacted_raw_output(stdout: &str, stderr: &str) -> Option<String> {
+pub(crate) fn format_redacted_raw_output(stdout: &str, stderr: &str) -> Option<String> {
     let mut combined = String::new();
     let s_out = stdout.trim();
     let s_err = stderr.trim();
@@ -1549,7 +1549,7 @@ fn line_has_ps_policy_marker(line: &str) -> bool {
         || (line.contains("无法加载文件") && line.contains("数字签名"))
 }
 
-fn is_host_environment_policy_block(stdout: &str, stderr: &str) -> bool {
+pub(crate) fn is_host_environment_policy_block(stdout: &str, stderr: &str) -> bool {
     let combined = format!("{stdout}\n{stderr}");
     if !combined.lines().any(line_has_ps_policy_marker) {
         return false;
@@ -2659,7 +2659,7 @@ fn violation_reason_zh(reason: ViolationReason) -> &'static str {
     }
 }
 
-fn redact_secret_patterns(raw: &str) -> String {
+pub(crate) fn redact_secret_patterns(raw: &str) -> String {
     if raw.is_empty() {
         return String::new();
     }

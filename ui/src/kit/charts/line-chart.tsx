@@ -10,7 +10,7 @@ interface X { key: string; label: string; partial?: boolean; missing?: boolean }
 interface Series { key: string; label: string; tone: ChartTone; values: (number | null)[]; style?: "line" | "area" | "dashed"; axis?: "left" | "right" }
 interface Tick { value: number; label: string }
 type Range = [number, number];
-interface LineProps { palette?: "default" | "cost"; variant: "trend" | "stack" | "detail" | "spark"; x: X[]; series: Series[]; stacked?: boolean; ticks?: { left: Tick[]; right?: Tick[]; x?: { index: number; label: string }[] }; active?: number | null; onActiveChange?: (index: number | null) => void; pinned?: number | null; onPinnedChange?: (index: number | null) => void; highlightIndex?: number | null; range?: Range | null; onRangeChange?: (range: Range | null) => void; onApplyRange?: (range: Range) => void; onSelect?: (index: number) => void; tooltip?: (index: number) => ReactNode; endLabel?: string; readout?: ReactNode; size?: "row" | "hero"; dataKey?: string; hidden?: readonly string[]; "aria-label": string }
+interface LineProps { palette?: "default" | "cost"; variant: "trend" | "stack" | "detail" | "spark"; x: X[]; series: Series[]; stacked?: boolean; ticks?: { left: Tick[]; right?: Tick[]; x?: { index: number; label: string }[] }; active?: number | null; onActiveChange?: (index: number | null) => void; pinned?: number | null; onPinnedChange?: (index: number | null) => void; highlightIndex?: number | null; range?: Range | null; onRangeChange?: (range: Range | null) => void; onApplyRange?: (range: Range) => void; onSelect?: (index: number) => void; tooltip?: (index: number) => ReactNode; endLabel?: string; readout?: ReactNode; size?: "row" | "hero" | "summary"; dataKey?: string; hidden?: readonly string[]; "aria-label": string }
 
 // Shared single scroll/resize epoch across all mounted LineCharts (avoids N capture scroll listeners on window).
 let lineChartViewportEpoch = 0;
@@ -41,27 +41,28 @@ export function LineChart({ variant, x, series, palette = "default", stacked = f
     }
   }, [variant, x, series, tooltip]);
   useLayoutEffect(() => { if (trendTip) windowTip.hide(); }, [dataKey]);
-  const plot = usePlot(dataKey, variant !== "spark", true), reveal = useMotionValue(plot.full && !plot.entered ? 0 : 1), swept = useRef<string | undefined | null>(null), id = useId(), svg = useRef<SVGSVGElement>(null), svgRect = useRef<DOMRect | null>(null), svgRectEpoch = useRef(-1), anchor = useRef<number | null>(null), suppressClick = useRef(false), drag = useRef<{ pointer: number; start: number; from: number; to: number; moved: boolean; before: Range | null } | null>(null);
-  const spark = variant === "spark", width = spark ? size === "hero" ? 96 : 108 : Math.max(240, plot.width), height = spark ? size === "hero" ? 36 : 32 : variant === "detail" ? 176 : variant === "stack" ? 272 : 300;
+  const summarySpark = variant === "spark" && size === "summary";
+  const plot = usePlot(dataKey, variant !== "spark" || summarySpark, true), reveal = useMotionValue(plot.full && !plot.entered ? 0 : 1), swept = useRef<string | undefined | null>(null), id = useId(), svg = useRef<SVGSVGElement>(null), svgRect = useRef<DOMRect | null>(null), svgRectEpoch = useRef(-1), anchor = useRef<number | null>(null), suppressClick = useRef(false), drag = useRef<{ pointer: number; start: number; from: number; to: number; moved: boolean; before: Range | null } | null>(null);
+  const spark = variant === "spark", width = summarySpark ? Math.max(160, plot.width) : spark ? size === "hero" ? 96 : 108 : Math.max(240, plot.width), height = summarySpark ? 56 : spark ? size === "hero" ? 36 : 32 : variant === "detail" ? 176 : variant === "stack" ? 272 : 300;
   useLayoutEffect(() => { svgRect.current = null; svgRectEpoch.current = -1; }, [width, height]);
   useEffect(() => retainLineChartEpoch(), []);
   const leftGutter = Math.ceil(Math.max(0, ...(ticks?.left ?? []).map(tick => tick.label.length)) * 6.6) + 12;
-  const left = spark ? 3 : Math.max(variant === "stack" ? (width < 560 ? 46 : 52) : 46, leftGutter), right = spark ? 3 : variant === "trend" && series.some(item => item.axis === "right") ? 56 : variant === "stack" ? width < 560 ? 14 : 20 : 14, top = spark ? 4 : variant === "detail" ? 26 : variant === "stack" ? 34 : 8, bottom = spark ? height - 4 : variant === "detail" ? 146 : variant === "stack" ? 240 : height - 34;
+  const left = spark ? 5 : Math.max(variant === "stack" ? (width < 560 ? 46 : 52) : 46, leftGutter), right = spark ? 5 : variant === "trend" && series.some(item => item.axis === "right") ? 56 : variant === "stack" ? width < 560 ? 14 : 20 : 14, top = spark ? 5 : variant === "detail" ? 26 : variant === "stack" ? 34 : 8, bottom = spark ? height - 5 : variant === "detail" ? 146 : variant === "stack" ? 240 : height - 34;
   // A new dataKey hides the plot at once and sweeps it in from the left edge (Apple's chart reveal); the geometry
   // under the clip jumps to the new shape instead of morphing, so nothing slides sideways or starts mid-plot.
   // A revisited page (plot already settled) shows the line in place, and an interrupted sweep under Activity
   // always resumes instead of getting stuck clipped at width 0.
-  const inner = useMotionValue(Math.max(0, width - left - right)); inner.set(Math.max(0, width - left - right));
+  const inner = useMotionValue(Math.max(0, width - left - right + (spark ? 8 : 0))); inner.set(Math.max(0, width - left - right + (spark ? 8 : 0)));
   const clipWidth = useTransform([reveal, inner], ([r, w]) => Math.max(0, (r as number) * (w as number)));
   useLayoutEffect(() => {
     if (!plot.full) { reveal.jump(1); return; }
     if (!plot.entered) { reveal.jump(0); return; }
-    if (!spark && plot.width <= 0) return;
+    if ((!spark || summarySpark) && plot.width <= 0) return;
     if (!plot.initial) { swept.current = dataKey; reveal.jump(1); return; }
     if (swept.current === dataKey && reveal.get() >= 0.999) return;
     swept.current = dataKey;
     const control = animate(reveal, 1, data.sweep); return () => control.stop();
-  }, [plot.full, plot.entered, plot.initial, plot.width, spark, dataKey]);
+  }, [plot.full, plot.entered, plot.initial, plot.width, spark, summarySpark, dataKey]);
   const geometryTier = plot.full && !plot.entered ? instant : data.reshape;
   const sx = (index: number) => left + (x.length < 2 ? (width - left - right) / 2 : index * (width - left - right) / (x.length - 1));
   // A hidden series keeps its known points at zero: every path keeps the same structure whichever series are shown,
@@ -164,11 +165,11 @@ export function LineChart({ variant, x, series, palette = "default", stacked = f
   return <div ref={plot.ref} role="group" aria-label={label} aria-describedby={tooltip && picked !== null ? (spark || trendTip ? (windowTip.open ? sharedTooltipId : undefined) : id + "-tooltip") : undefined} tabIndex={0} data-chart="line" data-variant={variant} data-ready={plot.ready} data-enter-count={plot.entries} data-active={picked ?? ""} data-pinned={pinned ?? ""} data-range={range?.join(":") ?? ""} data-carousel-ignore={onRangeChange ? "" : undefined} className="flex min-w-0 flex-col gap-3 outline-none focus-visible:ring-1 focus-visible:ring-ring" onKeyDown={keyDown} onPointerEnter={() => { svgRect.current = svg.current?.getBoundingClientRect() ?? null; }} onPointerLeave={() => { svgRect.current = null; if (!drag.current) clear(); }} onFocus={() => { if (picked === null && x.length) { const idx = x.length - 1; change(idx); if (spark && tooltip && svg.current) windowTip.show(String(idx), tooltip(idx), svg.current, null, "left"); if (trendTip && svg.current) showTrendTip(idx, svg.current); } }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && !drag.current) clear(); }}
     onPointerDown={event => { if (event.button !== 0 || !onRangeChange || !svg.current?.contains(event.target as Node) || !x.length) return; svgRect.current = svg.current.getBoundingClientRect(); const index = indexAt(event.clientX); onPinnedChange?.(null); suppressClick.current = false; drag.current = { pointer: event.pointerId, start: event.clientX, from: index, to: index, moved: false, before: range }; event.currentTarget.setPointerCapture(event.pointerId); }}
     onPointerMove={event => { if (!svg.current?.contains(event.target as Node) && !drag.current || !x.length || pinned !== null && !drag.current) return; const index = indexAt(event.clientX); change(index); if (spark && tooltip && svg.current) windowTip.show(String(index), tooltip(index), svg.current, { x: event.clientX, y: event.clientY }, "left"); if (trendTip && svg.current) showTrendTip(index, svg.current, { x: event.clientX, y: event.clientY }); if (drag.current && Math.abs(event.clientX - drag.current.start) > 5) { drag.current.moved = true; drag.current.to = index; onRangeChange?.([Math.min(drag.current.from, index), Math.max(drag.current.from, index)]); } }} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={event => { if (drag.current?.pointer === event.pointerId) { onRangeChange?.(drag.current.before); drag.current = null; } }}>
-    {readout}<div className="relative min-w-0 overflow-hidden" style={spark ? { width, height } : undefined}>
-      <svg ref={svg} width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+    {readout}<div className="relative min-w-0 overflow-hidden" style={spark && !summarySpark ? { width, height } : summarySpark ? { height } : undefined}>
+      <svg ref={svg} width={summarySpark ? "100%" : width} height={height} viewBox={`0 0 ${width} ${height}`}>
         {/* Keep the SVG's layout box, and mount its real geometry once the width is known. */}
-        {spark || plot.width > 0 ? <>
-        <defs><clipPath id={id + "-clip"}><motion.rect x={left} y={0} height={height} width={clipWidth} /></clipPath><linearGradient id={id + "-fade"} x1="0" y1="0" x2="0" y2="1"><stop stopColor="currentColor" stopOpacity={1} className="text-foreground"/><stop offset="1" stopColor="currentColor" stopOpacity={0} className="text-foreground"/></linearGradient><mask id={id + "-mask"} maskUnits="userSpaceOnUse" x={0} y={top} width={width} height={bottom - top} style={{ maskType: "alpha" }}><rect x={0} y={top} width={width} height={bottom - top} fill={`url(#${id}-fade)`}/></mask>
+        {(spark && !summarySpark) || plot.width > 0 ? <>
+        <defs><clipPath id={id + "-clip"}><motion.rect x={spark ? Math.max(0, left - 4) : left} y={0} height={height} width={clipWidth} /></clipPath><linearGradient id={id + "-fade"} x1="0" y1="0" x2="0" y2="1"><stop stopColor="currentColor" stopOpacity={1} className="text-foreground"/><stop offset="1" stopColor="currentColor" stopOpacity={0} className="text-foreground"/></linearGradient><mask id={id + "-mask"} maskUnits="userSpaceOnUse" x={0} y={top} width={width} height={bottom - top} style={{ maskType: "alpha" }}><rect x={0} y={top} width={width} height={bottom - top} fill={`url(#${id}-fade)`}/></mask>
         </defs>
         {!spark ? <>{axis(ticks?.left, "left")}{axis(ticks?.right, "right")}{dates.map(tick => <text key={tick.index} x={sx(tick.index)} y={variant === "stack" ? 262 : height - 10} textAnchor={x.length <= 1 ? "middle" : tick.index === 0 ? "start" : tick.index === x.length - 1 ? "end" : "middle"} className={"text-micro tabular-nums " + axisFill}>{tick.label}</text>)}{x.map((point, index) => point.partial ? <rect key={point.key} data-partial={point.key} x={sx(index) - 1} y={bottom + 3} width={2} height={5} rx={1} className={costStack ? "fill-cost-warn" : "fill-muted-foreground"} opacity={costStack ? .85 : undefined}/> : null)}</> : null}
         {range ? <rect data-line-brush x={sx(range[0])} y={top} width={Math.max(1, sx(range[1]) - sx(range[0]))} height={bottom - top} className="fill-selected"/> : null}

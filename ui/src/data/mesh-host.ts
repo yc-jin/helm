@@ -283,9 +283,110 @@ export type McpHealth =
   | "disconnected"
   | "manual";
 
+export type ChannelKind = "cli" | "editor";
+
+export type CommDirection = "agent_to_helm" | "helm_to_agent" | "read_aggregate" | "manual_notice";
+export type CommKind = "read_info" | "sync_write" | "hot_alert" | "manual_notice" | "agent_reply";
+export type DeliveryMode = "inbox" | "cli_trigger";
+export type CommStatus = "delivered" | "read" | "failed" | "queued";
+
+export interface CommActionLink {
+  label: string;
+  target: "governance" | "storage" | "connect" | "quota" | "git" | string;
+  detail?: string | null;
+  tone?: string | null;
+}
+
+export interface CommEvent {
+  id: string;
+  createdAt: string;
+  agent: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  direction: CommDirection;
+  kind: CommKind;
+  delivery: DeliveryMode;
+  status: CommStatus;
+  title: string;
+  body: string;
+  callCount: number;
+  durationMs?: number | null;
+  links: CommActionLink[];
+  wireDetail?: Record<string, unknown> | null;
+  contextTags: string[];
+  ackedAt?: string | null;
+}
+
+export interface PendingNotice {
+  id: string;
+  dedupeKey: string;
+  createdAt: string;
+  updatedAt: string;
+  agent: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  title: string;
+  body: string;
+  suggestedDelivery: DeliveryMode;
+  contextTags: string[];
+  sourceReason: string;
+  dismissed: boolean;
+  sentEventId?: string | null;
+}
+
+export interface CommPolicy {
+  autoSyncEnabled: boolean;
+  autoAlertGovernance: boolean;
+  autoAlertStorage: boolean;
+  autoAlertQuota: boolean;
+  autoDraftDirtyReview: boolean;
+}
+
+export interface CommPolicyPatch {
+  autoSyncEnabled?: boolean;
+  autoAlertGovernance?: boolean;
+  autoAlertStorage?: boolean;
+  autoAlertQuota?: boolean;
+  autoDraftDirtyReview?: boolean;
+}
+
+export interface CommHourlyBucket {
+  hour: number;
+  label: string;
+  count: number;
+}
+
+export interface CommStatsSnapshot {
+  totalToday: number;
+  successRatePct: number;
+  avgDurationMs: number;
+  readsToday: number;
+  syncWritesToday: number;
+  alertsToday: number;
+  manualToday: number;
+  pendingCount: number;
+  unreadInboxCount: number;
+  peakPerHour: number;
+  hourlyBuckets: CommHourlyBucket[];
+  perAgentToday: Record<string, number>;
+  lastActiveAt: Record<string, string>;
+}
+
+export interface CommSnapshot {
+  revision: number;
+  updatedAt: string;
+  policy: CommPolicy;
+  events: CommEvent[];
+  pendingNotices: PendingNotice[];
+  stats: CommStatsSnapshot;
+}
+
 export interface AgentMcpStatus {
   agent: string;
   label: string;
+  channelKind?: ChannelKind;
+  cliAvailable?: boolean;
+  cliBinPath?: string | null;
   scope: "user" | "project";
   installed: boolean;
   mcpConnected: boolean;
@@ -910,6 +1011,7 @@ export interface MeshSnapshot {
   ok: true;
   mcpBinary: string;
   agents: AgentMcpStatus[];
+  comm?: CommSnapshot;
   builtinSkills?: BuiltinSkillSummary[];
   skillTargets?: SkillSyncTarget[];
   cliShim?: CliShimStatus;

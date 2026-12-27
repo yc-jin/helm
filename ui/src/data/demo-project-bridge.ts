@@ -30,14 +30,20 @@ import type {
   AntiBluffFlag,
   BuiltinSkillSummary,
   CliShimStatus,
+  CommEvent,
+  CommPolicy,
+  CommPolicyPatch,
+  CommSnapshot,
   CompareSessionSpec,
   ContextHealthSummary,
   CustomViewSpec,
+  DeliveryMode,
   HandoffBundle,
   HandoffSections,
   LessonEntry,
   MemoryAutopsySummary,
   MemorySamplePoint,
+  PendingNotice,
   PerfAutopsyRun,
   PerfEvidenceCard,
   PerfEvidenceVerdict,
@@ -443,8 +449,8 @@ export function getDemoProjectBridge(): ProjectBridge | null {
         cwdRel: null,
         timeoutSec: 30,
         description: "核对界面文案不含过时产品名与英文技术黑话",
-        registeredBy: "project_config",
-        source: "project_config",
+        registeredBy: "repo_config",
+        source: "repo_config",
         enabled: true,
         trusted: true,
         updatedAt: now,
@@ -597,7 +603,7 @@ export function getDemoProjectBridge(): ProjectBridge | null {
       { id: "art-1", projectId: "demo-proj-helm", worktreeId: "wt-main-demo-proj-helm", relPath: "target/debug", fullPath: "C:\\Users\\demo\\work\\helm\\target\\debug", name: "target/debug", category: "build" as const, ecosystem: "Rust / Cargo", sizeBytes: 486 * 1024 * 1024, fileCount: 1420, lastModifiedMs: Date.now() - 9 * 86400000, idleDays: 9, inUse: false, inUseReason: null, truncated: false, origin: "builtin" as const },
       { id: "art-2", projectId: "demo-proj-helm", worktreeId: "wt-main-demo-proj-helm", relPath: "ui/dist", fullPath: "C:\\Users\\demo\\work\\helm\\ui\\dist", name: "ui/dist", category: "output" as const, ecosystem: "Vite", sizeBytes: 18 * 1024 * 1024, fileCount: 42, lastModifiedMs: Date.now() - 1 * 86400000, idleDays: 1, inUse: false, inUseReason: null, truncated: false, origin: "builtin" as const },
       { id: "art-agent-1", projectId: "demo-proj-helm", worktreeId: "wt-main-demo-proj-helm", relPath: "artifacts/stale-snapshots", fullPath: "C:\\Users\\demo\\work\\helm\\artifacts\\stale-snapshots", name: "artifacts/stale-snapshots", category: "cache" as const, ecosystem: "Agent 发现", sizeBytes: 142 * 1024 * 1024, fileCount: 284, lastModifiedMs: Date.now() - 14 * 86400000, idleDays: 14, inUse: false, inUseReason: null, truncated: false, origin: "agent_finding" as const, sourceAgent: "codex", reason: "Codex 深扫发现 14 天未动的临时视觉对比快照，可安全释放", findingId: "sf-demo-01" },
-      { id: "art-rule-1", projectId: "demo-proj-helm", worktreeId: "wt-main-demo-proj-helm", relPath: ".vite-cache-old", fullPath: "C:\\Users\\demo\\work\\helm\\.vite-cache-old", name: ".vite-cache-old", category: "cache" as const, ecosystem: "自定义规则", sizeBytes: 64 * 1024 * 1024, fileCount: 118, lastModifiedMs: Date.now() - 11 * 86400000, idleDays: 11, inUse: false, inUseReason: null, truncated: false, origin: "custom_rule" as const, sourceAgent: "claude", reason: "由 .helm/storage.json 自定义规则识别" },
+      { id: "art-rule-1", projectId: "demo-proj-helm", worktreeId: "wt-main-demo-proj-helm", relPath: ".vite-cache-old", fullPath: "C:\\Users\\demo\\work\\helm\\.vite-cache-old", name: ".vite-cache-old", category: "cache" as const, ecosystem: "自定义规则", sizeBytes: 64 * 1024 * 1024, fileCount: 118, lastModifiedMs: Date.now() - 11 * 86400000, idleDays: 11, inUse: false, inUseReason: null, truncated: false, origin: "custom_rule" as const, sourceAgent: "claude", reason: "由 .helm/storage.json 自定义规则识别", ruleId: "rule-vite-cache" },
       { id: "art-3", projectId: "demo-proj-docs", worktreeId: "wt-main-demo-proj-docs", relPath: ".astro/cache", fullPath: "D:\\repos\\docs-site\\.astro\\cache", name: ".astro/cache", category: "cache" as const, ecosystem: "Node", sizeBytes: 94 * 1024 * 1024, fileCount: 310, lastModifiedMs: Date.now() - 12 * 86400000, idleDays: 12, inUse: false, inUseReason: null, truncated: false, origin: "builtin" as const },
     ].filter(item =>
       !cleanedPaths.has(item.projectId + ":" + item.relPath) &&
@@ -632,17 +638,225 @@ export function getDemoProjectBridge(): ProjectBridge | null {
   }
 
   let demoAgents: AgentMcpStatus[] = [
-    { agent: "antigravity", label: "Antigravity", scope: "user", installed: true, mcpConnected: true, health: "connected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.gemini/config/mcp_config.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.gemini/config/mcp_config.json" },
-    { agent: "claude", label: "Claude Code", scope: "project", installed: true, mcpConnected: true, health: "connected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: true, hookConnected: true, hookLabel: "写受保护文件前拦截，回合结束同步进度", hookConfigPath: ".claude/settings.local.json", canAutoConnect: true, configPath: ".mcp.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: ".mcp.json" },
-    { agent: "codex", label: "Codex", scope: "user", installed: true, mcpConnected: true, health: "connected", format: "toml_codex", customPath: false, customAgent: false, hookSupported: true, hookConnected: false, hookLabel: "写受保护文件前拦截，回合结束同步进度", hookConfigPath: ".codex/hooks.json", canAutoConnect: true, configPath: "~/.codex/config.toml", manualSnippet: '[mcp_servers.helm]\ncommand = "helm.exe"\nargs = ["--mcp-server"]', note: "~/.codex/config.toml" },
-    { agent: "cursor", label: "Cursor", scope: "user", installed: true, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: true, hookConnected: false, hookLabel: "改文件后核查边界，回合结束同步进度", hookConfigPath: ".cursor/hooks.json", canAutoConnect: true, configPath: "~/.cursor/mcp.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.cursor/mcp.json" },
-    { agent: "opencode", label: "OpenCode", scope: "user", installed: true, mcpConnected: false, health: "disconnected", format: "json_mcp_local", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.config/opencode/opencode.jsonc", manualSnippet: '{"mcp":{"helm":{"type":"local","command":["helm.exe","--mcp-server"],"enabled":true}}}', note: "~/.config/opencode/opencode.jsonc" },
-    { agent: "gemini", label: "Gemini CLI", scope: "user", installed: true, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: true, hookConnected: false, hookLabel: "写受保护文件前拦截，回合结束同步进度", hookConfigPath: ".gemini/settings.json", canAutoConnect: true, configPath: "~/.gemini/settings.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.gemini/settings.json" },
-    { agent: "qoder", label: "Qoder", scope: "user", installed: true, mcpConnected: false, health: "disconnected", format: "json_mcp_servers_stdio", customPath: false, customAgent: false, hookSupported: true, hookConnected: false, hookLabel: "写受保护文件前拦截，回合结束同步进度", hookConfigPath: ".qoder/settings.local.json", canAutoConnect: true, configPath: "~/.qoder-cn/settings.json", manualSnippet: '{"mcpServers":{"helm":{"type":"stdio","command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.qoder-cn/settings.json" },
-    { agent: "copilot", label: "GitHub Copilot", scope: "user", installed: true, mcpConnected: false, health: "disconnected", format: "json_copilot_local", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.copilot/mcp-config.json", manualSnippet: '{"mcpServers":{"helm":{"type":"local","command":"helm.exe","args":["--mcp-server"],"tools":["*"]}}}', note: "~/.copilot/mcp-config.json" },
-    { agent: "qwen", label: "Qwen Code", scope: "user", installed: false, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.qwen/settings.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.qwen/settings.json" },
-    { agent: "kimi", label: "Kimi", scope: "user", installed: false, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.kimi-code/mcp.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.kimi-code/mcp.json" },
+    { agent: "codex", label: "Codex", channelKind: "cli", cliAvailable: true, cliBinPath: "codex.exe", scope: "user", installed: true, mcpConnected: true, health: "connected", format: "toml_codex", customPath: false, customAgent: false, hookSupported: true, hookConnected: true, hookLabel: "写受保护文件前拦截，回合结束同步进度", hookConfigPath: ".codex/hooks.json", canAutoConnect: true, configPath: "~/.codex/config.toml", manualSnippet: '[mcp_servers.helm]\ncommand = "helm.exe"\nargs = ["--mcp-server"]', note: "~/.codex/config.toml" },
+    { agent: "claude", label: "Claude Code", channelKind: "cli", cliAvailable: true, cliBinPath: "claude.exe", scope: "project", installed: true, mcpConnected: true, health: "stale_path", healthDetail: "配置文件路径失效，点修复更新", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: true, hookConnected: true, hookLabel: "写受保护文件前拦截，回合结束同步进度", hookConfigPath: ".claude/settings.local.json", canAutoConnect: true, configPath: ".mcp.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "配置文件路径失效" },
+    { agent: "gemini", label: "Gemini CLI", channelKind: "cli", cliAvailable: false, scope: "user", installed: false, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: true, hookConnected: false, hookLabel: "写受保护文件前拦截，回合结束同步进度", hookConfigPath: ".gemini/settings.json", canAutoConnect: true, configPath: "~/.gemini/settings.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.gemini/settings.json" },
+    { agent: "antigravity", label: "Antigravity", channelKind: "editor", cliAvailable: false, scope: "user", installed: true, mcpConnected: true, health: "connected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.gemini/config/mcp_config.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.gemini/config/mcp_config.json" },
+    { agent: "cursor", label: "Cursor", channelKind: "editor", cliAvailable: false, scope: "user", installed: true, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: true, hookConnected: false, hookLabel: "改文件后核查边界，回合结束同步进度", hookConfigPath: ".cursor/hooks.json", canAutoConnect: true, configPath: "~/.cursor/mcp.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.cursor/mcp.json" },
+    { agent: "workbuddy", label: "WorkBuddy", channelKind: "editor", cliAvailable: false, scope: "user", installed: true, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.workbuddy/mcp.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.workbuddy/mcp.json" },
+    { agent: "opencode", label: "OpenCode", channelKind: "cli", cliAvailable: false, scope: "user", installed: false, mcpConnected: false, health: "disconnected", format: "json_mcp_local", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.config/opencode/opencode.jsonc", manualSnippet: '{"mcp":{"helm":{"type":"local","command":["helm.exe","--mcp-server"],"enabled":true}}}', note: "~/.config/opencode/opencode.jsonc" },
+    { agent: "qoder", label: "Qoder", channelKind: "editor", cliAvailable: false, scope: "user", installed: false, mcpConnected: false, health: "disconnected", format: "json_mcp_servers_stdio", customPath: false, customAgent: false, hookSupported: true, hookConnected: false, hookLabel: "写受保护文件前拦截，回合结束同步进度", hookConfigPath: ".qoder/settings.local.json", canAutoConnect: true, configPath: "~/.qoder-cn/settings.json", manualSnippet: '{"mcpServers":{"helm":{"type":"stdio","command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.qoder-cn/settings.json" },
+    { agent: "copilot", label: "GitHub Copilot", channelKind: "editor", cliAvailable: false, scope: "user", installed: false, mcpConnected: false, health: "disconnected", format: "json_copilot_local", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.copilot/mcp-config.json", manualSnippet: '{"mcpServers":{"helm":{"type":"local","command":"helm.exe","args":["--mcp-server"],"tools":["*"]}}}', note: "~/.copilot/mcp-config.json" },
+    { agent: "qwen", label: "Qwen Code", channelKind: "cli", cliAvailable: false, scope: "user", installed: false, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.qwen/settings.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.qwen/settings.json" },
+    { agent: "kimi", label: "Kimi", channelKind: "cli", cliAvailable: false, scope: "user", installed: false, mcpConnected: false, health: "disconnected", format: "json_mcp_servers", customPath: false, customAgent: false, hookSupported: false, hookConnected: false, canAutoConnect: true, configPath: "~/.kimi-code/mcp.json", manualSnippet: '{"mcpServers":{"helm":{"command":"helm.exe","args":["--mcp-server"]}}}', note: "~/.kimi-code/mcp.json" },
   ];
+
+  let demoCommPolicy: CommPolicy = {
+    autoSyncEnabled: true,
+    autoAlertGovernance: true,
+    autoAlertStorage: true,
+    autoAlertQuota: true,
+    autoDraftDirtyReview: true,
+  };
+
+  const demoNowMs = Date.now();
+  const isoAgo = (mins: number) => new Date(demoNowMs - mins * 60_000).toISOString();
+
+  let demoCommEvents: CommEvent[] = [
+    {
+      id: "demo-evt-4",
+      createdAt: isoAgo(3),
+      agent: "codex",
+      projectId: "demo-proj-helm",
+      projectName: "helm",
+      direction: "agent_to_helm",
+      kind: "agent_reply",
+      delivery: "inbox",
+      status: "delivered",
+      title: "已收到提醒",
+      body: "收到。后续重度任务将避开账号 2，并在 Claude Code 路径修好前暂不委派。",
+      callCount: 1,
+      durationMs: 11,
+      links: [],
+      wireDetail: { source: "codex", ackedAlert: "quota-low-account-2", durationMs: 11 },
+      contextTags: [],
+      ackedAt: null,
+    },
+    {
+      id: "demo-evt-3",
+      createdAt: isoAgo(5),
+      agent: "codex",
+      projectId: "demo-proj-helm",
+      projectName: "helm",
+      direction: "helm_to_agent",
+      kind: "hot_alert",
+      delivery: "inbox",
+      status: "read",
+      title: "Helm 自动提醒",
+      body: "检测到 Antigravity 账号 2 本周额度降至 22.6%，且 Claude Code 配置文件路径失效。处理前请先征求确认。",
+      callCount: 1,
+      durationMs: 8,
+      links: [],
+      wireDetail: { trigger: "quota_alert", account: "Antigravity 账号 2", remainingPct: 22.6, mcpDrift: "claude" },
+      contextTags: ["额度状态", "连接异常"],
+      ackedAt: isoAgo(4),
+    },
+    {
+      id: "demo-evt-2",
+      createdAt: isoAgo(9),
+      agent: "codex",
+      projectId: "demo-proj-helm",
+      projectName: "helm",
+      direction: "agent_to_helm",
+      kind: "sync_write",
+      delivery: "inbox",
+      status: "delivered",
+      title: "巡检与空间发现同步",
+      body: "巡检未发现逻辑错误（14 项脚本测试因本机策略跳过）。同步写入 1 条新检查建议和 248 MB 可清理缓存到工作台，等你确认。",
+      callCount: 2,
+      durationMs: 14,
+      links: [
+        { label: "去批准", target: "governance", detail: "前端首屏包体预算", tone: "accent" },
+        { label: "去清理", target: "storage", detail: "artifacts/stale-snapshots · 248 MB", tone: "accent" },
+      ],
+      wireDetail: {
+        source: "codex",
+        syncedTo: ["checks", "storage"],
+        finding: "artifacts/stale-snapshots (248 MB)",
+        ruleProposal: "前端首屏包体预算",
+        requiresApproval: true,
+        durationMs: 14,
+      },
+      contextTags: ["代码检查", "空间发现"],
+      ackedAt: null,
+    },
+    {
+      id: "demo-evt-1",
+      createdAt: isoAgo(14),
+      agent: "codex",
+      projectId: "demo-proj-helm",
+      projectName: "helm",
+      direction: "read_aggregate",
+      kind: "read_info",
+      delivery: "inbox",
+      status: "delivered",
+      title: "读取信息",
+      body: "Codex 读取了项目状态、检查规则与空间清单",
+      callCount: 3,
+      durationMs: 12,
+      links: [],
+      wireDetail: {
+        tools: ["helm_get_project_context", "helm_check_rule_list", "helm_storage_rule_list"],
+        project: "helm",
+        durationMs: 12,
+      },
+      contextTags: [],
+      ackedAt: null,
+    },
+    {
+      id: "demo-evt-ag-1",
+      createdAt: isoAgo(18),
+      agent: "antigravity",
+      projectId: "demo-proj-helm",
+      projectName: "helm",
+      direction: "agent_to_helm",
+      kind: "sync_write",
+      delivery: "inbox",
+      status: "delivered",
+      title: "更新界面视觉共识",
+      body: "已将最新的无框悬浮卡片与全量 Kit 组件规范同步到项目共识和错题本。",
+      callCount: 2,
+      durationMs: 16,
+      links: [
+        { label: "查看检查", target: "governance", detail: "样式守卫 30/30 通过", tone: "ok" },
+      ],
+      wireDetail: { source: "antigravity", syncedTo: ["workspace", "lessons"], durationMs: 16 },
+      contextTags: ["错题本"],
+      ackedAt: null,
+    },
+  ];
+
+  let demoPendingNotices: PendingNotice[] = [
+    {
+      id: "demo-ntc-1",
+      dedupeKey: "dirty:demo-proj-helm:3",
+      createdAt: isoAgo(2),
+      updatedAt: isoAgo(2),
+      agent: "codex",
+      projectId: "demo-proj-helm",
+      projectName: "helm",
+      title: "待确认通知 · 工作区 3 处改动",
+      body: "已整理本次 3 处改动清单，请求只读复核 1024px 窄屏与深浅色排版，不修改代码。",
+      suggestedDelivery: "inbox",
+      contextTags: ["代码检查", "空间发现", "错题本"],
+      sourceReason: "工作区 3 处改动",
+      dismissed: false,
+      sentEventId: null,
+    },
+    {
+      id: "demo-ntc-2",
+      dedupeKey: "stale:demo-proj-helm:248",
+      createdAt: isoAgo(11),
+      updatedAt: isoAgo(11),
+      agent: "antigravity",
+      projectId: "demo-proj-helm",
+      projectName: "helm",
+      title: "待确认通知 · 空间缓存待确认",
+      body: "扫描到 248 MB 未占用历史快照目录，建议同步到下一轮清理清单，清理前等待人工确认。",
+      suggestedDelivery: "inbox",
+      contextTags: ["空间发现"],
+      sourceReason: "发现过期缓存",
+      dismissed: false,
+      sentEventId: null,
+    },
+  ];
+
+  function buildDemoCommSnapshot(projectId?: string | null): CommSnapshot {
+    const events = demoCommEvents.filter(e => !projectId || !e.projectId || e.projectId === projectId);
+    const pendingNotices = demoPendingNotices.filter(
+      n => !n.dismissed && !n.sentEventId && (!projectId || !n.projectId || n.projectId === projectId),
+    );
+    const hourlyCounts = [3, 5, 7, 11, 18, 28, 24, 19, 14, 9, 4, 0];
+    const extraEvents = Math.max(0, demoCommEvents.length - 5);
+    const totalToday = 142 + extraEvents;
+    const manualToday = 5 + demoCommEvents.filter(e => e.kind === "manual_notice").length;
+    const perAgentToday: Record<string, number> = {
+      codex: 89 + demoCommEvents.filter(e => e.agent === "codex" && e.id.startsWith("demo-live-")).length,
+      antigravity: 53 + demoCommEvents.filter(e => e.agent === "antigravity" && e.id.startsWith("demo-live-")).length,
+    };
+    const lastActiveAt: Record<string, string> = {};
+    for (const ev of demoCommEvents) {
+      if (!lastActiveAt[ev.agent]) lastActiveAt[ev.agent] = ev.createdAt;
+    }
+    return {
+      revision: demoMeshRev,
+      updatedAt: new Date().toISOString(),
+      policy: { ...demoCommPolicy },
+      events: events.map(e => ({ ...e, links: e.links.map(l => ({ ...l })), contextTags: [...e.contextTags] })),
+      pendingNotices: pendingNotices.map(n => ({ ...n, contextTags: [...n.contextTags] })),
+      stats: {
+        totalToday,
+        successRatePct: 99.3,
+        avgDurationMs: 14,
+        readsToday: 64,
+        syncWritesToday: 54,
+        alertsToday: 19,
+        manualToday,
+        pendingCount: pendingNotices.length,
+        unreadInboxCount: events.filter(
+          e => (e.direction === "helm_to_agent" || e.direction === "manual_notice") && e.status !== "read",
+        ).length,
+        peakPerHour: 28,
+        hourlyBuckets: hourlyCounts.map((count, idx) => ({
+          hour: idx * 2,
+          label: `${String(idx * 2).padStart(2, "0")}:00`,
+          count,
+        })),
+        perAgentToday,
+        lastActiveAt,
+      },
+    };
+  }
 
   const demoBuiltinSkills: BuiltinSkillSummary[] = [
     { id: "helm-workspace", title: "Helm 工作台与治理协作", summary: "用 helm CLI 或 MCP 查契约、发计划/待拍板决策、跑检查并记错题本。", mcpUri: "helm://skills/helm-workspace", sha256: "demo-sha-1" },
@@ -1735,6 +1949,7 @@ export function getDemoProjectBridge(): ProjectBridge | null {
         ok: true,
         mcpBinary: "C:/Program Files/Helm/helm.exe",
         agents: scopedAgents,
+        comm: buildDemoCommSnapshot(projectId),
         sessions: [...demoSessions],
         activities: [
           { id: "act-1", timestamp: now, source: "mcp", agent: "claude", action: "workspace_upsert", summary: "发布待拍板「规范库弹窗切换为宽幅双栏阅读」", projectId: "demo-proj-helm", sessionId: "dec-demo-01", tone: "warn" },
@@ -2707,6 +2922,95 @@ export function getDemoProjectBridge(): ProjectBridge | null {
       }
       demoMeshRev += 1;
       return { ok: true, revision: demoMeshRev };
+    },
+    async meshCommSend(input) {
+      const text = input.body.trim();
+      if (!text) return { ok: false, error: "COMM_NOTICE_EMPTY" };
+      const ts = new Date().toISOString();
+      const delivery: DeliveryMode = input.delivery === "cli_trigger" ? "cli_trigger" : "inbox";
+      const ev: CommEvent = {
+        id: `demo-live-${Date.now()}`,
+        createdAt: ts,
+        agent: input.agent,
+        projectId: input.projectId ?? "demo-proj-helm",
+        projectName: input.projectName ?? "helm",
+        direction: "manual_notice",
+        kind: "manual_notice",
+        delivery,
+        status: "delivered",
+        title: delivery === "cli_trigger" ? "手动通知 · 命令行触发" : "手动通知 · 留言信箱",
+        body: text,
+        callCount: 1,
+        durationMs: delivery === "cli_trigger" ? 420 : 6,
+        links: [],
+        wireDetail: { delivery, agent: input.agent, contextTags: input.contextTags ?? [] },
+        contextTags: input.contextTags ?? [],
+        ackedAt: null,
+      };
+      demoCommEvents = [ev, ...demoCommEvents];
+      if (input.pendingNoticeId) {
+        demoPendingNotices = demoPendingNotices.map(n =>
+          n.id === input.pendingNoticeId ? { ...n, sentEventId: ev.id, updatedAt: ts } : n,
+        );
+      }
+      let replyEvent: CommEvent | null = null;
+      if (delivery === "cli_trigger") {
+        replyEvent = {
+          id: `demo-live-reply-${Date.now() + 1}`,
+          createdAt: new Date(Date.now() + 400).toISOString(),
+          agent: input.agent,
+          projectId: input.projectId ?? "demo-proj-helm",
+          projectName: input.projectName ?? "helm",
+          direction: "agent_to_helm",
+          kind: "agent_reply",
+          delivery: "cli_trigger",
+          status: "delivered",
+          title: "命令行回复",
+          body: "已收到指令并在只读沙箱内完成核查，结果已回写至当前动态流。",
+          callCount: 1,
+          durationMs: 420,
+          links: [],
+          wireDetail: { delivery: "cli_trigger", exitCode: 0, durationMs: 420 },
+          contextTags: input.contextTags ?? [],
+          ackedAt: null,
+        };
+        demoCommEvents = [replyEvent, ...demoCommEvents];
+      }
+      demoMeshRev += 1;
+      return {
+        ok: true,
+        result: { event: ev, replyEvent, revision: demoMeshRev },
+        comm: buildDemoCommSnapshot(input.projectId),
+      };
+    },
+    async meshCommDismissNotice(noticeId: string, projectId?: string | null) {
+      let dismissed = false;
+      demoPendingNotices = demoPendingNotices.map(n => {
+        if (n.id !== noticeId) return n;
+        dismissed = true;
+        return { ...n, dismissed: true, updatedAt: new Date().toISOString() };
+      });
+      demoMeshRev += 1;
+      return { ok: true, dismissed, comm: buildDemoCommSnapshot(projectId) };
+    },
+    async meshCommUpdatePolicy(patch: CommPolicyPatch, projectId?: string | null) {
+      demoCommPolicy = { ...demoCommPolicy, ...patch };
+      demoMeshRev += 1;
+      return { ok: true, policy: { ...demoCommPolicy }, comm: buildDemoCommSnapshot(projectId) };
+    },
+    async meshCommAckAll(options) {
+      let updated = 0;
+      const ts = new Date().toISOString();
+      demoCommEvents = demoCommEvents.map(ev => {
+        const isOut = ev.direction === "helm_to_agent" || ev.direction === "manual_notice";
+        if (!isOut || ev.status === "read") return ev;
+        if (options?.agent && ev.agent !== options.agent) return ev;
+        if (options?.eventIds?.length && !options.eventIds.includes(ev.id)) return ev;
+        updated += 1;
+        return { ...ev, status: "read", ackedAt: ts };
+      });
+      demoMeshRev += 1;
+      return { ok: true, updated, comm: buildDemoCommSnapshot(options?.projectId) };
     },
     async openFolder() {
       window.usageData?.toast("示例模式不唤起系统资源管理器。");

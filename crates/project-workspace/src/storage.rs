@@ -67,6 +67,8 @@ pub struct ArtifactEntry {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finding_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -540,7 +542,9 @@ pub fn detect_artifact_in_use(dir: &Path) -> Option<String> {
 }
 
 fn should_skip_traversal_dir(name: &str) -> bool {
-    matches!(name, ".git" | ".hg" | ".svn")
+    name.eq_ignore_ascii_case(".git")
+        || name.eq_ignore_ascii_case(".hg")
+        || name.eq_ignore_ascii_case(".svn")
 }
 
 fn scan_worktree_artifacts(
@@ -628,6 +632,7 @@ fn scan_worktree_artifacts(
                         source_agent: None,
                         reason: None,
                         finding_id: None,
+                        rule_id: None,
                     });
                     // Do not descend into matched artifact directories to avoid double-counting.
                     continue;

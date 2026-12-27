@@ -123,21 +123,197 @@ pub struct HandoffCounts {
     pub has_session_summary: bool,
 }
 
-/// Zero-dependency secret redactor to guarantee handoff bundles never echo API keys or tokens.
+/// Redacts multi-line PEM private key blocks before per-line token/credential scanning.
+fn redact_pem_blocks(raw: &str) -> String {
+    let mut text = raw.to_owned();
+    let mut from = 0usize;
+    while from < text.len() {
+        let Some(rel_begin) = text[from..].find("-----BEGIN ") else {
+            break;
+        };
+        let begin_pos = from + rel_begin;
+        let Some(rel_hdr_end) = text[begin_pos..].find("PRIVATE KEY-----") else {
+            from = begin_pos + 11;
+            continue;
+        };
+        let body_start = begin_pos + rel_hdr_end + "PRIVATE KEY-----".len();
+        let end_pos = if let Some(rel_end) = text[body_start..].find("-----END ") {
+            let end_start = body_start + rel_end;
+            if let Some(rel_tail) = text[end_start..].find("PRIVATE KEY-----") {
+                end_start + rel_tail + "PRIVATE KEY-----".len()
+            } else {
+                text.len()
+            }
+        } else {
+            text.len()
+        };
+        let replacement = "[REDACTED_PRIVATE_KEY]";
+        text.replace_range(begin_pos..end_pos, replacement);
+        from = begin_pos + replacement.len();
+    }
+    text
+}
+
+fn redact_url_credentials(line: &mut String) {
+    let mut from = 0usize;
+    while from < line.len() {
+        let Some(rel) = line[from..].find("://") else {
+            break;
+        };
+        let auth_start = from + rel + 3;
+        let rest = &line[auth_start..];
+        let seg_len = rest
+            .bytes()
+            .take_while(|b| {
+                b.is_ascii_graphic() && !matches!(*b, b'/' | b'?' | b'#' | b'"' | b'\'' | b')' | b'>')
+            })
+            .count();
+        let seg = &rest[..seg_len];
+        if let Some(at_rel) = seg.rfind('@') {
+            if let Some(colon_rel) = seg[..at_rel].find(':') {
+                if colon_rel > 0 && at_rel > colon_rel + 1 {
+                    let replacement = "[REDACTED_CREDENTIALS]";
+                    line.replace_range(auth_start..auth_start + at_rel, replacement);
+                    from = auth_start + replacement.len() + 1;
+                    continue;
+                }
+            }
+        }
+        from = auth_start + seg_len;
+    }
+}
+
+fn redact_auth_scheme(line: &mut String, scheme: &str, replacement: &str) {
+    let mut from = 0usize;
+    while from < line.len() {
+        let lower = line[from..].to_ascii_lowercase();
+        let Some(rel) = lower.find(scheme) else {
+            break;
+        };
+        let pos = from + rel;
+        let prev_is_word = pos > 0 && line.as_bytes()[pos - 1].is_ascii_alphanumeric();
+        if prev_is_word {
+            from = pos + scheme.len();
+            continue;
+        }
+        let after = pos + scheme.len();
+        let token_len = line[after..]
+            .bytes()
+            .take_while(|b| {
+                b.is_ascii_graphic() && !matches!(*b, b'"' | b'\'' | b',' | b')' | b']' | b'}' | b';')
+            })
+            .count();
+        if token_len >= 8 && !line[after..after + token_len].starts_with("[REDACTED") {
+            line.replace_range(after..after + token_len, replacement);
+            from = after + replacement.len();
+        } else {
+            from = after + token_len;
+        }
+    }
+}
+
+fn redact_inline_kv_secrets(line: &mut String) {
+    for key in [
+        "private_key",
+        "private-key",
+        "client_secret",
+        "client-secret",
+        "access_token",
+        "access-token",
+        "refresh_token",
+        "refresh-token",
+        "auth_token",
+        "auth-token",
+        "api_key",
+        "api-key",
+        "apikey",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+    ] {
+        let mut from = 0usize;
+        while from < line.len() {
+            let lower = line[from..].to_ascii_lowercase();
+            let Some(rel) = lower.find(key) else {
+                break;
+            };
+            let pos = from + rel;
+            let prev_is_word = pos > 0
+                && (line.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                    || line.as_bytes()[pos - 1] == b'_');
+            if prev_is_word {
+                from = pos + key.len();
+                continue;
+            }
+            let after_key = pos + key.len();
+            let bytes = line.as_bytes();
+            let mut idx = after_key;
+            while idx < bytes.len() && bytes[idx] == b' ' {
+                idx += 1;
+            }
+            if idx >= bytes.len() || !matches!(bytes[idx], b'=' | b':') {
+                from = after_key;
+                continue;
+            }
+            idx += 1;
+            while idx < bytes.len() && bytes[idx] == b' ' {
+                idx += 1;
+            }
+            let quote = if idx < bytes.len() && matches!(bytes[idx], b'"' | b'\'') {
+                let q = bytes[idx];
+                idx += 1;
+                Some(q)
+            } else {
+                None
+            };
+            let val_start = idx;
+            let val_len = line[val_start..]
+                .bytes()
+                .take_while(|b| {
+                    if let Some(q) = quote {
+                        *b != q && *b != b'\r' && *b != b'\n' && b.is_ascii()
+                    } else {
+                        b.is_ascii_graphic()
+                            && !matches!(*b, b'"' | b'\'' | b',' | b';' | b')' | b']' | b'}')
+                    }
+                })
+                .count();
+            if val_len >= 6 && !line[val_start..val_start + val_len].starts_with("[REDACTED") {
+                let replacement = "[REDACTED]";
+                line.replace_range(val_start..val_start + val_len, replacement);
+                from = val_start + replacement.len();
+            } else {
+                from = val_start + val_len;
+            }
+        }
+    }
+}
+
+/// Zero-dependency secret redactor to guarantee handoff bundles & comm streams never echo API keys or tokens.
 pub fn redact_secrets(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for line in raw.split_inclusive('\n') {
+    let pem_clean = redact_pem_blocks(raw);
+    let mut out = String::with_capacity(pem_clean.len());
+    for line in pem_clean.split_inclusive('\n') {
         let mut redacted_line = line.to_owned();
+        redact_url_credentials(&mut redacted_line);
         for prefix in [
             "sk-ant-",
             "sk-proj-",
             "sk-",
             "ghp_",
             "gho_",
+            "ghu_",
+            "ghs_",
+            "ghr_",
             "github_pat_",
             "AIzaSy",
             "xoxb-",
             "xoxp-",
+            "glpat-",
+            "npm_",
+            "AKIA",
+            "ASIA",
         ] {
             let mut search_from = 0usize;
             while search_from < redacted_line.len() {
@@ -167,27 +343,9 @@ pub fn redact_secrets(raw: &str) -> String {
                 search_from = start + replacement.len();
             }
         }
-        // Redact every `Bearer <token>` occurrence on the same line
-        let mut bearer_from = 0usize;
-        while bearer_from < redacted_line.len() {
-            let lower = redacted_line[bearer_from..].to_ascii_lowercase();
-            let Some(rel) = lower.find("bearer ") else {
-                break;
-            };
-            let pos = bearer_from + rel;
-            let after = pos + 7;
-            let token_len = redacted_line[after..]
-                .bytes()
-                .take_while(|b| !b.is_ascii_whitespace() && *b != b'"' && *b != b'\'')
-                .count();
-            if token_len >= 12 {
-                let replacement = "[REDACTED_BEARER]";
-                redacted_line.replace_range(after..after + token_len, replacement);
-                bearer_from = after + replacement.len();
-            } else {
-                bearer_from = after + token_len;
-            }
-        }
+        redact_auth_scheme(&mut redacted_line, "bearer ", "[REDACTED_BEARER]");
+        redact_auth_scheme(&mut redacted_line, "basic ", "[REDACTED_BASIC]");
+        redact_inline_kv_secrets(&mut redacted_line);
         out.push_str(&redacted_line);
     }
     out
@@ -563,5 +721,21 @@ mod tests {
         assert!(!out.contains("zyxwvu0987654321"));
         assert_eq!(out.matches("[REDACTED_BEARER]").count(), 2);
         assert_eq!(out.matches("[REDACTED_TOKEN]").count(), 1);
+
+        let extended = "ghu_1234567890abcdef AKIAIOSFODNN7EXAMPLE glpat-abcdef1234567890 npm_1234567890abcdef \
+            Basic dXNlcjpwYXNzMTIzNDU= https://alice:superpass@git.example.com/repo.git API_KEY=my_secret_val_999 \n\
+            -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n中文保留";
+        let clean = redact_secrets(extended);
+        assert!(!clean.contains("ghu_1234567890"));
+        assert!(!clean.contains("AKIAIOSFODNN7EXAMPLE"));
+        assert!(!clean.contains("glpat-abcdef"));
+        assert!(!clean.contains("npm_1234567890"));
+        assert!(!clean.contains("dXNlcjpwYXNz"));
+        assert!(!clean.contains("alice:superpass"));
+        assert!(!clean.contains("my_secret_val_999"));
+        assert!(!clean.contains("MIIEowIBAAKCAQEA"));
+        assert!(clean.contains("[REDACTED_PRIVATE_KEY]"));
+        assert!(clean.contains("[REDACTED_CREDENTIALS]"));
+        assert!(clean.contains("中文保留"));
     }
 }

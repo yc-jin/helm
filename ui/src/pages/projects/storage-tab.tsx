@@ -171,6 +171,7 @@ export function StorageTab({
   const [cleaning, setCleaning] = useState(false);
   const [cleaningOrphan, setCleaningOrphan] = useState(false);
   const [resolvingFindingIds, setResolvingFindingIds] = useState<Set<string>>(() => new Set());
+  const [deletingRuleIds, setDeletingRuleIds] = useState<Set<string>>(() => new Set());
   const [lastClean, setLastClean] = useState<StorageCleanResult | null>(null);
 
   const orphanCount = meshSnapshot?.orphanCargo?.count ?? 0;
@@ -981,6 +982,39 @@ export function StorageTab({
                                     </div>
 
                                     <div className="flex shrink-0 items-center gap-1.5">
+                                      {art.ruleId && bridge?.storageRuleDelete ? (
+                                        <Button
+                                          variant="ghost"
+                                          size="compact"
+                                          loading={deletingRuleIds.has(art.ruleId)}
+                                          disabled={deletingRuleIds.has(art.ruleId)}
+                                          onClick={async () => {
+                                            const rid = art.ruleId!;
+                                            if (deletingRuleIds.has(rid)) return;
+                                            setDeletingRuleIds(prev => new Set(prev).add(rid));
+                                            try {
+                                              const res = await bridge.storageRuleDelete!(art.projectId, rid);
+                                              if (res.ok) {
+                                                toast.show("已移除该自定义空间规则");
+                                                onRefresh();
+                                                notifyGlobalMeshSurfaceChanged("storage-rule");
+                                              } else {
+                                                toast.show("移除规则失败，请重试", { tone: "warn" });
+                                              }
+                                            } catch {
+                                              toast.show("移除规则异常，请重试", { tone: "warn" });
+                                            } finally {
+                                              setDeletingRuleIds(prev => {
+                                                const next = new Set(prev);
+                                                next.delete(rid);
+                                                return next;
+                                              });
+                                            }
+                                          }}
+                                        >
+                                          {"移除规则"}
+                                        </Button>
+                                      ) : null}
                                       {art.findingId && bridge?.storageFindingResolve ? (
                                         <Button
                                           variant="ghost"

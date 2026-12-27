@@ -8,22 +8,75 @@ import { IconButton } from "./controls";
 import { isComposing } from "./ime";
 import { useKitMotion } from "./motion-mode";
 
-export function TextArea({ label, value, onChange, rows, maxLength, placeholder, disabled, error, mono = false, spellCheck, fullWidth = false }: {
-  label: string; value: string; onChange: (value: string) => void; rows: 3 | 4 | 6 | 16; maxLength?: number; placeholder?: string;
-  disabled?: boolean; error?: string; mono?: boolean; spellCheck?: boolean; fullWidth?: boolean;
+export function TextArea({
+  label,
+  labelHidden = false,
+  appearance = "default",
+  value,
+  onChange,
+  onKeyDown,
+  rows,
+  maxLength,
+  placeholder,
+  disabled,
+  error,
+  mono = false,
+  spellCheck,
+  fullWidth = false,
+  autoFocus = false,
+}: {
+  label: string;
+  labelHidden?: boolean;
+  appearance?: "default" | "soft";
+  value: string;
+  onChange: (value: string) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  rows: 2 | 3 | 4 | 6 | 16;
+  maxLength?: number;
+  placeholder?: string;
+  disabled?: boolean;
+  error?: string;
+  mono?: boolean;
+  spellCheck?: boolean;
+  fullWidth?: boolean;
+  autoFocus?: boolean;
 }) {
   const id = useId(), [focused, setFocused] = useState(false), [pointed, setPointed] = useState(false);
-  // Same Field accessibility and foreground/ring states as fluid InputField, with a visible Apple-style tactile surface.
-  const background = disabled ? "bg-muted/60" : focused ? "bg-card" : error ? "bg-destructive-light" : pointed ? "bg-hover" : "bg-surface-1";
-  const ring = disabled ? "ring-border/60" : error ? "ring-destructive" : focused ? "ring-ring" : "ring-border";
+  const soft = appearance === "soft";
+  // Same Field accessibility and foreground/ring states as fluid InputField, with optional borderless soft surface.
+  const background = soft
+    ? disabled
+      ? "bg-muted/60"
+      : error
+        ? "bg-destructive-light"
+        : "bg-surface-2"
+    : disabled
+      ? "bg-muted/60"
+      : focused
+        ? "bg-card"
+        : error
+          ? "bg-destructive-light"
+          : pointed
+            ? "bg-hover"
+            : "bg-surface-1";
+  const ring = soft
+    ? error
+      ? "ring-1 ring-inset ring-destructive"
+      : focused
+        ? "ring-1 ring-inset ring-ring/40"
+        : "ring-0"
+    : "ring-1 ring-inset " + (disabled ? "ring-border/60" : error ? "ring-destructive" : focused ? "ring-ring" : "ring-border");
   return <Field.Root invalid={Boolean(error)} disabled={disabled} className={"flex flex-col gap-1 " + (fullWidth ? "w-full" : "w-72 max-w-full")}>
-    <Field.Label htmlFor={id} className={"pl-2.5 text-body " + (error ? "text-destructive" : "text-muted-foreground")}>{label}</Field.Label>
-    <textarea id={id} value={value} rows={rows} maxLength={maxLength} placeholder={placeholder} disabled={disabled} spellCheck={spellCheck}
+    <Field.Label htmlFor={id} className={labelHidden ? "sr-only" : ("pl-2.5 text-body " + (error ? "text-destructive" : "text-muted-foreground"))}>{label}</Field.Label>
+    <textarea id={id} value={value} rows={rows} maxLength={maxLength} placeholder={placeholder} disabled={disabled} spellCheck={spellCheck} autoFocus={autoFocus}
       aria-invalid={Boolean(error)} aria-describedby={error ? id + "-error" : undefined}
-      className={"w-full resize-y rounded-lg px-2.5 py-2 text-body leading-relaxed text-foreground placeholder:text-muted-foreground outline-none ring-1 ring-inset transition-colors focus-visible:ring-ring " + background + " " + ring + (mono ? " font-mono" : " font-sans")}
+      className={"w-full py-2 text-body leading-relaxed text-foreground placeholder:text-muted-foreground outline-none transition-colors " + (soft ? "resize-none rounded-xl px-3" : "resize-y rounded-lg px-2.5 focus-visible:ring-ring") + " " + background + " " + ring + (mono ? " font-mono" : " font-sans")}
       onChange={event => onChange(event.target.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       onPointerEnter={() => setPointed(true)} onPointerLeave={() => setPointed(false)}
-      onKeyDown={event => { if (event.key === "Enter") event.stopPropagation(); }} />
+      onKeyDown={event => {
+        if (event.key === "Enter") event.stopPropagation();
+        onKeyDown?.(event);
+      }} />
     {error ? <p id={id + "-error"} className="pl-2.5 text-caption text-destructive">{error}</p> : null}
   </Field.Root>;
 }

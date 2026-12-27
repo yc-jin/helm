@@ -746,51 +746,61 @@ html:not(.tauri-reader) :is(
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--muted);
 }
-/* Restrained Codex/Claude-style titlebar new-version pill & anchored popover */
+/* Restrained Codex/Claude-style titlebar new-version button & anchored popover (matches .window-summary 6px/28px borderless spec) */
 .titlebar-update-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  margin: 0 2px;
 }
 .app-titlebar .titlebar-update-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 0;
-  height: 26px;
+  min-height: 28px;
+  height: 28px;
   padding: 0 9px;
   border: 0;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 80%, transparent);
-  color: var(--text);
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
   font-size: var(--app-leaf-caption);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--motion-feedback) var(--ease-out), box-shadow var(--motion-feedback) var(--ease-out);
+  transition: background-color var(--motion-feedback) var(--ease-out), color var(--motion-feedback) var(--ease-out), transform 100ms var(--ease-out);
 }
 .app-titlebar .titlebar-update-pill:hover {
-  background: color-mix(in srgb, var(--text) 10%, transparent);
+  background: var(--soft);
+  color: var(--text);
+}
+.app-titlebar .titlebar-update-pill:active {
+  transform: scale(0.97);
 }
 .app-titlebar .titlebar-update-pill:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 45%, transparent);
 }
 .app-titlebar .titlebar-update-pill[data-update-state='downloaded'] {
-  background: color-mix(in srgb, var(--accent-text) 11%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 24%, transparent);
-  color: var(--accent-text);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: none;
+  color: var(--text);
+  font-weight: 500;
 }
 .app-titlebar .titlebar-update-pill[data-update-state='downloaded']:hover {
-  background: color-mix(in srgb, var(--accent-text) 17%, transparent);
+  background: color-mix(in srgb, var(--text) 11%, transparent);
+}
+.titlebar-update-icon {
+  flex: none;
+  color: var(--good-text);
 }
 .titlebar-update-dot {
   flex: none;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 999px;
   background: var(--accent-text);
 }
@@ -2861,9 +2871,12 @@ body:not(.integrated-titlebar).session-reading main { max-width: none; padding: 
 .projects-workbench .summary-panel, .projects-workbench #windowSummary { display: none; }
 .integrated-titlebar.summary-docked.projects-workbench main { margin-right: var(--panel-inset); padding-inline: var(--space-3); }
 .integrated-titlebar.summary-docked.projects-workbench:not(.shell-gliding) .panel-frame { right: var(--panel-inset); }
-.integrated-titlebar.projects-workbench main { padding: var(--space-2) var(--space-3); height: calc(100dvh - 44px - var(--panel-inset)); min-height: 0; overflow: hidden; box-sizing: border-box; }
-.projects-workbench main > section, .projects-workbench main > section > [data-ui-root] { max-width: none; height: 100%; }
-body:not(.integrated-titlebar).projects-workbench main { max-width: none; padding: var(--space-3); height: 100dvh; min-height: 0; overflow: hidden; box-sizing: border-box; }
+.integrated-titlebar.projects-workbench main,
+.integrated-titlebar.projects-board main { padding: var(--space-2) var(--space-3); height: calc(100dvh - 44px - var(--panel-inset)); min-height: 0; overflow: hidden; box-sizing: border-box; }
+.projects-workbench main > section, .projects-workbench main > section > [data-ui-root],
+.projects-board main > section, .projects-board main > section > [data-ui-root] { max-width: none; height: 100%; }
+body:not(.integrated-titlebar).projects-workbench main,
+body:not(.integrated-titlebar).projects-board main { max-width: none; padding: var(--space-3); height: 100dvh; min-height: 0; overflow: hidden; box-sizing: border-box; }
 /* Keep the Projects left navigation block pinned at the top while Worktrees / Branches / Tags scroll beneath it. */
 .pj-workbench .pj-rail { overflow: hidden; }
 .pj-workbench .pj-nav-list { flex: 0 0 auto; max-height: 100%; overflow-y: auto; }

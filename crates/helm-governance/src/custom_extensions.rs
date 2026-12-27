@@ -5,6 +5,9 @@
 //! - Track 2: Live Agent check reports (`AgentCheckReport`), persisted per project and merged
 //!   natively into the Governance view with automatic stale-HEAD detection.
 
+use crate::adapters::{
+    format_redacted_raw_output, is_host_environment_policy_block, redact_secret_patterns,
+};
 use crate::contract::{atomic_write_json, safe_project_dir};
 use crate::models::{
     now_iso, AgentCheckReport, AgentCheckReportInput, CheckRunResult, CustomCheckRule,
@@ -136,14 +139,30 @@ fn load_trust_store(data_root: &Path, project_id: &str) -> CustomRuleTrustStore 
 }
 
 fn load_repo_rules(worktree: &Path) -> Vec<CustomCheckRule> {
+    let Ok(root_real) = fs::canonicalize(worktree) else {
+        return Vec::new();
+    };
+    let helm_dir = worktree.join(".helm");
+    let Ok(dir_meta) = fs::symlink_metadata(&helm_dir) else {
+        return Vec::new();
+    };
+    if !dir_meta.is_dir() || is_symlink_or_reparse(&dir_meta) {
+        return Vec::new();
+    }
     let path = worktree.join(REPO_CUSTOM_CHECKS_REL);
     let Ok(meta) = fs::symlink_metadata(&path) else {
         return Vec::new();
     };
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 128 * 1024 {
+    if !meta.is_file() || is_symlink_or_reparse(&meta) || meta.len() > 128 * 1024 {
         return Vec::new();
     }
-    let Ok(raw) = fs::read_to_string(&path) else {
+    let Ok(real_path) = fs::canonicalize(&path) else {
+        return Vec::new();
+    };
+    if !real_path.starts_with(&root_real) {
+        return Vec::new();
+    }
+    let Ok(raw) = fs::read_to_string(&real_path) else {
         return Vec::new();
     };
     let Ok(parsed) = serde_json::from_str::<RepoChecksFile>(&raw) else {
@@ -514,12 +533,8 @@ pub fn run_custom_check_rule(
                     truncated: out.truncated,
                 };
             }
-            let combined = format!("{}\n{}", out.stdout.trim(), out.stderr.trim()).trim().to_owned();
-            let raw_preview = if combined.is_empty() {
-                None
-            } else {
-                Some(combined.chars().take(6000).collect::<String>())
-            };
+            let raw_preview = format_redacted_raw_output(&out.stdout, &out.stderr);
+            let cmd_preview = Some(redact_secret_patterns(&rule.command));
             if out.timed_out {
                 return CheckRunResult {
                     id: check_id,
@@ -532,7 +547,7 @@ pub fn run_custom_check_rule(
                     duration_ms: out.duration_ms,
                     summary: format!("自定义检查超时（{}s）", rule.timeout_sec),
                     diagnostics: Vec::new(),
-                    command_preview: Some(rule.command.clone()),
+                    command_preview: cmd_preview,
                     raw_output: raw_preview,
                     truncated: out.truncated,
                 };
@@ -544,6 +559,7 @@ pub fn run_custom_check_rule(
                     .map(str::trim)
                     .find(|l| !l.is_empty())
                     .unwrap_or("自定义检查通过");
+                let clean_line = redact_secret_patterns(first_line);
                 CheckRunResult {
                     id: check_id,
                     name: rule.name.clone(),
@@ -553,9 +569,9 @@ pub fn run_custom_check_rule(
                     failure_kind: None,
                     exit_code: out.exit_code,
                     duration_ms: out.duration_ms,
-                    summary: first_line.chars().take(160).collect(),
+                    summary: clean_line.chars().take(160).collect(),
                     diagnostics: Vec::new(),
-                    command_preview: Some(rule.command.clone()),
+                    command_preview: cmd_preview,
                     raw_output: raw_preview,
                     truncated: out.truncated,
                 }
@@ -567,22 +583,38 @@ pub fn run_custom_check_rule(
                     .map(str::trim)
                     .find(|l| !l.is_empty())
                     .unwrap_or("自定义检查返回非零退出码");
+                let clean_headline = redact_secret_patterns(headline);
+                let env_blocked = is_host_environment_policy_block(&out.stdout, &out.stderr);
+                let (failure_kind, summary) = if env_blocked {
+                    (
+                        Some(FailureKind::EnvironmentBlocked),
+                        format!(
+                            "本机环境受限（非代码缺陷）：{}",
+                            clean_headline.chars().take(140).collect::<String>()
+                        ),
+                    )
+                } else {
+                    (
+                        Some(FailureKind::CodeDefect),
+                        format!(
+                            "未通过（退出码 {}）：{}",
+                            out.exit_code.unwrap_or(-1),
+                            clean_headline.chars().take(140).collect::<String>()
+                        ),
+                    )
+                };
                 CheckRunResult {
                     id: check_id,
                     name: rule.name.clone(),
                     layer: rule.layer,
                     tier: rule.tier,
                     status: GateStatus::Fail,
-                    failure_kind: Some(FailureKind::CodeDefect),
+                    failure_kind,
                     exit_code: out.exit_code,
                     duration_ms: out.duration_ms,
-                    summary: format!(
-                        "未通过（退出码 {}）：{}",
-                        out.exit_code.unwrap_or(-1),
-                        headline.chars().take(140).collect::<String>()
-                    ),
+                    summary,
                     diagnostics: Vec::new(),
-                    command_preview: Some(rule.command.clone()),
+                    command_preview: cmd_preview,
                     raw_output: raw_preview,
                     truncated: out.truncated,
                 }
@@ -966,6 +998,87 @@ mod tests {
         }
         let rules = load_custom_check_rules(&data, "proj-conc", &repo);
         assert_eq!(rules.len(), 8, "all 8 concurrent rules must survive without races");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn custom_check_redacts_secrets_classifies_env_block_and_guards_repo_junction() {
+        let root = tmp_dir("redact-env-junction");
+        let data = root.join("data");
+        let repo = root.join("repo");
+        let outside = root.join("outside-helm");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        // 1. Secret redaction in both summary and raw_output
+        upsert_custom_check_rule(
+            &data,
+            "proj-sec",
+            CustomCheckRuleInput {
+                id: Some("secret-echo".to_owned()),
+                name: "Secret Echo".to_owned(),
+                layer: Some(GovernanceLayer::L2),
+                tier: Some(GateTier::Quick),
+                command: r#"node -e "console.log('Bearer sk-live-secret-12345678901234567890')""#.to_owned(),
+                cwd_rel: None,
+                timeout_sec: Some(15),
+                description: None,
+                registered_by: Some("user".to_owned()),
+                enabled: Some(true),
+            },
+        )
+        .unwrap();
+        let trusted = set_custom_check_rule_trust(&data, "proj-sec", &repo, "secret-echo", true, Some(true)).unwrap();
+        let res = run_custom_check_rule(&repo, &trusted, &|| false);
+        assert_eq!(res.status, GateStatus::Pass);
+        assert!(!res.summary.contains("sk-live-secret"), "summary leaked secret: {}", res.summary);
+        assert!(!res.raw_output.as_deref().unwrap_or("").contains("sk-live-secret"));
+
+        // 2. Host PowerShell execution-policy block must classify as EnvironmentBlocked
+        upsert_custom_check_rule(
+            &data,
+            "proj-sec",
+            CustomCheckRuleInput {
+                id: Some("ps-policy".to_owned()),
+                name: "PS Policy".to_owned(),
+                layer: Some(GovernanceLayer::L2),
+                tier: Some(GateTier::Quick),
+                command: r#"node -e "console.error('PSSecurityException: running scripts is disabled on this system (about_Execution_Policies)'); process.exit(1)""#.to_owned(),
+                cwd_rel: None,
+                timeout_sec: Some(15),
+                description: None,
+                registered_by: Some("user".to_owned()),
+                enabled: Some(true),
+            },
+        )
+        .unwrap();
+        let trusted_ps = set_custom_check_rule_trust(&data, "proj-sec", &repo, "ps-policy", true, Some(true)).unwrap();
+        let res_ps = run_custom_check_rule(&repo, &trusted_ps, &|| false);
+        assert_eq!(res_ps.status, GateStatus::Fail);
+        assert_eq!(res_ps.failure_kind, Some(FailureKind::EnvironmentBlocked));
+
+        // 3. `.helm` directory junction pointing outside worktree must be ignored by load_repo_rules
+        #[cfg(windows)]
+        {
+            fs::write(
+                outside.join("checks.json"),
+                r#"{"checks":[{"id":"ext-escape","name":"Esc","command":"echo hi"}]}"#,
+            )
+            .unwrap();
+            let helm_link = repo.join(".helm");
+            let mk = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&helm_link)
+                .arg(&outside)
+                .output()
+                .unwrap();
+            assert!(mk.status.success(), "mklink /J failed: {:?}", mk);
+            let loaded = load_repo_rules(&repo);
+            assert!(loaded.is_empty(), "junction .helm dir must be rejected");
+            let _ = fs::remove_dir(&helm_link);
+        }
+
         let _ = fs::remove_dir_all(&root);
     }
 }

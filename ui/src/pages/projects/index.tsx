@@ -283,6 +283,10 @@ export function ProjectsPage() {
 
   const [storageScope, setStorageScope] = useState<"project" | "all">(() => savedProjectsUi.storageScope);
   useEffect(() => {
+    window.appShell?.setProjectsMode?.(viewMode);
+  }, [viewMode]);
+
+  useEffect(() => {
     savedProjectsUi = {
       viewMode,
       boardScopeProjectId,
@@ -1267,6 +1271,40 @@ export function ProjectsPage() {
     }
   }, [bridge, storageScope, selectedProjectId]);
 
+  const [boardGovernance, setBoardGovernance] = useState<ProjectGovernanceState | null>(null);
+  const [boardStorage, setBoardStorage] = useState<StorageScanResult | null>(null);
+  const boardLinkSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!active || viewMode !== "board" || !bridge) return;
+    const seq = ++boardLinkSeqRef.current;
+    const targetPid = boardScopeProjectId ?? null;
+    const govPid = targetPid ?? selectedProjectId;
+    if (govPid && bridge.governanceState) {
+      void bridge
+        .governanceState(govPid, null)
+        .then(res => {
+          if (seq !== boardLinkSeqRef.current) return;
+          if (res.ok) setBoardGovernance(res.state);
+        })
+        .catch(() => {});
+    } else {
+      setBoardGovernance(null);
+    }
+    if (bridge.storageInspect) {
+      void bridge
+        .storageInspect({
+          projectId: targetPid,
+          scope: targetPid ? "project" : "all",
+        })
+        .then(res => {
+          if (seq !== boardLinkSeqRef.current) return;
+          if (res.ok) setBoardStorage(res.storage);
+        })
+        .catch(() => {});
+    }
+  }, [active, viewMode, bridge, boardScopeProjectId, selectedProjectId, meshSnapshot?.revision]);
+
   useEffect(() => {
     if (!active || sel.tab !== "storage") return;
     if (storageScope === "project" && !selectedProjectId) return;
@@ -2029,7 +2067,7 @@ export function ProjectsPage() {
               </DropdownPanel>
             </div>
 
-            {selectedProject?.isGit && git?.worktrees?.length ? (
+            {viewMode === "workbench" && selectedProject?.isGit && git?.worktrees?.length ? (
               <div className="pj-wt-select min-w-0" data-topbar-wt-picker>
                 <Select
                   size="compact"
@@ -2050,15 +2088,56 @@ export function ProjectsPage() {
 
           <div className="pj-topbar-r">
             {viewMode === "board" ? (
-              <div className="pj-topbar-search" data-board-search>
-                <SearchField
-                  value={boardQuery}
-                  onChange={setBoardQuery}
-                  placeholder="搜索会话、项目或分支…"
-                  variant="filled"
-                  aria-label="搜索 Agent 协同看板"
-                />
-              </div>
+              <>
+                <div className="pj-topbar-search" data-board-search>
+                  <SearchField
+                    value={boardQuery}
+                    onChange={setBoardQuery}
+                    placeholder="搜索通道、记录或工作面…"
+                    variant="filled"
+                    aria-label="搜索 Agent 互联看板"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="ff-reader-live-btn shrink-0"
+                  data-live={(meshSnapshot?.comm?.policy.autoSyncEnabled ?? true) ? "true" : "false"}
+                  aria-pressed={meshSnapshot?.comm?.policy.autoSyncEnabled ?? true}
+                  title={
+                    (meshSnapshot?.comm?.policy.autoSyncEnabled ?? true)
+                      ? "后台自动同步运行中，点击暂停"
+                      : "后台自动同步已暂停，点击恢复"
+                  }
+                  onClick={() => {
+                    if (!bridge?.meshCommUpdatePolicy) return;
+                    const next = !(meshSnapshot?.comm?.policy.autoSyncEnabled ?? true);
+                    void bridge
+                      .meshCommUpdatePolicy({ autoSyncEnabled: next }, boardScopeProjectId)
+                      .then(res => {
+                        if (res.ok) {
+                          setMeshSnapshot(prev => (prev ? { ...prev, comm: res.comm } : prev));
+                          toast.show(next ? "已恢复后台自动同步" : "已暂停后台自动同步");
+                        } else {
+                          toast.show("切换同步状态失败，请重试", { tone: "warn" });
+                        }
+                      })
+                      .catch(() => {
+                        toast.show("切换同步状态异常，请重试", { tone: "warn" });
+                      });
+                  }}
+                >
+                  {(meshSnapshot?.comm?.policy.autoSyncEnabled ?? true) ? (
+                    <AgentConcentricSpinner size={12} tone="accent" />
+                  ) : (
+                    <span className="pj-comm-paused-dot" aria-hidden="true" />
+                  )}
+                  <AgentShimmerText
+                    text={(meshSnapshot?.comm?.policy.autoSyncEnabled ?? true) ? "同步中" : "已暂停"}
+                    active={meshSnapshot?.comm?.policy.autoSyncEnabled ?? true}
+                    className="text-micro font-medium"
+                  />
+                </button>
+              </>
             ) : selectedProject && topbarHandoffItems.length ? (
               <>
                 <span className="pj-handoff-btn-full shrink-0" data-topbar-agent-handoff>
@@ -2091,41 +2170,43 @@ export function ProjectsPage() {
               </>
             ) : null}
 
-            {selectedProject?.isGit ? (
-              <>
-                <span className="pj-wt-btn-full shrink-0" data-topbar-new-wt>
-                  <Button
-                    variant={hasPagePrimary ? "secondary" : "primary"}
-                    size="compact"
-                    leadingIcon={IconPlus}
-                    onClick={() => setCreateWtOpen(true)}
-                  >
-                    {"分配新工作树"}
-                  </Button>
-                </span>
-                <span className="pj-wt-btn-compact shrink-0">
-                  <button
-                    type="button"
-                    className={hasPagePrimary ? "pj-handoff-icon-secondary" : "pj-wt-icon-primary"}
-                    aria-label="分配新工作树"
-                    title="分配并行工作树与任务范围"
-                    onClick={() => setCreateWtOpen(true)}
-                  >
-                    <IconPlus size={14} aria-hidden="true" />
-                  </button>
-                </span>
-              </>
-            ) : (
-              <Button
-                variant="secondary"
-                size="compact"
-                leadingIcon={IconPlus}
-                disabled={!bridge}
-                onClick={() => void projectNavigation.addProject()}
-              >
-                {"添加项目"}
-              </Button>
-            )}
+            {viewMode === "workbench" ? (
+              selectedProject?.isGit ? (
+                <>
+                  <span className="pj-wt-btn-full shrink-0" data-topbar-new-wt>
+                    <Button
+                      variant={hasPagePrimary ? "secondary" : "primary"}
+                      size="compact"
+                      leadingIcon={IconPlus}
+                      onClick={() => setCreateWtOpen(true)}
+                    >
+                      {"分配新工作树"}
+                    </Button>
+                  </span>
+                  <span className="pj-wt-btn-compact shrink-0">
+                    <button
+                      type="button"
+                      className={hasPagePrimary ? "pj-handoff-icon-secondary" : "pj-wt-icon-primary"}
+                      aria-label="分配新工作树"
+                      title="分配并行工作树与任务范围"
+                      onClick={() => setCreateWtOpen(true)}
+                    >
+                      <IconPlus size={14} aria-hidden="true" />
+                    </button>
+                  </span>
+                </>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  leadingIcon={IconPlus}
+                  disabled={!bridge}
+                  onClick={() => void projectNavigation.addProject()}
+                >
+                  {"添加项目"}
+                </Button>
+              )
+            ) : null}
 
             <span className="shrink-0" data-topbar-refresh>
               <IconButton
@@ -2214,8 +2295,13 @@ export function ProjectsPage() {
                   meshLoading={meshLoading}
                   boardSnapshot={boardSnapshot}
                   boardLoading={boardLoading}
+                  governance={boardGovernance ?? (boardScopeProjectId === selectedProjectId ? governance : null)}
+                  storage={boardStorage}
                   query={boardQuery}
                   onRefreshMesh={refreshActiveMesh}
+                  onCommUpdated={nextComm =>
+                    setMeshSnapshot(prev => (prev ? { ...prev, comm: nextComm } : prev))
+                  }
                   onOpenConnect={() => setConnectOpen(true)}
                   onOpenLibrary={() => setLibraryState({ open: true, tab: "playbooks" })}
                   onOpenStylePanel={() => setLibraryState({ open: true, tab: "style" })}
@@ -2234,6 +2320,7 @@ export function ProjectsPage() {
                     setViewMode("workbench");
                     projectNavigation.setTab("governance");
                   }}
+                  onNavigateWorkbench={() => setViewMode("workbench")}
                   onNavigatePage={handleNavigateSurfacePage}
                   onRunGovernanceTier={handleSurfaceRunGovernance}
                   onOpenFile={(projectId, wtId, appId, relPath, line) => void openMeshFile(projectId, wtId, appId, relPath, line)}

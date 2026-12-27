@@ -71,7 +71,8 @@ body.integrated-titlebar {
 }
 
 /* Flush Projects & concentric Session Reader inside the outer 16px rounded frame. */
-.integrated-titlebar.projects-workbench main {
+.integrated-titlebar.projects-workbench main,
+.integrated-titlebar.projects-board main {
   padding: 0;
 }
 .integrated-titlebar.session-reading main {
@@ -416,6 +417,9 @@ body.integrated-titlebar:not(.sidebar-collapsed) .shell-crumb-sep { display: non
 .integrated-titlebar.summary-docked:not(.session-reading):not(.projects-workbench) main {
   padding-inline: 28px;
   margin-right: calc(var(--summary-width) + var(--right-rail) + var(--summary-gap));
+}
+.integrated-titlebar.summary-docked.projects-board main {
+  padding-inline: 0;
 }
 .integrated-titlebar.summary-docked:not(.session-reading):not(.projects-workbench):not(.shell-gliding) .panel-frame {
   right: calc(var(--summary-width) + var(--right-rail) + var(--summary-gap));
@@ -1499,6 +1503,33 @@ body.dark .sidebar-account-popover {
   flex: 1 1 0%;
   justify-content: center;
 }
+.summary-lead-val {
+  min-width: 0;
+  max-width: 100%;
+}
+.summary-lead-val > span {
+  max-width: 100%;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.summary-lead-val[data-figure-density] {
+  color: var(--foreground);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: var(--tracking-title);
+}
+.summary-lead-val[data-figure-density] > span > span:first-child {
+  overflow-wrap: anywhere;
+}
+.summary-lead-val[data-figure-density='medium'] {
+  font-size: 22px;
+}
+.summary-lead-val[data-figure-density='long'] {
+  font-size: 18px;
+}
+.summary-lead-val[data-figure-density='xlong'] {
+  font-size: 16px;
+}
 .summary-tile {
   border: 0;
   background: var(--summary-tile-bg);
@@ -1553,6 +1584,69 @@ body.dark .sidebar-account-popover {
 .summary-line-btn[data-active="true"] {
   background: var(--selected);
 }
+.summary-tile-static {
+  cursor: default;
+}
+.summary-tile-static:hover {
+  background: var(--summary-tile-bg);
+}
+.summary-comm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 8px;
+}
+.summary-comm-row-interactive {
+  transition: background-color var(--motion-feedback) var(--ease-out);
+}
+.summary-comm-row-interactive:hover {
+  background: var(--hover);
+}
+.summary-comm-row-static {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+  cursor: default;
+}
+.summary-comm-row-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 6px;
+  cursor: pointer;
+  outline: none;
+}
+.summary-comm-row-btn:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--ring);
+}
+.summary-comm-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--cost-input);
+}
+.summary-comm-dot[data-mix-tone="sync"] {
+  background: var(--cost-output);
+}
+.summary-comm-dot[data-mix-tone="alert"] {
+  background: var(--cost-read);
+}
+.summary-comm-dot[data-mix-tone="manual"] {
+  background: var(--cost-write);
+}
 .ff-reader-img-thumb {
   transition: box-shadow var(--motion-feedback) var(--ease-out);
 }
@@ -1581,7 +1675,7 @@ body[data-motion='off'] *::after {
   transition-property: none;
   transition-duration: 0s;
 }
-body[data-motion='off'] :is(.topbar .brand, .titlebar-status, .profile-avatar, .topbar nav button, .topbar nav button img, .topbar .sidebar-profile, .topbar .sidebar-profile .sidebar-identity strong, .sidebar-resizer-tip, .app-titlebar .window-icon, .app-titlebar .window-icon.window-summary, .window-summary-pane, #quotaCards .quota-card, [data-widget-bg], .cost-detail-row, .usage-clients-row, .request-logs-row, .sidebar-profile-dots, .topbar .sidebar-profile .profile-edit, .sidebar-hub-link, .sidebar-hub-summary, .sidebar-account-item, .sidebar-group-head, .sidebar-group-caret, .sidebar-list-item, .sidebar-list-icon, .sidebar-list-mark, .right-rail-ring-btn, .right-rail-ring-arc, .right-rail-btn, .right-rail-credit-btn, .right-rail-hub-refresh, .summary-tile, .summary-line-btn, .ff-reader-img-thumb, .ff-reader-img-thumb > img) {
+body[data-motion='off'] :is(.topbar .brand, .titlebar-status, .profile-avatar, .topbar nav button, .topbar nav button img, .topbar .sidebar-profile, .topbar .sidebar-profile .sidebar-identity strong, .sidebar-resizer-tip, .app-titlebar .window-icon, .app-titlebar .window-icon.window-summary, .window-summary-pane, #quotaCards .quota-card, [data-widget-bg], .cost-detail-row, .usage-clients-row, .request-logs-row, .sidebar-profile-dots, .topbar .sidebar-profile .profile-edit, .sidebar-hub-link, .sidebar-hub-summary, .sidebar-account-item, .sidebar-group-head, .sidebar-group-caret, .sidebar-list-item, .sidebar-list-icon, .sidebar-list-mark, .right-rail-ring-btn, .right-rail-ring-arc, .right-rail-btn, .right-rail-credit-btn, .right-rail-hub-refresh, .summary-tile, .summary-line-btn, .summary-comm-row-interactive, .ff-reader-img-thumb, .ff-reader-img-thumb > img) {
   transition: none;
 }
 body[data-motion='off'] .sidebar-resizer::after,
@@ -1597,7 +1691,7 @@ body[data-motion='reduced'] .sidebar-workspace {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.topbar nav button, .topbar nav button img, .topbar .sidebar-profile, .topbar .sidebar-profile .sidebar-identity strong, .sidebar-resizer-tip, .app-titlebar .window-icon, .app-titlebar .window-icon.window-summary, .window-summary-pane, #quotaCards .quota-card, [data-widget-bg], .cost-detail-row, .usage-clients-row, .request-logs-row, .sidebar-profile-dots, .topbar .sidebar-profile .profile-edit, .sidebar-hub-link, .sidebar-hub-summary, .sidebar-account-item, .sidebar-group-head, .sidebar-group-caret, .sidebar-list-item, .sidebar-list-icon, .sidebar-list-mark, .right-rail-ring-btn, .right-rail-ring-arc, .right-rail-btn, .right-rail-credit-btn, .right-rail-hub-refresh, .summary-tile, .summary-line-btn, .ff-reader-img-thumb, .ff-reader-img-thumb > img) {
+  :is(.topbar nav button, .topbar nav button img, .topbar .sidebar-profile, .topbar .sidebar-profile .sidebar-identity strong, .sidebar-resizer-tip, .app-titlebar .window-icon, .app-titlebar .window-icon.window-summary, .window-summary-pane, #quotaCards .quota-card, [data-widget-bg], .cost-detail-row, .usage-clients-row, .request-logs-row, .sidebar-profile-dots, .topbar .sidebar-profile .profile-edit, .sidebar-hub-link, .sidebar-hub-summary, .sidebar-account-item, .sidebar-group-head, .sidebar-group-caret, .sidebar-list-item, .sidebar-list-icon, .sidebar-list-mark, .right-rail-ring-btn, .right-rail-ring-arc, .right-rail-btn, .right-rail-credit-btn, .right-rail-hub-refresh, .summary-tile, .summary-line-btn, .summary-comm-row-interactive, .ff-reader-img-thumb, .ff-reader-img-thumb > img) {
     transition: none;
   }
   .sidebar-resizer::after,

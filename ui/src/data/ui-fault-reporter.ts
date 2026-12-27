@@ -28,7 +28,8 @@ const POSIX_USER_PATH_RE = /\/(?:Users|home)\/[^/\s"'`<>|]+/g;
 const URL_QUERY_HASH_RE = /(https?:\/\/[^\s?#"'`<>]+)[?#][^\s"'`<>]*/gi;
 const BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi;
 const SECRET_PREFIX_RE = /\b(?:sk-\w[\w-]{7,}|gh[pousr]_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{16,}|xox[baprs]-\w[\w-]{7,})\b/g;
-const SECRET_KV_RE = /\b(token|access_token|refresh_token|api[_-]?key|password|passwd|secret|cookie|authorization)\s*([=:])\s*([^\s,;'"`&}]+)/gi;
+const SECRET_JSON_KV_RE = /(["'])(token|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|password|passwd|secret|client[_-]?secret|cookie|authorization|private[_-]?key)\1\s*:\s*(["'])([^"']*)\3/gi;
+const SECRET_KV_RE = /\b(token|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|password|passwd|secret|client[_-]?secret|cookie|authorization|private[_-]?key)\s*([=:])\s*([^\s,;'"`&}]+)/gi;
 
 export function sanitizeFaultText(raw: string, maxLen: number): string {
   if (!raw) return "";
@@ -39,6 +40,7 @@ export function sanitizeFaultText(raw: string, maxLen: number): string {
     .replace(URL_QUERY_HASH_RE, "$1")
     .replace(BEARER_RE, "Bearer [REDACTED]")
     .replace(SECRET_PREFIX_RE, "[REDACTED]")
+    .replace(SECRET_JSON_KV_RE, '$1$2$1:$3[REDACTED]$3')
     .replace(SECRET_KV_RE, "$1$2[REDACTED]")
     .trim();
   if (s.length > maxLen) {

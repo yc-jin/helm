@@ -265,7 +265,10 @@ pub fn normalize_custom_artifact_rel_path(raw: &str) -> Result<String, String> {
         match comp {
             Component::Normal(seg) => {
                 let s = seg.to_string_lossy().to_string();
-                if s == ".git" || s == ".svn" || s == ".hg" {
+                if s.eq_ignore_ascii_case(".git")
+                    || s.eq_ignore_ascii_case(".svn")
+                    || s.eq_ignore_ascii_case(".hg")
+                {
                     return Err("STORAGE_REL_PATH_VCS".to_owned());
                 }
                 segs.push(s);
@@ -326,8 +329,13 @@ pub fn upsert_custom_artifact_rule(
     with_storage_ext_lock(data_root, project_id, || {
         let path = safe_project_dir(data_root, project_id)?.join(RULES_FILE);
         let mut rules = load_custom_artifact_rules(data_root, project_id);
-        if let Some(slot) = rules.iter_mut().find(|r| r.id == id || r.rel_path.eq_ignore_ascii_case(&rule.rel_path)) {
-            *slot = rule.clone();
+        let first_idx = rules
+            .iter()
+            .position(|r| r.id == id || r.rel_path.eq_ignore_ascii_case(&rule.rel_path));
+        rules.retain(|r| r.id != id && !r.rel_path.eq_ignore_ascii_case(&rule.rel_path));
+        if let Some(idx) = first_idx {
+            let insert_at = idx.min(rules.len());
+            rules.insert(insert_at, rule.clone());
         } else {
             if rules.len() >= MAX_RULES_PER_PROJECT {
                 return Err("STORAGE_RULE_LIMIT_REACHED".to_owned());
@@ -414,8 +422,13 @@ pub fn upsert_agent_storage_finding(
     with_storage_ext_lock(data_root, project_id, || {
         let path = safe_project_dir(data_root, project_id)?.join(FINDINGS_FILE);
         let mut findings = load_agent_storage_findings(data_root, project_id);
-        if let Some(slot) = findings.iter_mut().find(|f| f.id == id || f.rel_path.eq_ignore_ascii_case(&finding.rel_path)) {
-            *slot = finding.clone();
+        let first_idx = findings
+            .iter()
+            .position(|f| f.id == id || f.rel_path.eq_ignore_ascii_case(&finding.rel_path));
+        findings.retain(|f| f.id != id && !f.rel_path.eq_ignore_ascii_case(&finding.rel_path));
+        if let Some(idx) = first_idx {
+            let insert_at = idx.min(findings.len());
+            findings.insert(insert_at, finding.clone());
         } else {
             findings.insert(0, finding.clone());
             findings.truncate(MAX_FINDINGS_PER_PROJECT);
@@ -529,6 +542,7 @@ pub fn inspect_projects_storage_with_extensions(
                 source_agent: Some(finding.source_agent),
                 reason: Some(finding.reason),
                 finding_id: Some(finding.id),
+                rule_id: None,
             });
             existing_paths.insert(key);
             mutated = true;
@@ -537,6 +551,20 @@ pub fn inspect_projects_storage_with_extensions(
         for rule in rules.into_iter().filter(|r| r.enabled) {
             let key = rule.rel_path.to_ascii_lowercase();
             if existing_paths.contains(&key) {
+                if let Some(existing) = group
+                    .artifacts
+                    .iter_mut()
+                    .find(|a| a.rel_path.eq_ignore_ascii_case(&rule.rel_path))
+                {
+                    existing.rule_id = Some(rule.id.clone());
+                    if existing.source_agent.is_none() {
+                        existing.source_agent = Some(rule.registered_by.clone());
+                    }
+                    if existing.reason.is_none() && !rule.description.is_empty() {
+                        existing.reason = Some(rule.description.clone());
+                    }
+                    mutated = true;
+                }
                 continue;
             }
             let Some((target, size_bytes, file_count, last_modified_ms, idle_days, in_use, in_use_reason, truncated)) =
@@ -567,6 +595,7 @@ pub fn inspect_projects_storage_with_extensions(
                 source_agent: Some(rule.registered_by),
                 reason: if rule.description.is_empty() { None } else { Some(rule.description) },
                 finding_id: None,
+                rule_id: Some(rule.id),
             });
             existing_paths.insert(key);
             mutated = true;
@@ -833,6 +862,106 @@ mod tests {
         let findings_after = load_agent_storage_findings(&data, "proj-1");
         assert!(findings_after[0].resolved, "cleaning finding dir must auto-resolve finding");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn vcs_case_insensitive_guard_and_rule_dedup_plus_overlap_rule_id() {
+        assert!(normalize_custom_artifact_rel_path("sub/.GIT").is_err());
+        assert!(normalize_custom_artifact_rel_path(".GIT/config").is_err());
+        assert!(normalize_custom_artifact_rel_path("nested/.SVN/tmp").is_err());
+        assert!(normalize_custom_artifact_rel_path("nested/.Hg").is_err());
+        assert!(is_sensitive_path(".GIT/config"));
+        assert!(is_sensitive_path("sub/.SVN/entries"));
+
+        let root = tmp_dir("dedup-overlap");
+        let data = root.join("data");
+        let repo = root.join("repo");
+        let cache_dir = repo.join(".custom-overlap");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&cache_dir).unwrap();
+        fs::write(cache_dir.join("a.bin"), vec![b'z'; 512]).unwrap();
+
+        // Upserting two separate rules and then updating id1 to point at rel2 must collapse duplicates
+        upsert_custom_artifact_rule(
+            &data,
+            "proj-d",
+            CustomArtifactRuleInput {
+                id: Some("r1".to_owned()),
+                rel_path: ".cache-a".to_owned(),
+                category: Some(ArtifactCategory::Cache),
+                label: "A".to_owned(),
+                description: None,
+                registered_by: None,
+                enabled: Some(true),
+            },
+        )
+        .unwrap();
+        upsert_custom_artifact_rule(
+            &data,
+            "proj-d",
+            CustomArtifactRuleInput {
+                id: Some("r2".to_owned()),
+                rel_path: ".custom-overlap".to_owned(),
+                category: Some(ArtifactCategory::Cache),
+                label: "B".to_owned(),
+                description: None,
+                registered_by: None,
+                enabled: Some(true),
+            },
+        )
+        .unwrap();
+        upsert_custom_artifact_rule(
+            &data,
+            "proj-d",
+            CustomArtifactRuleInput {
+                id: Some("r1".to_owned()),
+                rel_path: ".custom-overlap".to_owned(),
+                category: Some(ArtifactCategory::Cache),
+                label: "Merged".to_owned(),
+                description: Some("Rule desc".to_owned()),
+                registered_by: Some("codex".to_owned()),
+                enabled: Some(true),
+            },
+        )
+        .unwrap();
+        let rules = load_custom_artifact_rules(&data, "proj-d");
+        assert_eq!(rules.len(), 1, "dual id/rel_path collision must deduplicate to 1 rule");
+        assert_eq!(rules[0].id, "r1");
+
+        // When both an agent finding and a custom rule point at the same rel_path, rule_id must still attach
+        upsert_agent_storage_finding(
+            &data,
+            "proj-d",
+            AgentStorageFindingInput {
+                id: Some("f1".to_owned()),
+                worktree_id: Some("wt-1".to_owned()),
+                rel_path: ".custom-overlap".to_owned(),
+                category: Some(ArtifactCategory::Cache),
+                title: "Overlap".to_owned(),
+                reason: "Agent found".to_owned(),
+                risk_level: None,
+                clean_command_preview: None,
+                source_agent: Some("claude".to_owned()),
+            },
+        )
+        .unwrap();
+        let projects = vec![StorageProjectInput {
+            project_id: "proj-d".to_owned(),
+            project_name: "demo".to_owned(),
+            is_git: false,
+            worktrees: vec![StorageWorktreeInput {
+                id: "wt-1".to_owned(),
+                name: "main".to_owned(),
+                path: repo.clone(),
+                branch: Some("main".to_owned()),
+                is_main: true,
+            }],
+        }];
+        let scan = inspect_projects_storage_with_extensions(&data, &projects, "project", Vec::new());
+        assert_eq!(scan.groups[0].artifacts.len(), 1);
+        assert_eq!(scan.groups[0].artifacts[0].finding_id.as_deref(), Some("f1"));
+        assert_eq!(scan.groups[0].artifacts[0].rule_id.as_deref(), Some("r1"));
         let _ = fs::remove_dir_all(&root);
     }
 }

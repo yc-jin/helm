@@ -2,6 +2,7 @@
 //! built-in + hot-reloadable community playbooks, Apple UI/Motion visual rubrics & DOM probe,
 //! and secondary lightweight terminal/MCP directive helpers.
 
+pub mod comm_bus;
 pub mod compare_studio;
 pub mod custom_views;
 pub mod dispatcher;
@@ -20,6 +21,15 @@ pub mod store_io;
 pub mod style_profile;
 pub mod workspace_bus;
 
+pub use comm_bus::{
+    ack_comm_events, build_comm_snapshot, comm_bus_path, dismiss_pending_notice,
+    load_comm_inbox_revision, load_comm_store, load_unread_inbox_for_agent,
+    mark_pending_notice_sent, record_comm_event, redact_json_value,
+    sync_dirty_workspace_pending_notice, sync_pending_notices_from_signals, update_comm_policy,
+    upsert_pending_notice, CommActionLink, CommBusStore, CommDirection, CommEvent,
+    CommHourlyBucket, CommKind, CommPolicy, CommPolicyPatch, CommSnapshot, CommStatsSnapshot,
+    CommStatus, DeliveryMode, PendingNotice, PendingNoticeInput, RecordCommEventInput,
+};
 pub use compare_studio::{
     compare_sessions_path, delete_compare_session, load_compare_sessions,
     promote_finding_to_lesson, sanitize_playback_rate, submit_visual_annotation,
@@ -54,9 +64,10 @@ pub use lessons::{
 };
 pub use mcp_adapters::{
     clear_agent_config_override, inspect_agent_mcp_statuses_with_env, remove_custom_agent_adapter,
-    set_agent_config_override, set_agent_hooks_with_env, set_agent_mcp_connection_with_env,
-    upsert_custom_agent_adapter, AdapterPathOverride, AgentMcpStatus, ConfigFormat,
-    CustomAgentAdapter, CustomMcpAdaptersFile, McpHealth, ResolveEnv,
+    resolve_cli_dispatch_with_env, set_agent_config_override, set_agent_hooks_with_env,
+    set_agent_mcp_connection_with_env, upsert_custom_agent_adapter, AdapterPathOverride,
+    AgentMcpStatus, ChannelKind, CliDispatchSpec, ConfigFormat, CustomAgentAdapter,
+    CustomMcpAdaptersFile, McpHealth, ResolveEnv,
 };
 pub use models::{
     now_iso, DomAuditMetrics, FindingStatus, FixReceiptItem, MeshActivityEvent, PlaybookEntry,

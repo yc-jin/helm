@@ -77,17 +77,20 @@ pub struct QuotaReadonlyOverview {
 }
 
 fn is_secret_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    lower.contains("credential")
-        || lower.contains("secret")
-        || lower.contains("cookie")
-        || lower.contains("password")
-        || lower == "token"
-        || lower.ends_with("_token")
-        || lower.ends_with("token")
-        || lower == "authorization"
-        || lower.contains("apikey")
-        || lower.contains("api_key")
+    let norm = key.to_ascii_lowercase().replace('-', "_");
+    norm.contains("credential")
+        || norm.contains("secret")
+        || norm.contains("cookie")
+        || norm.contains("password")
+        || norm.contains("passwd")
+        || norm == "token"
+        || norm.ends_with("_token")
+        || norm.ends_with("token")
+        || norm.contains("authorization")
+        || norm.contains("apikey")
+        || norm.contains("api_key")
+        || norm.contains("private_key")
+        || norm.contains("access_key")
 }
 
 fn strip_secrets(val: &Value) -> Value {
@@ -519,5 +522,20 @@ mod tests {
         let serialized = serde_json::to_string(&ov).unwrap();
         assert!(!serialized.contains("DPAPI_TOP_SECRET_V2"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strip_secrets_normalizes_hyphenated_sensitive_keys() {
+        let dirty = serde_json::json!({
+            "x-api-key": "k1",
+            "private-key": "k2",
+            "access-token": "k3",
+            "client-secret": "k4",
+            "safeLabel": "ok"
+        });
+        let clean = strip_secrets(&dirty);
+        let obj = clean.as_object().unwrap();
+        assert_eq!(obj.len(), 1);
+        assert_eq!(obj.get("safeLabel").and_then(Value::as_str), Some("ok"));
     }
 }

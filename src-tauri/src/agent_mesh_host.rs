@@ -2,6 +2,7 @@
 //! Native MCP Server connection management, and secondary lightweight terminal helpers.
 
 use super::{main_window_app, project_host, Reader};
+use crate::ade_dispatch::{dispatch_manual_notice, DispatchNoticeInput};
 use crate::mcp_installer::{
     cli_shim_status, delete_custom_agent, helm_executable_str, inspect_agent_mcp_statuses,
     inspect_skill_sync_targets, inspect_skill_sync_targets_for_agents, install_local_cli_shim,
@@ -11,27 +12,30 @@ use crate::mcp_installer::{
 use crate::preview_bridge::{prepare_compare_bridge, probe_loopback_http_perf};
 use crate::view_resolver::{build_project_handoff_bundle, resolve_custom_view};
 use helm_agent_mesh::{
-    ack_health_signal, add_lesson, build_cleanup_mcp_directive, build_perf_evidence_cards,
-    build_review_mcp_directive, builtin_skills, cancel_session, confirm_custom_view,
-    delete_compare_session, delete_custom_view, delete_lesson, delete_perf_autopsy,
-    delete_session, delete_workspace_item, discover_project_view_templates,
-    dispatch_perf_evidence_to_agent, evaluate_scorecard, get_custom_view, import_playbook_file,
-    import_project_view_template, list_health_signals, list_playbooks, load_all_sessions,
-    load_all_workspace_items, load_compare_sessions, load_custom_views, load_lessons,
-    load_perf_autopsies, load_recent_activities, load_style_config, load_workspace_items,
-    mesh_data_revision_stamp, open_agent_terminal, open_or_advance_round,
-    promote_finding_to_lesson, query_workspace_items, record_activity, record_health_signal,
-    record_perf_autopsy, refresh_sessions_staleness, reset_style_profile, resolve_style_proposal,
-    respond_workspace_decision, set_custom_view_pin, set_style_profile, submit_visual_annotation,
-    toggle_workspace_step, update_workspace_item_status, upsert_compare_session,
-    upsert_workspace_item, user_playbooks_dir, AddLessonInput, CompareLayoutMode,
-    CompareViewportPreset, ConfigFormat, ConsensusPayload, DecisionPayload, FindingPayload,
-    HandoffSections, HealthSignalInput, LessonCategory, LessonScope, OpenReviewInput, PerfDomain,
-    PerfPhase, PerfProvenance, PlanPayload, RecordPerfAutopsyInput, ReviewProfile, ScorecardInput,
-    SignalCategory, SignalSeverity, StyleProfile, SurfaceBlock, SurfacePageId, SurfaceSlot,
-    TodoPayload, UpsertCompareSessionInput, UpsertWorkspaceInput, VisualAnnotationInput,
-    WorkspaceItemKind, WorkspaceItemStatus, WorkspacePriority, WorkspaceQueryFilter,
-    APPLE_MOTION_RUBRIC_MD, CUSTOM_SURFACE_SCHEMA_MD, DOM_AUDIT_PROBE_JS,
+    ack_comm_events, ack_health_signal, add_lesson, build_cleanup_mcp_directive,
+    build_comm_snapshot, build_perf_evidence_cards, build_review_mcp_directive, builtin_skills,
+    cancel_session, confirm_custom_view, delete_compare_session, delete_custom_view,
+    delete_lesson, delete_perf_autopsy, delete_session, delete_workspace_item,
+    discover_project_view_templates, dismiss_pending_notice, dispatch_perf_evidence_to_agent,
+    evaluate_scorecard, get_custom_view, import_playbook_file, import_project_view_template,
+    list_health_signals, list_playbooks, load_all_sessions, load_all_workspace_items,
+    load_compare_sessions, load_custom_views, load_lessons, load_perf_autopsies,
+    load_recent_activities, load_style_config, load_workspace_items, mesh_data_revision_stamp,
+    open_agent_terminal, open_or_advance_round, promote_finding_to_lesson, query_workspace_items,
+    record_activity, record_health_signal, record_perf_autopsy, refresh_sessions_staleness,
+    reset_style_profile, resolve_style_proposal, respond_workspace_decision, set_custom_view_pin,
+    set_style_profile, submit_visual_annotation, sync_dirty_workspace_pending_notice,
+    sync_pending_notices_from_signals,
+    toggle_workspace_step, update_comm_policy, update_workspace_item_status,
+    upsert_compare_session, upsert_workspace_item, user_playbooks_dir, AddLessonInput,
+    CommPolicyPatch, CompareLayoutMode, CompareViewportPreset, ConfigFormat, ConsensusPayload,
+    DecisionPayload, DeliveryMode, FindingPayload, HandoffSections, HealthSignalInput,
+    LessonCategory, LessonScope, OpenReviewInput, PerfDomain, PerfPhase, PerfProvenance,
+    PlanPayload, RecordPerfAutopsyInput, ReviewProfile, ScorecardInput, SignalCategory,
+    SignalSeverity, StyleProfile, SurfaceBlock, SurfacePageId, SurfaceSlot, TodoPayload,
+    UpsertCompareSessionInput, UpsertWorkspaceInput, VisualAnnotationInput, WorkspaceItemKind,
+    WorkspaceItemStatus, WorkspacePriority, WorkspaceQueryFilter, APPLE_MOTION_RUBRIC_MD,
+    CUSTOM_SURFACE_SCHEMA_MD, DOM_AUDIT_PROBE_JS,
 };
 use helm_governance::{
     collect_worktree_changes, load_visual_gate_policy, run_builtin_ui_visual_audit_with_policy,
@@ -246,12 +250,46 @@ pub(super) async fn mesh_snapshot(
             },
         );
         let style_config = load_style_config(&reader.usage_dir);
+        let default_comm_agent = agents
+            .iter()
+            .find(|a| a.mcp_connected && a.health == helm_agent_mesh::McpHealth::Connected)
+            .or_else(|| agents.iter().find(|a| a.installed))
+            .map(|a| a.agent.as_str())
+            .unwrap_or("codex");
+        let (_, active_signals) =
+            list_health_signals(&reader.usage_dir, false, project_id.as_deref());
+        let _ = sync_pending_notices_from_signals(
+            &reader.usage_dir,
+            &active_signals,
+            default_comm_agent,
+        );
+        if let (Some(pid), Some(root)) = (active_pid, project_root.as_deref()) {
+            if root.is_dir() {
+                let changes = collect_worktree_changes(root, None);
+                if !changes.changed_files.is_empty() && !changes.dirty_fingerprint.is_empty() {
+                    let pname = root
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(pid);
+                    let _ = sync_dirty_workspace_pending_notice(
+                        &reader.usage_dir,
+                        pid,
+                        pname,
+                        changes.changed_files.len(),
+                        &changes.dirty_fingerprint,
+                        default_comm_agent,
+                    );
+                }
+            }
+        }
+        let comm = build_comm_snapshot(&reader.usage_dir, project_id.as_deref(), None);
         let revision = mesh_data_revision_stamp(&reader.usage_dir);
 
         Ok(json!({
             "ok": true,
             "mcpBinary": helm_executable_str(),
             "agents": agents,
+            "comm": comm,
             "builtinSkills": skills_meta,
             "skillTargets": skill_targets,
             "cliShim": cli_shim,
@@ -1685,6 +1723,100 @@ pub(super) async fn mesh_report_ui_fault(
             },
         )?;
         Ok(json!({ "ok": true, "signal": signal, "revision": revision }))
+    })
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn mesh_comm_send(
+    window: WebviewWindow,
+    agent: String,
+    body: String,
+    delivery: Option<String>,
+    project_id: Option<String>,
+    project_name: Option<String>,
+    context_tags: Option<Vec<String>>,
+    pending_notice_id: Option<String>,
+) -> Value {
+    run_task(&window, move |reader| {
+        let project_root = project_id
+            .as_deref()
+            .and_then(|pid| project_host::resolve_project_worktree_dir(reader, pid, None).ok())
+            .map(|(_, _, p)| p);
+        let mode = match delivery.as_deref() {
+            Some("cli_trigger") => DeliveryMode::CliTrigger,
+            _ => DeliveryMode::Inbox,
+        };
+        let result = dispatch_manual_notice(
+            &reader.usage_dir,
+            project_root.as_deref(),
+            &helm_executable_str(),
+            DispatchNoticeInput {
+                agent: agent.clone(),
+                project_id: project_id.clone(),
+                project_name,
+                body,
+                delivery: mode,
+                context_tags: context_tags.unwrap_or_default(),
+                pending_notice_id,
+            },
+        )?;
+        let comm = build_comm_snapshot(&reader.usage_dir, project_id.as_deref(), None);
+        Ok(json!({
+            "ok": true,
+            "result": result,
+            "comm": comm
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn mesh_comm_dismiss_notice(
+    window: WebviewWindow,
+    notice_id: String,
+    project_id: Option<String>,
+) -> Value {
+    run_task(&window, move |reader| {
+        let dismissed = dismiss_pending_notice(&reader.usage_dir, &notice_id)?;
+        let comm = build_comm_snapshot(&reader.usage_dir, project_id.as_deref(), None);
+        Ok(json!({ "ok": true, "dismissed": dismissed, "comm": comm }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn mesh_comm_update_policy(
+    window: WebviewWindow,
+    patch: Value,
+    project_id: Option<String>,
+) -> Value {
+    run_task(&window, move |reader| {
+        let parsed: CommPolicyPatch = serde_json::from_value(patch)
+            .map_err(|e| format!("INVALID_COMM_POLICY_PATCH:{e}"))?;
+        let policy = update_comm_policy(&reader.usage_dir, parsed)?;
+        let comm = build_comm_snapshot(&reader.usage_dir, project_id.as_deref(), None);
+        Ok(json!({ "ok": true, "policy": policy, "comm": comm }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn mesh_comm_ack_all(
+    window: WebviewWindow,
+    agent: Option<String>,
+    event_ids: Option<Vec<String>>,
+    project_id: Option<String>,
+) -> Value {
+    run_task(&window, move |reader| {
+        let updated = ack_comm_events(
+            &reader.usage_dir,
+            agent.as_deref(),
+            event_ids.as_deref().unwrap_or(&[]),
+        )?;
+        let comm = build_comm_snapshot(&reader.usage_dir, project_id.as_deref(), None);
+        Ok(json!({ "ok": true, "updated": updated, "comm": comm }))
     })
     .await
 }

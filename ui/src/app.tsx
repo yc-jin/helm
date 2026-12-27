@@ -246,7 +246,7 @@ const SummaryAside = memo(function SummaryAside({
   summaryOpen: boolean;
   wide: boolean;
   summaryMounted: boolean;
-  summaryView: ViewName | SummaryLens;
+  summaryView: ViewName | SummaryLens | "projects-board";
   summaryAnimateSwitch: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -490,7 +490,7 @@ function Brand() {
 /** One production root. Existing data hosts publish facts; React owns the shell
  * and directly composes the pages. data-ui-root below is a CSS scope only. */
 export function App() {
-  const state = useShell(), shell = useShellBehavior(state.view, state.ready, state.dark);
+  const state = useShell(), shell = useShellBehavior(state.view, state.ready, state.dark, state.projectsMode);
   const activeProjectName = useProjectSelector(sel => sel.projects.find(p => p.id === sel.selectedId)?.name ?? null);
   // Lazy-mount each top-level view on first visit (or cross-page modal proxy wake) and keep it warm
   // inside its CSS-hidden <section> so menu switches never tear down DOM, flash empty frames, or replay charts.
@@ -643,10 +643,16 @@ export function App() {
   useEffect(() => {
     setSummaryLens(prev => (prev === null ? prev : null));
   }, [state.view]);
-  const lastSummaryView = useRef(state.view);
-  if (state.view !== "settings" && state.view !== "projects") lastSummaryView.current = state.view;
-  const baseSummaryView = (state.view === "settings" || state.view === "projects") ? lastSummaryView.current : state.view;
-  const activeSummaryView = summaryLens ?? baseSummaryView;
+  const isProjectsBoard = state.view === "projects" && state.projectsMode === "board";
+  const lastSummaryView = useRef<ViewName | "projects-board">(state.view);
+  if (state.view !== "settings" && !(state.view === "projects" && !isProjectsBoard)) {
+    lastSummaryView.current = isProjectsBoard ? "projects-board" : state.view;
+  }
+  const baseSummaryView: ViewName | "projects-board" =
+    (state.view === "settings" || (state.view === "projects" && !isProjectsBoard))
+      ? lastSummaryView.current
+      : (isProjectsBoard ? "projects-board" : state.view);
+  const activeSummaryView: ViewName | SummaryLens | "projects-board" = summaryLens ?? baseSummaryView;
   const summaryOpen = shell.dock || shell.float;
   const [summaryMounted, setSummaryMounted] = useState(summaryOpen);
   if (summaryOpen && !summaryMounted) setSummaryMounted(true);

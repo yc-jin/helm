@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { appShell, ownNavigation, showShellView, views } from "./app-store";
+import { appShell, ownNavigation, showShellView, views, type ProjectsMode } from "./app-store";
 import type { ViewName } from "./data/types";
 import { attachSidebarResize } from "./sidebar-resize";
 import { cancelShellTransition, flushShellDeferred, glideShellTransition, measureShellMain, playSurfaceReveal } from "./kit/shell-transition";
@@ -23,19 +23,21 @@ function useMedia(query: string) {
   useEffect(() => { const media = matchMedia(query), changed = () => setMatches(media.matches); media.addEventListener("change", changed); changed(); return () => media.removeEventListener("change", changed); }, [query]);
   return matches;
 }
-export function useShellBehavior(view: ViewName, ready: boolean, dark: boolean) {
+export function useShellBehavior(view: ViewName, ready: boolean, dark: boolean, projectsMode: ProjectsMode = "workbench") {
   const integrated = Boolean(window.windowBridge), narrow = useMedia("(max-width: 800px)"), compact = useMedia("(min-width: 801px) and (max-width: 1120px)"), wide = useMedia("(min-width: 1360px)");
   const [savedCollapsed, setCollapsed] = useState(() => saved("agentusage.sidebar.v1", false, "collapsed"));
-  // While a conversation, Projects workbench, or compact split-screen window is active the menu folds to its rail; Ctrl+B opens it for this visit only.
+  // While a conversation, Projects workbench/board, or compact split-screen window is active the menu folds to its rail; Ctrl+B opens it for this visit only.
   const [reading, setReading] = useState(false), [peek, setPeek] = useState(false);
   const effectiveReading = reading && view === "sessions";
+  const isProjectsWorkbench = view === "projects" && projectsMode !== "board";
+  const isProjectsBoard = view === "projects" && projectsMode === "board";
   const autoRail = effectiveReading || view === "projects" || compact, collapsed = autoRail ? !peek : savedCollapsed;
   const [docked, setDocked] = useState(() => !saved("agentusage.summary.v1", false, "closed"));
   const [floating, setFloating] = useState(false), [inactive, setInactive] = useState(false), [attention, setAttention] = useState({ count: 0, label: "" });
   const history = useRef<ViewName[]>([view]), index = useRef(0), positions = useRef(new Map<ViewName, number>());
   const [historyIndex, setHistoryIndex] = useState(0), [historyLength, setHistoryLength] = useState(1);
   const pendingTop = useRef(0), departedTop = useRef<number | null>(null), previous = useRef<ViewName | null>(null), restoreFrame = useRef(0);
-  const summaryOffered = view !== "settings" && view !== "projects" && !effectiveReading, dock = integrated && summaryOffered && wide && docked, float = integrated && summaryOffered && !wide && floating;
+  const summaryOffered = view !== "settings" && !isProjectsWorkbench && !effectiveReading, dock = integrated && summaryOffered && wide && docked, float = integrated && summaryOffered && !wide && floating;
   const navigate = (next: ViewName, traveling = false) => {
     if (appShell.get().view === next) return;
     window.dispatchEvent(new Event("ui-view-leave"));
@@ -96,7 +98,6 @@ export function useShellBehavior(view: ViewName, ready: boolean, dark: boolean) 
   }, [ready, view]);
   const prevGeometryRef = useRef<{ view: ViewName; collapsed: boolean; dock: boolean; projects: boolean; reading: boolean; compact: boolean; wide: boolean; narrow: boolean } | null>(null);
   useLayoutEffect(() => {
-    const isProjects = view === "projects";
     const prev = prevGeometryRef.current;
     const viewChanged = prev !== null && prev.view !== view;
     const mediaChanged = prev !== null && (prev.compact !== compact || prev.wide !== wide || prev.narrow !== narrow);
@@ -106,11 +107,12 @@ export function useShellBehavior(view: ViewName, ready: boolean, dark: boolean) 
     const beforeRect = geometryChanged && !mediaChanged && integrated && prev
       ? measureShellMain({ collapsed: prev.collapsed, dock: prev.dock, projects: prev.projects, reading: prev.reading })
       : null;
-    const nextGeom = { collapsed, dock, projects: isProjects, reading: effectiveReading };
+    const nextGeom = { collapsed, dock, projects: isProjectsWorkbench, reading: effectiveReading };
     prevGeometryRef.current = { view, ...nextGeom, compact, wide, narrow };
 
     document.body.classList.toggle("session-reading", effectiveReading);
-    document.body.classList.toggle("projects-workbench", isProjects);
+    document.body.classList.toggle("projects-workbench", isProjectsWorkbench);
+    document.body.classList.toggle("projects-board", isProjectsBoard);
     document.body.classList.toggle("integrated-titlebar", integrated);
     document.body.classList.toggle("sidebar-collapsed", integrated && collapsed);
     document.body.classList.toggle("summary-docked", dock);
@@ -124,7 +126,7 @@ export function useShellBehavior(view: ViewName, ready: boolean, dark: boolean) 
     } else if (viewChanged || mediaChanged) {
       cancelShellTransition();
     }
-  }, [integrated, collapsed, dock, float, inactive, dark, view, effectiveReading, compact, wide, narrow]);
+  }, [integrated, collapsed, dock, float, inactive, dark, view, isProjectsWorkbench, isProjectsBoard, effectiveReading, compact, wide, narrow]);
   useEffect(() => { setFloating(false); }, [wide]);
   const collapseSidebarRef = useRef(() => {});
   collapseSidebarRef.current = () => {

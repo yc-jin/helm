@@ -621,6 +621,7 @@ export interface ArtifactEntry {
   sourceAgent?: string | null;
   reason?: string | null;
   findingId?: string | null;
+  ruleId?: string | null;
 }
 
 export interface StorageWorktreeGroup {
@@ -797,6 +798,18 @@ export interface ProjectBridge {
   meshSignalsList?(options?: { projectId?: string | null; includeResolved?: boolean }): Promise<{ ok: true; revision: number; unreadCount: number; signals: unknown[] } | { ok: false; error: string }>;
   meshSignalsAck?(signalId: string, options?: { acked?: boolean; resolved?: boolean }): Promise<{ ok: true; signal: unknown } | { ok: false; error: string }>;
   meshReportUiFault?(input: { dedupeKey: string; title: string; summary: string; severity?: "p0" | "p1" | "p2" }): Promise<{ ok: true; revision: number } | { ok: false; error: string }>;
+  meshCommSend?(input: {
+    agent: string;
+    body: string;
+    delivery?: import("./mesh-host").DeliveryMode;
+    projectId?: string | null;
+    projectName?: string | null;
+    contextTags?: string[];
+    pendingNoticeId?: string | null;
+  }): Promise<{ ok: true; result: { event: import("./mesh-host").CommEvent; replyEvent?: import("./mesh-host").CommEvent | null; revision: number }; comm: import("./mesh-host").CommSnapshot } | { ok: false; error: string }>;
+  meshCommDismissNotice?(noticeId: string, projectId?: string | null): Promise<{ ok: true; dismissed: boolean; comm: import("./mesh-host").CommSnapshot } | { ok: false; error: string }>;
+  meshCommUpdatePolicy?(patch: import("./mesh-host").CommPolicyPatch, projectId?: string | null): Promise<{ ok: true; policy: import("./mesh-host").CommPolicy; comm: import("./mesh-host").CommSnapshot } | { ok: false; error: string }>;
+  meshCommAckAll?(options?: { agent?: string | null; eventIds?: string[] | null; projectId?: string | null }): Promise<{ ok: true; updated: number; comm: import("./mesh-host").CommSnapshot } | { ok: false; error: string }>;
   openFolder(projectId: string, worktreeId?: string | null): Promise<{ ok: boolean }>;
   openUrl(url: string): Promise<{ ok: boolean }>;
 }

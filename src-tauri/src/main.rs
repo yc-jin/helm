@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod ade_dispatch;
 mod app_bus;
 mod cli;
 #[cfg(windows)]
@@ -38,6 +39,9 @@ mod window_shell;
 #[cfg(all(windows, not(test)))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(all(windows, test))]
+use mimalloc as _;
 
 fn main() -> std::process::ExitCode {
     if let Some(result) = mcp_server::maybe_run_from_args() {

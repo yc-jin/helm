@@ -411,12 +411,12 @@ export function GovernanceTab({
     () => (state?.agentReports ?? []).filter(r => !r.resolved),
     [state?.agentReports],
   );
-  const [customRuleBusyId, setCustomRuleBusyId] = useState<string | null>(null);
+  const [customRuleBusyIds, setCustomRuleBusyIds] = useState<Set<string>>(() => new Set());
   const [resolvingReportIds, setResolvingReportIds] = useState<Set<string>>(() => new Set());
 
   const handleTrustCustomRule = async (ruleId: string, trusted: boolean) => {
-    if (!bridge?.governanceCustomRuleTrust) return;
-    setCustomRuleBusyId(ruleId);
+    if (!bridge?.governanceCustomRuleTrust || customRuleBusyIds.has(ruleId)) return;
+    setCustomRuleBusyIds(prev => new Set(prev).add(ruleId));
     try {
       const reply = await bridge.governanceCustomRuleTrust(project.id, ruleId, trusted, {
         enabled: true,
@@ -432,13 +432,17 @@ export function GovernanceTab({
     } catch {
       toast.show("更新自定义规则信任状态异常，请重试", { tone: "warn" });
     } finally {
-      setCustomRuleBusyId(null);
+      setCustomRuleBusyIds(prev => {
+        const next = new Set(prev);
+        next.delete(ruleId);
+        return next;
+      });
     }
   };
 
   const handleDeleteCustomRule = async (ruleId: string) => {
-    if (!bridge?.governanceCustomRuleDelete) return;
-    setCustomRuleBusyId(ruleId);
+    if (!bridge?.governanceCustomRuleDelete || customRuleBusyIds.has(ruleId)) return;
+    setCustomRuleBusyIds(prev => new Set(prev).add(ruleId));
     try {
       const reply = await bridge.governanceCustomRuleDelete(project.id, ruleId, worktreeId);
       if (reply.ok) {
@@ -455,7 +459,11 @@ export function GovernanceTab({
     } catch {
       toast.show("移除自定义检查规则异常，请重试", { tone: "warn" });
     } finally {
-      setCustomRuleBusyId(null);
+      setCustomRuleBusyIds(prev => {
+        const next = new Set(prev);
+        next.delete(ruleId);
+        return next;
+      });
     }
   };
 
@@ -1532,7 +1540,8 @@ export function GovernanceTab({
                     <Button
                       variant="primary"
                       size="compact"
-                      loading={customRuleBusyId === rule.id}
+                      loading={customRuleBusyIds.has(rule.id)}
+                      disabled={customRuleBusyIds.has(rule.id)}
                       onClick={() => void handleTrustCustomRule(rule.id, true)}
                     >
                       {"批准加入基底"}
@@ -1540,7 +1549,7 @@ export function GovernanceTab({
                     <Button
                       variant="ghost"
                       size="compact"
-                      disabled={customRuleBusyId === rule.id}
+                      disabled={customRuleBusyIds.has(rule.id)}
                       onClick={() => void handleDeleteCustomRule(rule.id)}
                     >
                       {"移除"}
@@ -1735,7 +1744,7 @@ export function GovernanceTab({
                   ignoredTools={ignoredTools}
                   ignoringToolIds={ignoringToolIds}
                   trustedCustomRules={trustedCustomRules}
-                  customRuleBusyId={customRuleBusyId}
+                  customRuleBusyIds={customRuleBusyIds}
                   canIgnoreTool={Boolean(bridge?.governanceSetToolIgnored)}
                   creatingReview={creatingReview}
                   onRefresh={onRefresh}

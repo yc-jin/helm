@@ -1415,7 +1415,7 @@ export function GovernanceToolsView({
   ignoredTools,
   ignoringToolIds,
   trustedCustomRules = [],
-  customRuleBusyId = null,
+  customRuleBusyIds,
   canIgnoreTool,
   creatingReview,
   onRefresh,
@@ -1433,7 +1433,7 @@ export function GovernanceToolsView({
   ignoredTools: string[];
   ignoringToolIds: ReadonlySet<string>;
   trustedCustomRules?: CustomCheckRule[];
-  customRuleBusyId?: string | null;
+  customRuleBusyIds?: ReadonlySet<string>;
   canIgnoreTool: boolean;
   creatingReview: boolean;
   onRefresh?: () => void;
@@ -1658,7 +1658,7 @@ export function GovernanceToolsView({
           </div>
           <div className="flex flex-col">
             {trustedCustomRules.map(rule => {
-              const busy = customRuleBusyId === rule.id;
+              const busy = Boolean(customRuleBusyIds?.has(rule.id));
               return (
                 <div key={rule.id} className="pj-gov-approved-row" data-gov-trusted-rule={rule.id}>
                   <div className="min-w-0 flex-1">

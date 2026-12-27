@@ -56,6 +56,8 @@ pub use overview::{
     DetectedResultRef, LanguageStat, ProjectDirNode, ProjectDocContent, ProjectDocEntry,
     ProjectImageData, ProjectOverview, ProjectStackItem, ProjectTestSuite,
 };
+#[cfg(windows)]
+pub use paths::ProcessJobGuard;
 pub use paths::{
     is_safe_openable_url, is_sensitive_name, is_sensitive_path, normalize_path, normalize_raw_path,
     parse_git_remote_repo, project_id_for_key, run_git_safe, run_git_safe_bounded,

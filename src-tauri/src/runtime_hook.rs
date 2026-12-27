@@ -6,9 +6,10 @@
 //! - Cursor: `after-file-edit` (post-edit protected-path audit & activity alert) & `stop`
 
 use helm_agent_mesh::{
-    add_lesson, format_hook_alert_banner, record_activity, upsert_workspace_item, AddLessonInput,
-    FindingPayload, LessonCategory, LessonScope, SurfacePageId, SurfaceSlot, UpsertWorkspaceInput,
-    WorkspaceItemKind, WorkspaceItemStatus, WorkspacePriority,
+    add_lesson, format_hook_alert_banner, load_unread_inbox_for_agent, record_activity,
+    upsert_workspace_item, AddLessonInput, FindingPayload, LessonCategory, LessonScope,
+    SurfacePageId, SurfaceSlot, UpsertWorkspaceInput, WorkspaceItemKind, WorkspaceItemStatus,
+    WorkspacePriority,
 };
 use helm_governance::{
     collect_worktree_changes, evaluate_violations_with_approvals, load_approvals, load_contract,
@@ -418,12 +419,52 @@ pub fn evaluate_stop_visual_gate(usage_dir: &Path, payload: &Value) -> Result<()
     Err(msg)
 }
 
+fn format_hook_inbox_note(
+    usage_dir: &Path,
+    payload: &Value,
+    project_id: Option<&str>,
+    cli_agent: Option<&str>,
+) -> Option<String> {
+    let agent = cli_agent
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| payload.get("agent").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()));
+    let (total_unread, unread) = load_unread_inbox_for_agent(usage_dir, agent, project_id, 2);
+    if total_unread == 0 || unread.is_empty() {
+        return None;
+    }
+    let first = &unread[0];
+    let preview: String = first.body.chars().take(120).collect();
+    Some(format!(
+        "[Helm 留言信箱] {} 条未读通知：{}（可调用 helm_comm_list 查看并在完成后调用 helm_comm_ack）",
+        total_unread, preview
+    ))
+}
+
+fn combine_hook_notes(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(format!("{x}\n{y}")),
+        (Some(x), None) => Some(x),
+        (None, Some(y)) => Some(y),
+        (None, None) => None,
+    }
+}
+
 /// Pure hook dispatcher returning `(exit_code, optional_stdout, optional_stderr)`
 /// so protocol semantics across Claude Code / Codex / Qoder / Gemini CLI / Cursor are unit-tested.
 pub fn dispatch_hook_event(
     usage_dir: &Path,
     event: &str,
     payload: &Value,
+) -> (u8, Option<String>, Option<String>) {
+    dispatch_hook_event_with_agent(usage_dir, event, payload, None)
+}
+
+pub fn dispatch_hook_event_with_agent(
+    usage_dir: &Path,
+    event: &str,
+    payload: &Value,
+    cli_agent: Option<&str>,
 ) -> (u8, Option<String>, Option<String>) {
     match event {
         "pre-tool-use" | "pre_tool_use" => match evaluate_pre_tool_use(usage_dir, payload) {
@@ -454,7 +495,10 @@ pub fn dispatch_hook_event(
                 let cwd = resolve_hook_cwd(payload);
                 let wt = resolve_worktree_root(&cwd);
                 let pid = canonical_project_id_for_worktree(&wt);
-                let hot_note = format_hook_alert_banner(usage_dir, Some(&pid));
+                let hot_note = combine_hook_notes(
+                    format_hook_alert_banner(usage_dir, Some(&pid)),
+                    format_hook_inbox_note(usage_dir, payload, Some(&pid), cli_agent),
+                );
                 let stdout = if is_cursor_payload(payload) {
                     Some("{}".to_owned())
                 } else {
@@ -479,7 +523,11 @@ pub fn dispatch_hook_event(
                 let cwd = resolve_hook_cwd(payload);
                 let wt = resolve_worktree_root(&cwd);
                 let pid = canonical_project_id_for_worktree(&wt);
-                let out = match format_hook_alert_banner(usage_dir, Some(&pid)) {
+                let combined = combine_hook_notes(
+                    format_hook_alert_banner(usage_dir, Some(&pid)),
+                    format_hook_inbox_note(usage_dir, payload, Some(&pid), cli_agent),
+                );
+                let out = match combined {
                     Some(note) => json!({ "decision": "allow", "systemMessage": note }).to_string(),
                     None => json!({ "decision": "allow" }).to_string(),
                 };
@@ -508,6 +556,17 @@ pub fn maybe_run_from_args() -> Option<ExitCode> {
         return None;
     }
     let event = args.next()?.to_string_lossy().to_ascii_lowercase();
+    let mut cli_agent: Option<String> = None;
+    while let Some(arg) = args.next() {
+        if arg.as_os_str() == "--agent" {
+            if let Some(a) = args.next() {
+                let s = a.to_string_lossy().trim().to_ascii_lowercase();
+                if !s.is_empty() {
+                    cli_agent = Some(s);
+                }
+            }
+        }
+    }
     let Some(usage_dir) = default_usage_dir() else {
         return Some(ExitCode::SUCCESS);
     };
@@ -515,7 +574,8 @@ pub fn maybe_run_from_args() -> Option<ExitCode> {
     let _ = io::stdin().take(256 * 1024).read_to_string(&mut raw);
     let payload: Value = serde_json::from_str(&raw).unwrap_or_else(|_| Value::Null);
 
-    let (code, stdout, stderr) = dispatch_hook_event(&usage_dir, &event, &payload);
+    let (code, stdout, stderr) =
+        dispatch_hook_event_with_agent(&usage_dir, &event, &payload, cli_agent.as_deref());
     if let Some(out) = stdout {
         println!("{out}");
     }
@@ -737,5 +797,74 @@ mod tests {
             "after-agent hook must surface project-scoped hot alert: {:?}",
             out2
         );
+    }
+
+    #[test]
+    fn stop_hook_isolates_inbox_by_project_and_agent_and_reports_true_total_unread() {
+        use helm_agent_mesh::{
+            record_comm_event, CommDirection, CommKind, CommStatus, DeliveryMode,
+            RecordCommEventInput,
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("usage");
+        let repo_a = tmp.path().join("proj-a");
+        let repo_b = tmp.path().join("proj-b");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::create_dir_all(&repo_b).unwrap();
+
+        let pid_a = canonical_project_id_for_worktree(&repo_a);
+        for i in 0..4 {
+            record_comm_event(
+                &data,
+                RecordCommEventInput {
+                    agent: "codex".to_owned(),
+                    project_id: Some(pid_a.clone()),
+                    project_name: Some("proj-a".to_owned()),
+                    direction: CommDirection::ManualNotice,
+                    kind: CommKind::ManualNotice,
+                    delivery: DeliveryMode::Inbox,
+                    status: CommStatus::Delivered,
+                    title: format!("通知 {i}"),
+                    body: format!("仅属于 proj-a 给 codex 的第 {i} 条留言"),
+                    duration_ms: None,
+                    links: vec![],
+                    wire_detail: None,
+                    context_tags: vec![],
+                },
+            )
+            .unwrap();
+        }
+
+        // Same project + same agent via CLI --agent flag -> sees true total_unread = 4
+        let (_, _, err_match) = dispatch_hook_event_with_agent(
+            &data,
+            "stop",
+            &json!({ "cwd": repo_a.to_string_lossy() }),
+            Some("codex"),
+        );
+        assert!(
+            err_match.as_deref().unwrap_or("").contains("4 条未读通知"),
+            "must report true total_unread=4 instead of truncated limit=2: {:?}",
+            err_match
+        );
+
+        // Different project -> zero leak
+        let (_, _, err_other_proj) = dispatch_hook_event_with_agent(
+            &data,
+            "stop",
+            &json!({ "cwd": repo_b.to_string_lossy() }),
+            Some("codex"),
+        );
+        assert!(err_other_proj.is_none(), "proj-a inbox must not leak into proj-b: {:?}", err_other_proj);
+
+        // Different agent -> zero leak
+        let (_, _, err_other_agent) = dispatch_hook_event_with_agent(
+            &data,
+            "stop",
+            &json!({ "cwd": repo_a.to_string_lossy() }),
+            Some("claude"),
+        );
+        assert!(err_other_agent.is_none(), "codex inbox must not leak into claude: {:?}", err_other_agent);
     }
 }

@@ -60,6 +60,27 @@ pub enum HookProtocol {
     CursorHooks,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelKind {
+    Cli,
+    #[default]
+    Editor,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliDispatchSpec {
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default = "default_stdin_prompt")]
+    pub stdin_prompt: bool,
+}
+
+fn default_stdin_prompt() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McpHealth {
@@ -110,6 +131,10 @@ pub struct HookSpec {
 pub struct AdapterManifestEntry {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub channel_kind: ChannelKind,
+    #[serde(default)]
+    pub cli_dispatch: Option<CliDispatchSpec>,
     pub scope: String,
     pub format: ConfigFormat,
     #[serde(default)]
@@ -145,6 +170,8 @@ pub struct CustomAgentAdapter {
     pub format: ConfigFormat,
     #[serde(default = "default_user_scope")]
     pub scope: String,
+    #[serde(default)]
+    pub channel_kind: ChannelKind,
 }
 
 fn default_user_scope() -> String {
@@ -165,6 +192,10 @@ pub struct CustomMcpAdaptersFile {
 pub struct AgentMcpStatus {
     pub agent: String,
     pub label: String,
+    pub channel_kind: ChannelKind,
+    pub cli_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_bin_path: Option<String>,
     pub scope: String,
     pub installed: bool,
     pub mcp_connected: bool,
@@ -439,6 +470,7 @@ pub fn upsert_custom_agent_adapter(
         config_path: display_path(&validated),
         format,
         scope: "user".to_owned(),
+        channel_kind: ChannelKind::Editor,
     };
     if let Some(slot) = cfg.custom_agents.iter_mut().find(|a| a.id == id) {
         *slot = entry;
@@ -658,6 +690,8 @@ fn load_effective_adapters(usage_dir: &Path, env: &ResolveEnv) -> Vec<ResolvedAd
         let entry = AdapterManifestEntry {
             id: custom_agent.id,
             label: custom_agent.label,
+            channel_kind: custom_agent.channel_kind,
+            cli_dispatch: None,
             scope: custom_agent.scope,
             format: custom_agent.format,
             detect_bins: Vec::new(),
@@ -1000,9 +1034,9 @@ fn sync_claude_mcpjson_approval(
     })
 }
 
-fn hook_command_for_exe(exe: &str, arg: &str) -> String {
+fn hook_command_for_exe(exe: &str, arg: &str, agent: &str) -> String {
     let normalized = exe.replace('\\', "/");
-    format!("\"{normalized}\" --hook {arg}")
+    format!("\"{normalized}\" --hook {arg} --agent {agent}")
 }
 
 fn is_helm_hook_entry(entry: &Value) -> bool {
@@ -1101,7 +1135,7 @@ pub fn set_agent_hooks_with_env(
             let list = arr.as_array_mut().unwrap();
             list.retain(|entry| !is_helm_hook_entry(entry));
             if connect {
-                let cmd = hook_command_for_exe(&env.exe, arg);
+                let cmd = hook_command_for_exe(&env.exe, arg, &target.entry.id);
                 let entry = match spec.protocol {
                     HookProtocol::CursorHooks => json!({ "command": cmd }),
                     HookProtocol::GeminiSettings => {
@@ -1257,15 +1291,95 @@ fn claude_mcpjson_approved(project_root: &Path) -> bool {
         .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("helm")))
 }
 
-fn detect_installed(adapter: &ResolvedAdapter, env: &ResolveEnv) -> bool {
+fn is_directly_spawnable_bin_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    #[cfg(windows)]
+    {
+        lower.ends_with(".exe")
+            || lower.ends_with(".cmd")
+            || lower.ends_with(".bat")
+            || lower.ends_with(".com")
+    }
+    #[cfg(not(windows))]
+    {
+        !lower.ends_with(".exe")
+            && !lower.ends_with(".cmd")
+            && !lower.ends_with(".bat")
+            && !lower.ends_with(".ps1")
+    }
+}
+
+fn is_directly_spawnable_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(is_directly_spawnable_bin_name)
+}
+
+fn ordered_spawnable_bin_names<'a>(bins: &'a [String]) -> Vec<&'a str> {
+    let mut exe_first: Vec<&'a str> = Vec::new();
+    let mut others: Vec<&'a str> = Vec::new();
+    for raw in bins {
+        let name = raw.as_str();
+        if !is_directly_spawnable_bin_name(name) {
+            continue;
+        }
+        if name.to_ascii_lowercase().ends_with(".exe") {
+            exe_first.push(name);
+        } else {
+            others.push(name);
+        }
+    }
+    exe_first.extend(others);
+    exe_first
+}
+
+fn detect_cli_bin(adapter: &ResolvedAdapter, env: &ResolveEnv) -> Option<PathBuf> {
+    if !env.check_path_bins || adapter.entry.detect_bins.is_empty() {
+        return None;
+    }
+    let bin_refs: Vec<&str> = adapter.entry.detect_bins.iter().map(String::as_str).collect();
+    helm_governance::find_executable(&bin_refs, &[])
+}
+
+fn detect_cli_dispatch_bin(adapter: &ResolvedAdapter, env: &ResolveEnv) -> Option<PathBuf> {
+    if !env.check_path_bins || adapter.entry.detect_bins.is_empty() {
+        return None;
+    }
+    if adapter.entry.channel_kind != ChannelKind::Cli || adapter.entry.cli_dispatch.is_none() {
+        return None;
+    }
+    let spawnable = ordered_spawnable_bin_names(&adapter.entry.detect_bins);
+    if spawnable.is_empty() {
+        return None;
+    }
+    let found = helm_governance::find_executable(&spawnable, &[])?;
+    is_directly_spawnable_path(&found).then_some(found)
+}
+
+pub fn resolve_cli_dispatch_with_env(
+    usage_dir: &Path,
+    agent: &str,
+    env: &ResolveEnv,
+) -> Option<(PathBuf, CliDispatchSpec)> {
+    let adapters = load_effective_adapters(usage_dir, env);
+    let adapter = adapters.into_iter().find(|a| a.entry.id == agent)?;
+    if adapter.entry.channel_kind != ChannelKind::Cli {
+        return None;
+    }
+    let spec = adapter.entry.cli_dispatch.clone()?;
+    if !spec.stdin_prompt || spec.args.iter().any(|a| a.is_empty()) {
+        return None;
+    }
+    let bin = detect_cli_dispatch_bin(&adapter, env)?;
+    Some((bin, spec))
+}
+
+fn detect_installed(adapter: &ResolvedAdapter, env: &ResolveEnv, cli_bin: Option<&Path>) -> bool {
     if adapter.custom_agent {
         return true;
     }
-    if env.check_path_bins && !adapter.entry.detect_bins.is_empty() {
-        let bin_refs: Vec<&str> = adapter.entry.detect_bins.iter().map(String::as_str).collect();
-        if helm_governance::find_executable(&bin_refs, &[]).is_some() {
-            return true;
-        }
+    if cli_bin.is_some() {
+        return true;
     }
     for d in &adapter.entry.detect_dirs {
         if env.expand_template(d).is_some_and(|p| dir_has_agent_footprint(&p)) {
@@ -1291,7 +1405,20 @@ pub fn inspect_agent_mcp_statuses_with_env(
     let mut out = Vec::with_capacity(adapters.len());
 
     for adapter in adapters {
-        let installed = detect_installed(&adapter, env);
+        let cli_bin = detect_cli_bin(&adapter, env);
+        let dispatch_bin = detect_cli_dispatch_bin(&adapter, env);
+        let installed = detect_installed(&adapter, env, cli_bin.as_deref());
+        let cli_available = adapter
+            .entry
+            .cli_dispatch
+            .as_ref()
+            .is_some_and(|s| s.stdin_prompt && !s.args.iter().any(|a| a.is_empty()))
+            && dispatch_bin.is_some();
+        let cli_bin_path = if cli_available {
+            dispatch_bin.as_deref().map(display_path)
+        } else {
+            None
+        };
         let effective_format = adapter
             .primary
             .as_ref()
@@ -1383,6 +1510,9 @@ pub fn inspect_agent_mcp_statuses_with_env(
         out.push(AgentMcpStatus {
             agent: adapter.entry.id,
             label: adapter.entry.label,
+            channel_kind: adapter.entry.channel_kind,
+            cli_available,
+            cli_bin_path,
             scope: adapter.entry.scope,
             installed,
             mcp_connected,
@@ -1769,5 +1899,40 @@ mod tests {
         let cn_list = inspect_agent_mcp_statuses_with_env(&usage, &env_cn);
         assert!(cn_list.iter().find(|a| a.agent == "qoder").unwrap().config_path.as_deref().unwrap().contains("qodercn-custom"));
         assert!(cn_list.iter().find(|a| a.agent == "mimo").unwrap().config_path.as_deref().unwrap().contains("mimo-custom"));
+    }
+
+    #[test]
+    fn cli_dispatch_only_allows_verified_readonly_spawnable_bins_and_injects_hook_agent() {
+        let defaults: Vec<AdapterManifestEntry> =
+            serde_json::from_str(DEFAULT_ADAPTERS_JSON).expect("default adapters json");
+        for entry in &defaults {
+            if let Some(spec) = &entry.cli_dispatch {
+                assert!(spec.stdin_prompt, "{} cliDispatch must use stdinPrompt", entry.id);
+                assert!(
+                    !spec.args.iter().any(|a| a.is_empty()),
+                    "{} cliDispatch must never contain empty arg",
+                    entry.id
+                );
+                assert!(
+                    matches!(entry.id.as_str(), "codex" | "claude"),
+                    "{} must not enable cliDispatch without verified read-only flags",
+                    entry.id
+                );
+            }
+        }
+        let bins = [
+            "codex.ps1".to_owned(),
+            "codex.cmd".to_owned(),
+            "codex.exe".to_owned(),
+            "codex".to_owned(),
+        ];
+        let ordered = ordered_spawnable_bin_names(&bins);
+        #[cfg(windows)]
+        assert_eq!(ordered, vec!["codex.exe", "codex.cmd"]);
+        #[cfg(not(windows))]
+        assert_eq!(ordered, vec!["codex"]);
+
+        let hook_cmd = hook_command_for_exe(r"C:\Helm\helm.exe", "stop", "codex");
+        assert!(hook_cmd.contains("--hook stop --agent codex"));
     }
 }

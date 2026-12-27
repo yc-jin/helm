@@ -5,6 +5,7 @@ import type { ViewName } from "./data/types";
 export const views = ["quota", "stats", "projects", "sessions", "sources", "settings"] as const;
 export const viewNames = { quota: "概览", stats: "统计", projects: "项目", sessions: "会话", sources: "Agent 管理", settings: "设置" };
 export type StatsTab = "usage" | "cost" | "logs";
+export type ProjectsMode = "workbench" | "board";
 const STATS_TAB_KEY = "agentusage.statsTab.v1";
 function readStatsTab(): StatsTab {
   try {
@@ -14,13 +15,13 @@ function readStatsTab(): StatsTab {
 }
 export interface Notice { text: string; hidden: boolean; title?: string; attention?: boolean; role?: "status" | "alert" }
 interface ShellSnapshot {
-  ready: boolean; view: ViewName; statsTab: StatsTab; dark: boolean; toast: string;
+  ready: boolean; view: ViewName; statsTab: StatsTab; projectsMode: ProjectsMode; dark: boolean; toast: string;
   visit: { readonly restoreTop: number };
   profile: Profile; historyStart: string; updated: string; collectionState: string;
   notice: Notice; badges: Record<string, { count: number; title: string }>;
 }
 let snapshot: ShellSnapshot = {
-  ready: false, view: "stats", statsTab: readStatsTab(), dark: false, toast: "",
+  ready: false, view: "stats", statsTab: readStatsTab(), projectsMode: "workbench", dark: false, toast: "",
   visit: { restoreTop: 0 },
   profile: { name: "本机用户", bio: "", tone: "indigo", photo: null },
   historyStart: "", updated: "", collectionState: "",
@@ -47,6 +48,10 @@ export function ownNavigation(navigate: typeof route) { route = navigate; return
 export const appShell = Object.freeze({
   get: read, subscribe,
   start() { patchShell({ ready: true }); },
+  setProjectsMode(mode: ProjectsMode) {
+    if (mode !== "workbench" && mode !== "board") return;
+    if (snapshot.projectsMode !== mode) patchShell({ projectsMode: mode });
+  },
   setStatsTab(tab: StatsTab) {
     if (tab !== "usage" && tab !== "cost" && tab !== "logs") return;
     try { localStorage.setItem(STATS_TAB_KEY, tab); } catch { /* Session only. */ }
