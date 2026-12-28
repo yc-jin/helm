@@ -766,7 +766,7 @@ pub fn sync_pending_notices_from_signals(
                 continue;
             }
             let tag = match sig.category {
-                SignalCategory::GovernanceAlert => "代码检查",
+                SignalCategory::GovernanceAlert => "路径护栏",
                 SignalCategory::StorageAlert => "空间发现",
                 SignalCategory::QuotaAlert => "额度状态",
                 SignalCategory::CostSpike => "用量异常",

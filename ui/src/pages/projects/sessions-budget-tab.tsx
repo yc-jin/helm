@@ -4,10 +4,8 @@ import { AgentMark, Badge, Button, EmptyState, Marquee, Segmented, Select, SideR
 import { getGlobals, normalizePathKey, useSessionsHost, type GitState, type ProjectEntry, type ProjectGovernanceState, type ProjectOverview, type SessionRow } from "@ui/data";
 import { useInsightsHost } from "@ui/data/insights-host";
 import { Projects } from "../cost/projects";
-import { GovernanceBudgetGuardBar } from "./governance-panels";
 import { buildSessionCleanHandoff, type ProjectHandoffContext } from "./agent-handoff";
 import { AgentHandoffIconButton } from "./agent-handoff-ui";
-import { PageAgentSurface } from "./page-agent-surface";
 
 const OPAQUE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,}|ses_[A-Za-z0-9_-]{12,})$/i;
 function compactTokens(value: number) {
@@ -202,22 +200,6 @@ export function SessionsBudgetTab({
               </div>
             </div>
 
-            <GovernanceBudgetGuardBar
-              project={project}
-              git={git}
-              overview={overview}
-              worktreeId={worktreeId}
-              state={governance}
-              sessions={filteredSessions}
-              scopeLabel={
-                wtFilter === "all"
-                  ? undefined
-                  : (git?.worktrees.find(w => w.id === wtFilter)?.name ?? "当前工作树")
-              }
-              onStateChange={onGovernanceStateChange}
-              onOpenGovernance={onOpenGovernance}
-            />
-
             <div className="pj-pane-scroll p-2" data-project-session-list>
               {filteredSessions.length ? (
                 groupMode === "worktree" ? (
@@ -351,7 +333,6 @@ export function SessionsBudgetTab({
         }
         second={budgetPane}
       />
-      <PageAgentSurface page="projects.budget" projectId={project?.id ?? null} className="pj-page-surface-dock mx-3 mb-3 rounded-xl border border-border/50 bg-card px-4 py-3" />
     </div>
   );
 }

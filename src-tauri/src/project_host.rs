@@ -1665,6 +1665,20 @@ pub(super) async fn project_storage_inspect(
             effective_scope,
             shared_caches,
         );
+        if effective_scope == "all" {
+            let stale_count = storage
+                .groups
+                .iter()
+                .flat_map(|g| g.artifacts.iter())
+                .filter(|a| !a.in_use && a.idle_days >= 7 && a.category != project_workspace::ArtifactCategory::Deps)
+                .count();
+            crate::mcp_server::sync_storage_sentinel_signal(
+                &reader.usage_dir,
+                storage.stale_build_bytes,
+                stale_count,
+                storage.reclaimable_bytes,
+            );
+        }
         Ok(json!({ "ok": true, "storage": storage }))
     })
     .await

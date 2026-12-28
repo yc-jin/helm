@@ -206,7 +206,7 @@ export const SidebarWorkspace = memo(function SidebarWorkspace({
                     }}
                   >
                     <IconRobot size={14} stroke={1.7} className="sidebar-list-icon" aria-hidden="true" />
-                    <span className="sidebar-list-label">{"Agent 协同看板"}</span>
+                    <span className="sidebar-list-label">{"Agent 互联看板"}</span>
                   </button>
                   {activeProjects.map(item => {
                   const active = currentView === "projects" && item.projectId !== null && projectSel.selectedId === item.projectId;

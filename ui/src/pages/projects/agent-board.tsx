@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  IconActivity,
   IconAlertTriangle,
-  IconBook,
   IconCheck,
   IconChevronDown,
   IconCircleDot,
   IconDots,
-  IconEyeCheck,
-  IconLayoutGrid,
   IconPlugConnected,
   IconPlus,
   IconRefresh,
@@ -39,42 +35,26 @@ import { useKitMotion } from "@ui/kit/motion-mode";
 import {
   agentCommStore,
   getProjectBridge,
-  type ActionBoardSnapshot,
   type AgentMcpStatus,
   type CommActionLink,
   type CommPolicyPatch,
   type CommSnapshot,
   type DeliveryMode,
-  type DerivedWorktreeSeat,
   type MeshSnapshot,
   type PendingNotice,
   type ProjectEntry,
   type ProjectGovernanceState,
-  type ProjectTab,
-  type ReviewProfile,
-  type ReviewSession,
   type StorageScanResult,
 } from "@ui/data";
-import { AgentSurfaceSlot } from "./agent-surface-slot";
-import { CustomViewIcon, CustomViewPanel } from "./custom-view-panel";
 import { HandoffBundleSheet, SessionBloatSheet } from "./handoff-drawer";
-import { LessonsPanel } from "./lessons-panel";
-import { ExperienceComparePanel } from "./experience-compare-panel";
-import { PerfAutopsyPanel } from "./perf-autopsy-panel";
-import type { TimelineSheetTarget } from "./timeline-sheet";
-import type { GitSubView } from "./git-tab";
 
 type LeftNavSelection =
   | { kind: "feed"; scope: "all" | "pending" | "sync" }
-  | { kind: "agent"; agent: string }
-  | { kind: "views"; viewId?: string | null }
-  | { kind: "compare" }
-  | { kind: "perf" }
-  | { kind: "lessons" };
+  | { kind: "agent"; agent: string };
 
-type CenterMode = "feed" | "pending" | "workspace";
+type CenterMode = "feed" | "pending";
 
-const CONTEXT_TAG_OPTIONS = ["代码检查", "空间发现", "错题本", "额度"] as const;
+const CONTEXT_TAG_OPTIONS = ["空间发现", "路径护栏", "工作区", "额度"] as const;
 
 function formatClock(iso?: string | null): string {
   if (!iso) return "";
@@ -90,6 +70,22 @@ function formatShortAge(iso?: string | null): string {
   if (mins < 60) return `${mins}分前`;
   if (mins < 1440) return `${Math.floor(mins / 60)}时前`;
   return new Date(iso).toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
+}
+
+function formatDayDivider(iso?: string | null): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  const now = new Date();
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(dt, now)) return "今天";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(dt, yesterday)) return "昨天";
+  return `${dt.getMonth() + 1}月${dt.getDate()}日`;
 }
 
 function prettyJson(value: unknown): string {
@@ -135,84 +131,32 @@ function channelDisplayStatus(
 export function AgentBoard({
   project,
   projects,
-  openCompareSeq = 0,
   meshSnapshot,
   meshLoading,
-  boardSnapshot,
-  boardLoading,
   governance = null,
   storage = null,
   query,
   onRefreshMesh,
   onCommUpdated,
   onOpenConnect,
-  onOpenLibrary,
-  onOpenStylePanel,
-  onOpenSeat,
-  onOpenSeatTab,
-  onOpenTimeline,
-  onCopySeatHandoff,
-  onOpenCreateWorktree,
-  onStartReview,
-  onInspectReview,
   onNavigateStorage,
-  onNavigateGovernance,
   onNavigateWorkbench,
   onNavigatePage,
-  onRunGovernanceTier,
-  onOpenFile,
-  onOpenFolder,
-  onOpenUrl,
 }: {
   project: ProjectEntry | null;
   projects: ProjectEntry[];
-  openCompareSeq?: number;
   meshSnapshot: MeshSnapshot | null;
   meshLoading: boolean;
-  boardSnapshot: ActionBoardSnapshot | null;
-  boardLoading: boolean;
   governance?: ProjectGovernanceState | null;
   storage?: StorageScanResult | null;
   query: string;
   onRefreshMesh: () => Promise<void> | void;
   onCommUpdated?: (comm: CommSnapshot) => void;
   onOpenConnect: () => void;
-  onOpenLibrary: () => void;
-  onOpenStylePanel: () => void;
-  onOpenSeat: (seat: DerivedWorktreeSeat) => void;
-  onOpenSeatTab?: (seat: DerivedWorktreeSeat, tab: ProjectTab, gitSubView?: GitSubView) => void;
-  onOpenTimeline: (target: TimelineSheetTarget) => void;
-  onCopySeatHandoff: (seat: DerivedWorktreeSeat) => void;
-  onOpenCreateWorktree?: () => void;
-  onStartReview?: (projectId: string, profile: ReviewProfile) => void;
-  onInspectReview?: (session: ReviewSession) => void;
   onNavigateStorage: () => void;
-  onNavigateGovernance: () => void;
   onNavigateWorkbench?: () => void;
   onNavigatePage?: (page: string) => void;
-  onRunGovernanceTier?: (tier: "quick" | "pre_commit" | "full") => void;
-  onOpenFile?: (
-    projectId: string,
-    worktreeId: string | null,
-    appId: string,
-    relPath: string,
-    line?: number | null,
-  ) => void;
-  onOpenFolder?: (projectId: string, worktreeId: string | null) => void;
-  onOpenUrl?: (url: string) => void;
 }) {
-  void boardSnapshot;
-  void boardLoading;
-  void onOpenSeat;
-  void onOpenSeatTab;
-  void onOpenTimeline;
-  void onCopySeatHandoff;
-  void onOpenCreateWorktree;
-  void onStartReview;
-  void onInspectReview;
-  void onOpenFolder;
-  void onOpenUrl;
-
   const bridge = getProjectBridge();
   const { full } = useKitMotion();
   const hasScopedProject = Boolean(project);
@@ -221,7 +165,6 @@ export function AgentBoard({
   const comm = meshSnapshot?.comm ?? null;
 
   const [nav, setNav] = useState<LeftNavSelection>(() => {
-    if (openCompareSeq > 0) return { kind: "compare" };
     const first = defaultChannelForAgents(agents, hasScopedProject);
     return first ? { kind: "agent", agent: first } : { kind: "feed", scope: "all" };
   });
@@ -240,7 +183,7 @@ export function AgentBoard({
   const [dockOpen, setDockOpen] = useState(false);
   const [dockDelivery, setDockDelivery] = useState<DeliveryMode>("inbox");
   const [dockText, setDockText] = useState("");
-  const [dockTags, setDockTags] = useState<string[]>(["代码检查", "空间发现", "错题本"]);
+  const [dockTags, setDockTags] = useState<string[]>(["空间发现", "路径护栏", "工作区"]);
   const [dockSending, setDockSending] = useState(false);
   const dockSendingRef = useRef(false);
 
@@ -263,16 +206,9 @@ export function AgentBoard({
   useEffect(() => {
     if (initializedAgentRef.current || agents.length === 0) return;
     initializedAgentRef.current = true;
-    if (openCompareSeq > 0) return;
     const first = defaultChannelForAgents(agents, hasScopedProject);
     if (first) setNav({ kind: "agent", agent: first });
-  }, [agents, openCompareSeq, hasScopedProject]);
-
-  useEffect(() => {
-    if (openCompareSeq > 0) {
-      setNav({ kind: "compare" });
-    }
-  }, [openCompareSeq]);
+  }, [agents, hasScopedProject]);
 
   // Data-driven CLI vs Editor channels (zero hardcoding!)
   const { cliChannels, editorChannels, connectedAgents } = useMemo(() => {
@@ -413,15 +349,16 @@ export function AgentBoard({
           projectId: actionProject?.id ?? null,
           projectName: actionProject?.name ?? null,
         }),
-      onNavigateGovernance,
       onNavigateStorage,
       onNavigateWorkbench: () => {
-        if (onNavigateWorkbench) onNavigateWorkbench();
-        else onNavigateGovernance();
+        onNavigateWorkbench?.();
       },
       onUpdatePolicy: handleUpdatePolicy,
       onRepairAgent: ag => void handleRepairAgent(ag),
     });
+    return () => {
+      agentCommStore.clear();
+    };
   }, [
     project,
     actionProject,
@@ -434,7 +371,6 @@ export function AgentBoard({
     meshLoading,
     onRefreshMesh,
     onOpenConnect,
-    onNavigateGovernance,
     onNavigateStorage,
     onNavigateWorkbench,
     handleUpdatePolicy,
@@ -445,14 +381,6 @@ export function AgentBoard({
 
   const allEvents = comm?.events ?? [];
   const allPending = comm?.pendingNotices ?? [];
-  const customViews = meshSnapshot?.customViews ?? [];
-  const lessons = meshSnapshot?.lessons ?? [];
-  const compareSessions = meshSnapshot?.compareSessions ?? [];
-  const perfRuns = meshSnapshot?.perfRuns ?? [];
-  const perfEvidenceCards = meshSnapshot?.perfEvidenceCards ?? [];
-  const workspaceItems = meshSnapshot?.workspaceItems ?? [];
-  const visualGatePolicy = meshSnapshot?.visualGatePolicy ?? null;
-  const visualGateRules = meshSnapshot?.visualGateRules ?? [];
 
   const matchesNeedle = useCallback(
     (parts: (string | null | undefined)[]) =>
@@ -481,13 +409,10 @@ export function AgentBoard({
     });
   }, [allPending, nav, matchesNeedle]);
 
-  const isWorkspaceNav =
-    nav.kind === "views" || nav.kind === "compare" || nav.kind === "perf" || nav.kind === "lessons";
   const effectiveCenterMode: CenterMode =
     nav.kind === "feed" && nav.scope === "pending" ? "pending" : centerMode;
 
   const railMarks: RailMark[] = useMemo(() => {
-    if (isWorkspaceNav || effectiveCenterMode === "workspace") return [];
     const list: RailMark[] = [];
     if (effectiveCenterMode === "feed") {
       for (const ev of scopedEvents) {
@@ -514,7 +439,7 @@ export function AgentBoard({
       });
     }
     return list;
-  }, [isWorkspaceNav, effectiveCenterMode, scopedEvents, scopedPending, needle]);
+  }, [effectiveCenterMode, scopedEvents, scopedPending, needle]);
 
   const jumpToRailKey = useCallback(
     (key: string) => {
@@ -551,9 +476,6 @@ export function AgentBoard({
   const handleLinkAction = useCallback(
     (link: CommActionLink) => {
       switch (link.target) {
-        case "governance":
-          onNavigateGovernance();
-          break;
         case "storage":
           onNavigateStorage();
           break;
@@ -563,15 +485,15 @@ export function AgentBoard({
         case "quota":
           onNavigatePage?.("quota");
           break;
+        case "governance":
         case "git":
-          if (onNavigateWorkbench) onNavigateWorkbench();
-          else onNavigateGovernance();
+          onNavigateWorkbench?.();
           break;
         default:
           break;
       }
     },
-    [onNavigateGovernance, onNavigateStorage, onOpenConnect, onNavigatePage, onNavigateWorkbench],
+    [onNavigateStorage, onOpenConnect, onNavigatePage, onNavigateWorkbench],
   );
 
   const handleSendPendingNotice = useCallback(
@@ -716,45 +638,32 @@ export function AgentBoard({
     }
   }, [bridge, selectedAgentId, project?.id, onCommUpdated]);
 
-  const activeCustomView = useMemo(() => {
-    if (nav.kind !== "views") return null;
-    if (nav.viewId) return customViews.find(v => v.view.id === nav.viewId) ?? customViews[0] ?? null;
-    return customViews[0] ?? null;
-  }, [nav, customViews]);
-
   const channelTodayCount = selectedAgentId
-    ? (comm?.stats.perAgentToday?.[selectedAgentId] ?? scopedEvents.length)
-    : (comm?.stats.totalToday ?? scopedEvents.length);
+    ? (comm?.stats.perAgentToday?.[selectedAgentId] ?? 0)
+    : (comm?.stats.totalToday ?? 0);
+
+  const allSyncCount = useMemo(
+    () => allEvents.filter(ev => ev.kind === "sync_write" || ev.kind === "agent_reply").length,
+    [allEvents],
+  );
 
   const scopeLabel = project ? project.name : "全部项目";
 
   const headerTitle =
     nav.kind === "agent"
       ? (selectedAgentObj?.label ?? nav.agent)
-      : nav.kind === "feed"
-        ? nav.scope === "pending"
-          ? "待确认通知"
-          : nav.scope === "sync"
-            ? "同步记录"
-            : "全部通道动态"
-        : nav.kind === "views"
-          ? (activeCustomView?.view.title ?? "自定义视图")
-          : nav.kind === "compare"
-            ? "视觉对比审查"
-            : nav.kind === "perf"
-              ? "性能实测验尸"
-              : "项目错题本";
+      : nav.scope === "pending"
+        ? "待确认通知"
+        : nav.scope === "sync"
+          ? "同步记录"
+          : "全部通道动态";
 
   const headerSub =
-    nav.kind === "agent" || nav.kind === "feed"
+    channelTodayCount > 0
       ? `${scopeLabel} · 今日 ${channelTodayCount} 次`
-      : nav.kind === "views"
-        ? `${customViews.length} 个工作面`
-        : nav.kind === "compare"
-          ? `${compareSessions.length} 组对比会话`
-          : nav.kind === "perf"
-            ? `${perfEvidenceCards.length} 组性能证据`
-            : `${lessons.length} 条长期经验`;
+      : scopedEvents.length > 0
+        ? `${scopeLabel} · 共 ${scopedEvents.length} 条记录`
+        : `${scopeLabel} · 今日 0 次`;
 
   const toggleDockTag = (tag: string) => {
     setDockTags(prev => (prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]));
@@ -767,7 +676,7 @@ export function AgentBoard({
     return (
       <SideRow
         key={ag.agent}
-        level={1}
+        level={0}
         selected={selected}
         onClick={() => {
           setNav({ kind: "agent", agent: ag.agent });
@@ -798,7 +707,7 @@ export function AgentBoard({
   return (
     <div className="pj-comm-stage" data-agent-comm-board>
       {/* Left Floating Card: Flat Thin-Line Tree Address Book (100% @ui/kit SideRow + Button) */}
-      <aside className="pj-comm-nav-card" aria-label="通道与工作面导航" data-comm-nav>
+      <aside className="pj-comm-nav-card" aria-label="通道导航" data-comm-nav>
         <div className="pj-comm-nav-scroll">
           <div className="pj-comm-nav-group">
             <SideRow
@@ -808,7 +717,7 @@ export function AgentBoard({
                 setCenterMode("feed");
               }}
               lead={<IconCircleDot size={14} className="text-muted-foreground" aria-hidden="true" />}
-              tail={String(comm?.stats.totalToday ?? allEvents.length)}
+              tail={String(allEvents.length)}
             >
               {"全部"}
             </SideRow>
@@ -834,7 +743,7 @@ export function AgentBoard({
                 setCenterMode("feed");
               }}
               lead={<IconRefresh size={14} className="text-muted-foreground" aria-hidden="true" />}
-              tail={String(comm?.stats.syncWritesToday ?? 0)}
+              tail={String(allSyncCount)}
             >
               {"同步记录"}
             </SideRow>
@@ -842,60 +751,36 @@ export function AgentBoard({
 
           <div className="pj-comm-nav-group">
             <div className="pj-comm-nav-heading">{"命令行"}</div>
-            {visibleCli.map(renderChannelRow)}
-            {cliChannels.length > baseCliCount ? (
-              <Button
-                variant="ghost"
-                size="compact"
-                className="justify-start pl-5 text-micro text-muted-foreground"
-                onClick={() => setShowAllCli(v => !v)}
-              >
-                {showAllCli ? "收起" : `更多 (${cliChannels.length - baseCliCount})`}
-              </Button>
-            ) : null}
+            <div className="pj-comm-tree-branch">
+              {visibleCli.map(renderChannelRow)}
+              {cliChannels.length > baseCliCount ? (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="pj-comm-tree-more"
+                  onClick={() => setShowAllCli(v => !v)}
+                >
+                  {showAllCli ? "收起" : `更多 (${cliChannels.length - baseCliCount})`}
+                </Button>
+              ) : null}
+            </div>
           </div>
 
           <div className="pj-comm-nav-group">
             <div className="pj-comm-nav-heading">{"编辑器"}</div>
-            {visibleEditor.map(renderChannelRow)}
-            {editorChannels.length > baseEditorCount ? (
-              <Button
-                variant="ghost"
-                size="compact"
-                className="justify-start pl-5 text-micro text-muted-foreground"
-                onClick={() => setShowAllEditor(v => !v)}
-              >
-                {showAllEditor ? "收起" : `更多 (${editorChannels.length - baseEditorCount})`}
-              </Button>
-            ) : null}
-          </div>
-
-          <div className="pj-comm-nav-group">
-            <div className="pj-comm-nav-heading">{"工作面"}</div>
-            <SideRow
-              selected={nav.kind === "views"}
-              onClick={() => setNav({ kind: "views", viewId: customViews[0]?.view.id ?? null })}
-              lead={<IconLayoutGrid size={14} className="text-muted-foreground" aria-hidden="true" />}
-              tail={String(customViews.length)}
-            >
-              {"自定义视图"}
-            </SideRow>
-            <SideRow
-              selected={nav.kind === "compare" || nav.kind === "perf"}
-              onClick={() => setNav({ kind: "compare" })}
-              lead={<IconEyeCheck size={14} className="text-muted-foreground" aria-hidden="true" />}
-              tail={String(compareSessions.length + perfEvidenceCards.length)}
-            >
-              {"对比与性能"}
-            </SideRow>
-            <SideRow
-              selected={nav.kind === "lessons"}
-              onClick={() => setNav({ kind: "lessons" })}
-              lead={<IconBook size={14} className="text-muted-foreground" aria-hidden="true" />}
-              tail={String(lessons.length)}
-            >
-              {"错题本"}
-            </SideRow>
+            <div className="pj-comm-tree-branch">
+              {visibleEditor.map(renderChannelRow)}
+              {editorChannels.length > baseEditorCount ? (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="pj-comm-tree-more"
+                  onClick={() => setShowAllEditor(v => !v)}
+                >
+                  {showAllEditor ? "收起" : `更多 (${editorChannels.length - baseEditorCount})`}
+                </Button>
+              ) : null}
+            </div>
           </div>
         </div>
 
@@ -921,12 +806,6 @@ export function AgentBoard({
             <div className="pj-comm-avatar-badge" aria-hidden="true">
               {selectedAgentObj ? (
                 <AgentMark agent={selectedAgentObj.agent} variant="icon" size={20} />
-              ) : nav.kind === "views" ? (
-                <CustomViewIcon icon={activeCustomView?.view.icon} size={18} />
-              ) : nav.kind === "compare" || nav.kind === "perf" ? (
-                <IconActivity size={18} className="text-foreground" />
-              ) : nav.kind === "lessons" ? (
-                <IconBook size={18} className="text-foreground" />
               ) : (
                 <IconSparkles size={18} className="text-foreground" />
               )}
@@ -938,40 +817,26 @@ export function AgentBoard({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {!isWorkspaceNav ? (
-              <Segmented<CenterMode>
-                size="compact"
-                value={effectiveCenterMode}
-                onChange={next => {
-                  if (nav.kind === "feed" && nav.scope === "pending" && next !== "pending") {
-                    setNav({ kind: "feed", scope: "all" });
-                  }
-                  setCenterMode(next);
-                }}
-                aria-label="主区视图切换"
-                items={[
-                  { value: "feed", label: "动态" },
-                  {
-                    value: "pending",
-                    label: "待确认",
-                    count: scopedPending.length > 0 ? scopedPending.length : undefined,
-                    countTone: scopedPending.length > 0 ? "warn" : undefined,
-                  },
-                  { value: "workspace", label: "工作面" },
-                ]}
-              />
-            ) : nav.kind === "compare" || nav.kind === "perf" ? (
-              <Segmented<"compare" | "perf">
-                size="compact"
-                value={nav.kind}
-                onChange={next => setNav({ kind: next })}
-                aria-label="对比与性能切换"
-                items={[
-                  { value: "compare", label: "视觉对比" },
-                  { value: "perf", label: "性能实测" },
-                ]}
-              />
-            ) : null}
+            <Segmented<CenterMode>
+              size="compact"
+              value={effectiveCenterMode}
+              onChange={next => {
+                if (nav.kind === "feed" && nav.scope === "pending" && next !== "pending") {
+                  setNav({ kind: "feed", scope: "all" });
+                }
+                setCenterMode(next);
+              }}
+              aria-label="主区视图切换"
+              items={[
+                { value: "feed", label: "动态" },
+                {
+                  value: "pending",
+                  label: "待确认",
+                  count: scopedPending.length > 0 ? scopedPending.length : undefined,
+                  countTone: scopedPending.length > 0 ? "warn" : undefined,
+                },
+              ]}
+            />
 
             <Menu
               align="end"
@@ -989,150 +854,13 @@ export function AgentBoard({
                     }),
                 },
                 { label: "连接管理", onSelect: onOpenConnect },
-                { label: "剧本与界面样式", onSelect: onOpenLibrary },
               ]}
             />
           </div>
         </header>
 
         {/* Body */}
-        {nav.kind === "compare" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
-            <Appear from="up" key="ws-compare">
-              <ExperienceComparePanel
-                projectId={actionProject?.id ?? null}
-                projectName={actionProject?.name ?? null}
-                compareSessions={compareSessions}
-                workspaceItems={workspaceItems}
-                visualGatePolicy={visualGatePolicy}
-                visualGateRules={visualGateRules}
-                onChanged={onRefreshMesh}
-                onOpenPerfAutopsy={() => setNav({ kind: "perf" })}
-              />
-            </Appear>
-          </div>
-        ) : nav.kind === "perf" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
-            <Appear from="up" key="ws-perf">
-              <PerfAutopsyPanel
-                projectId={actionProject?.id ?? null}
-                projectName={actionProject?.name ?? null}
-                perfRuns={perfRuns}
-                perfEvidenceCards={perfEvidenceCards}
-                onChanged={onRefreshMesh}
-                onOpenCompare={() => setNav({ kind: "compare" })}
-              />
-            </Appear>
-          </div>
-        ) : nav.kind === "lessons" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
-            <Appear from="up" key="ws-lessons">
-              <LessonsPanel
-                lessons={lessons}
-                projectId={actionProject?.id ?? null}
-                projectName={actionProject?.name ?? null}
-                onChanged={onRefreshMesh}
-              />
-            </Appear>
-          </div>
-        ) : nav.kind === "views" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
-            <Appear from="up" key={`ws-view-${activeCustomView?.view.id ?? "empty"}`}>
-              {customViews.length > 1 ? (
-                <div className="mb-3 flex flex-wrap items-center gap-1.5">
-                  {customViews.map(v => (
-                    <Button
-                      key={v.view.id}
-                      variant={activeCustomView?.view.id === v.view.id ? "secondary" : "ghost"}
-                      size="compact"
-                      onClick={() => setNav({ kind: "views", viewId: v.view.id })}
-                    >
-                      {v.view.title}
-                    </Button>
-                  ))}
-                </div>
-              ) : null}
-              {activeCustomView ? (
-                <CustomViewPanel
-                  key={activeCustomView.view.id}
-                  item={activeCustomView}
-                  projectId={actionProject?.id ?? null}
-                  onChanged={onRefreshMesh}
-                  onDeleted={() => setNav({ kind: "feed", scope: "all" })}
-                  onOpenFile={
-                    onOpenFile
-                      ? (pid, relPath, line) => onOpenFile(pid, null, "system", relPath, line)
-                      : undefined
-                  }
-                  onNavigatePage={target => {
-                    if (onNavigatePage) onNavigatePage(target);
-                    else if (target === "projects.governance") onNavigateGovernance();
-                    else if (target === "projects.storage") onNavigateStorage();
-                  }}
-                  onRunGovernanceTier={onRunGovernanceTier}
-                  onOpenStylePanel={onOpenStylePanel}
-                  onBuildHandoff={sessKey =>
-                    setHandoffTarget({
-                      projectId: actionProject?.id ?? null,
-                      projectName: actionProject?.name ?? null,
-                      sessionKey: sessKey ?? null,
-                    })
-                  }
-                  onOpenAddLesson={() => setNav({ kind: "lessons" })}
-                  onOpenAgentTerminal={agentId => {
-                    const pid = activeCustomView.view.projectId ?? actionProject?.id ?? null;
-                    if (!pid || !bridge?.meshLaunchAgentTerminal) return;
-                    void bridge.meshLaunchAgentTerminal(pid, agentId, {});
-                  }}
-                />
-              ) : (
-                <div className="py-10">
-                  <EmptyState
-                    message="还没有已保存的自定义视图，连接 Agent 后可直接同步。"
-                    action={
-                      <Button variant="secondary" size="compact" onClick={onOpenConnect}>
-                        {"连接管理"}
-                      </Button>
-                    }
-                  />
-                </div>
-              )}
-            </Appear>
-          </div>
-        ) : effectiveCenterMode === "workspace" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
-            <Appear from="up" key={`chan-ws-${selectedAgentId ?? "all"}`}>
-              <AgentSurfaceSlot
-                page="projects.board"
-                items={workspaceItems}
-                projectId={project?.id ?? null}
-                includeFallbackUnmounted
-                onChanged={onRefreshMesh}
-                onOpenFile={
-                  onOpenFile
-                    ? (pid, wtId, relPath, line) => onOpenFile(pid, wtId, "system", relPath, line)
-                    : undefined
-                }
-                onNavigatePage={target => {
-                  if (onNavigatePage) onNavigatePage(target);
-                  else if (target === "projects.governance") onNavigateGovernance();
-                  else if (target === "projects.storage") onNavigateStorage();
-                }}
-                onRunGovernanceTier={onRunGovernanceTier}
-                onOpenStylePanel={onOpenStylePanel}
-                onBuildHandoff={sessKey =>
-                  setHandoffTarget({
-                    projectId: actionProject?.id ?? null,
-                    projectName: actionProject?.name ?? null,
-                    sessionKey: sessKey ?? null,
-                  })
-                }
-                onOpenAddLesson={() => setNav({ kind: "lessons" })}
-              />
-            </Appear>
-          </div>
-        ) : (
-          <div className="pj-comm-stream-shell">
+        <div className="pj-comm-stream-shell">
             <div className="pj-comm-stream-row">
               <div
                 ref={scrollRef}
@@ -1144,12 +872,14 @@ export function AgentBoard({
                   key={`${nav.kind}:${nav.kind === "agent" ? nav.agent : nav.scope}:${effectiveCenterMode}`}
                   className="pj-comm-stream-inner"
                 >
-                  {effectiveCenterMode === "feed" && scopedEvents.length > 0 ? (
-                    <div className="pj-comm-day-label">{"今天"}</div>
-                  ) : null}
-
                   {effectiveCenterMode === "feed"
-                    ? scopedEvents.map(ev => {
+                    ? scopedEvents.map((ev, evIdx) => {
+                        const dayLabel = formatDayDivider(ev.createdAt);
+                        const prevDayLabel = evIdx > 0 ? formatDayDivider(scopedEvents[evIdx - 1]?.createdAt) : "";
+                        const dayHeader =
+                          dayLabel && dayLabel !== prevDayLabel ? (
+                            <div className="pj-comm-day-label">{dayLabel}</div>
+                          ) : null;
                         const railKey = `ev:${ev.id}`;
                         const agentLabel =
                           agents.find(a => a.agent === ev.agent)?.label ?? ev.agent;
@@ -1158,28 +888,31 @@ export function AgentBoard({
                         // 1. Quiet aggregated read record
                         if (ev.kind === "read_info" && ev.direction === "read_aggregate") {
                           return (
-                            <div key={ev.id} className="pj-comm-read-row" data-comm-item={railKey}>
-                              <Disclosure
-                                flush
-                                highlight="trigger"
-                                summary={
-                                  <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                                    <span className="flex min-w-0 items-center gap-2.5">
-                                      <span className="pj-comm-soft-tag">{"读取信息"}</span>
-                                      <span className="truncate text-caption text-muted-foreground">
-                                        {ev.body}
+                            <div key={ev.id} className="contents">
+                              {dayHeader}
+                              <div className="pj-comm-read-row" data-comm-item={railKey}>
+                                <Disclosure
+                                  flush
+                                  highlight="trigger"
+                                  summary={
+                                    <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                                      <span className="flex min-w-0 items-center gap-2.5">
+                                        <span className="pj-comm-soft-tag">{"读取信息"}</span>
+                                        <span className="truncate text-caption text-muted-foreground">
+                                          {ev.body}
+                                        </span>
+                                      </span>
+                                      <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
+                                        {`${ev.callCount} 次调用`}
                                       </span>
                                     </span>
-                                    <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                                      {`${ev.callCount} 次调用`}
-                                    </span>
-                                  </span>
-                                }
-                              >
-                                <pre className="pj-comm-json">
-                                  {prettyJson(ev.wireDetail ?? { agent: ev.agent, calls: ev.callCount })}
-                                </pre>
-                              </Disclosure>
+                                  }
+                                >
+                                  <pre className="pj-comm-json">
+                                    {prettyJson(ev.wireDetail ?? { agent: ev.agent, calls: ev.callCount })}
+                                  </pre>
+                                </Disclosure>
+                              </div>
                             </div>
                           );
                         }
@@ -1189,36 +922,39 @@ export function AgentBoard({
                           const senderLabel =
                             ev.direction === "manual_notice" ? "手动通知" : "Helm 自动提醒";
                           return (
-                            <div key={ev.id} className="pj-comm-outbound" data-comm-item={railKey}>
-                              <div className="pj-comm-outbound-meta tabular-nums">
-                                <span>{showAgentTarget ? `${senderLabel} → ${agentLabel}` : senderLabel}</span>
-                                <span>{formatClock(ev.createdAt)}</span>
-                              </div>
-                              <div className="pj-comm-outbound-bubble">
-                                <p className="whitespace-pre-wrap text-body leading-relaxed text-foreground">
-                                  {ev.body}
-                                </p>
-                              </div>
-                              <div className="pj-comm-outbound-foot">
-                                <Disclosure
-                                  flush
-                                  highlight="trigger"
-                                  summary={
-                                    <span className="text-micro text-muted-foreground tabular-nums">
-                                      {`${ev.status === "read" ? "已读" : "已投递"}${ev.delivery === "cli_trigger" ? " · 命令行" : ""} · 详情`}
-                                    </span>
-                                  }
-                                >
-                                  <pre className="pj-comm-json">
-                                    {prettyJson(
-                                      ev.wireDetail ?? {
-                                        delivery: ev.delivery,
-                                        status: ev.status,
-                                        contextTags: ev.contextTags,
-                                      },
-                                    )}
-                                  </pre>
-                                </Disclosure>
+                            <div key={ev.id} className="contents">
+                              {dayHeader}
+                              <div className="pj-comm-outbound" data-comm-item={railKey}>
+                                <div className="pj-comm-outbound-meta tabular-nums">
+                                  <span>{showAgentTarget ? `${senderLabel} → ${agentLabel}` : senderLabel}</span>
+                                  <span>{formatClock(ev.createdAt)}</span>
+                                </div>
+                                <div className="pj-comm-outbound-bubble">
+                                  <p className="whitespace-pre-wrap text-body leading-relaxed text-foreground">
+                                    {ev.body}
+                                  </p>
+                                </div>
+                                <div className="pj-comm-outbound-foot">
+                                  <Disclosure
+                                    flush
+                                    highlight="trigger"
+                                    summary={
+                                      <span className="text-micro text-muted-foreground tabular-nums">
+                                        {`${ev.status === "read" ? "已读" : "已投递"}${ev.delivery === "cli_trigger" ? " · 命令行" : ""} · 详情`}
+                                      </span>
+                                    }
+                                  >
+                                    <pre className="pj-comm-json">
+                                      {prettyJson(
+                                        ev.wireDetail ?? {
+                                          delivery: ev.delivery,
+                                          status: ev.status,
+                                          contextTags: ev.contextTags,
+                                        },
+                                      )}
+                                    </pre>
+                                  </Disclosure>
+                                </div>
                               </div>
                             </div>
                           );
@@ -1226,61 +962,64 @@ export function AgentBoard({
 
                         // 3. Inbound Agent report / reply (borderless prose directly on card surface)
                         return (
-                          <article key={ev.id} className="pj-comm-inbound" data-comm-item={railKey}>
-                            <div className="pj-comm-inbound-head">
-                              <span className="text-caption font-semibold text-foreground">{agentLabel}</span>
-                              <span className="text-micro text-muted-foreground tabular-nums">
-                                {formatClock(ev.createdAt)}
-                              </span>
-                            </div>
-                            <p className="whitespace-pre-wrap text-body leading-relaxed text-foreground">
-                              {ev.body}
-                            </p>
-                            {ev.links.length > 0 ? (
-                              <div className="pj-comm-links">
-                                {ev.links.map((lk, idx) => (
-                                  <div key={`${ev.id}-lk-${idx}`} className="pj-comm-link-row">
-                                    <span className="flex min-w-0 items-baseline gap-2.5">
-                                      <span className="shrink-0 text-caption font-medium text-foreground">
-                                        {lk.target === "governance"
-                                          ? "新增检查建议"
-                                          : lk.target === "storage"
-                                            ? "过期构建产物"
-                                            : "关联项目项"}
-                                      </span>
-                                      {lk.detail ? (
-                                        <span className="truncate text-caption text-muted-foreground">
-                                          {lk.detail}
+                          <div key={ev.id} className="contents">
+                            {dayHeader}
+                            <article className="pj-comm-inbound" data-comm-item={railKey}>
+                              <div className="pj-comm-inbound-head">
+                                <span className="text-caption font-semibold text-foreground">{agentLabel}</span>
+                                <span className="text-micro text-muted-foreground tabular-nums">
+                                  {formatClock(ev.createdAt)}
+                                </span>
+                              </div>
+                              <p className="whitespace-pre-wrap text-body leading-relaxed text-foreground">
+                                {ev.body}
+                              </p>
+                              {ev.links.length > 0 ? (
+                                <div className="pj-comm-links">
+                                  {ev.links.map((lk, idx) => (
+                                    <div key={`${ev.id}-lk-${idx}`} className="pj-comm-link-row">
+                                      <span className="flex min-w-0 items-baseline gap-2.5">
+                                        <span className="shrink-0 text-caption font-medium text-foreground">
+                                          {lk.target === "governance"
+                                            ? "路径护栏提醒"
+                                            : lk.target === "storage"
+                                              ? "过期构建产物"
+                                              : "关联项目项"}
                                         </span>
-                                      ) : null}
-                                    </span>
-                                    <Button
-                                      variant="ghost"
-                                      size="compact"
-                                      onClick={() => handleLinkAction(lk)}
-                                    >
-                                      {`${lk.label} ›`}
-                                    </Button>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : null}
-                            {ev.wireDetail ? (
-                              <div className="pj-comm-detail-wrap">
-                                <Disclosure
-                                  flush
-                                  highlight="trigger"
-                                  summary={
-                                    <span className="text-micro text-muted-foreground tabular-nums">
-                                      {`调用详情 · ${ev.callCount} 次${ev.durationMs ? ` · ${ev.durationMs}ms` : ""}`}
-                                    </span>
-                                  }
-                                >
-                                  <pre className="pj-comm-json">{prettyJson(ev.wireDetail)}</pre>
-                                </Disclosure>
-                              </div>
-                            ) : null}
-                          </article>
+                                        {lk.detail ? (
+                                          <span className="truncate text-caption text-muted-foreground">
+                                            {lk.detail}
+                                          </span>
+                                        ) : null}
+                                      </span>
+                                      <Button
+                                        variant="ghost"
+                                        size="compact"
+                                        onClick={() => handleLinkAction(lk)}
+                                      >
+                                        {`${lk.label} ›`}
+                                      </Button>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : null}
+                              {ev.wireDetail ? (
+                                <div className="pj-comm-detail-wrap">
+                                  <Disclosure
+                                    flush
+                                    highlight="trigger"
+                                    summary={
+                                      <span className="text-micro text-muted-foreground tabular-nums">
+                                        {`调用详情 · ${ev.callCount} 次${ev.durationMs ? ` · ${ev.durationMs}ms` : ""}`}
+                                      </span>
+                                    }
+                                  >
+                                    <pre className="pj-comm-json">{prettyJson(ev.wireDetail)}</pre>
+                                  </Disclosure>
+                                </div>
+                              ) : null}
+                            </article>
+                          </div>
                         );
                       })
                     : null}
@@ -1492,6 +1231,8 @@ export function AgentBoard({
               <DockMorph
                 open={dockOpen}
                 hidden={editingNoticeId !== null}
+                onDismiss={() => setDockOpen(false)}
+                dismissDisabled={dockSending}
                 collapsedClassName="flex justify-center"
                 expandedClassName="pj-comm-dock-card"
                 expandedLabel={`手动通知 ${targetNoticeAgent?.label ?? "Agent"}`}
@@ -1513,20 +1254,27 @@ export function AgentBoard({
                         <span className="shrink-0 text-caption font-semibold text-foreground">
                           {`通知 ${targetNoticeAgent?.label ?? "Agent"}`}
                         </span>
-                        <Segmented<DeliveryMode>
-                          size="compact"
-                          value={dockDelivery}
-                          onChange={setDockDelivery}
-                          aria-label="选择通知送达方式"
-                          items={[
-                            { value: "inbox", label: "留言信箱 · 不耗额度" },
-                            {
-                              value: "cli_trigger",
-                              label: "命令行触发 · 耗额度",
-                              disabled: !targetCanCliTrigger,
-                            },
-                          ]}
-                        />
+                        {targetCanCliTrigger ? (
+                          <Segmented<DeliveryMode>
+                            size="compact"
+                            value={dockDelivery}
+                            onChange={setDockDelivery}
+                            aria-label="选择通知送达方式"
+                            items={[
+                              { value: "inbox", label: "留言信箱 · 不耗额度" },
+                              { value: "cli_trigger", label: "命令行触发 · 耗额度" },
+                            ]}
+                          />
+                        ) : (
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <span className="pj-comm-delivery-pill">{"留言信箱 · 不耗额度"}</span>
+                            <span className="text-micro text-muted-foreground">
+                              {targetNoticeAgent?.channelKind === "editor"
+                                ? "编辑器仅支持留言同步"
+                                : "未检测到本机命令行"}
+                            </span>
+                          </span>
+                        )}
                       </div>
                       <IconButton
                         icon={IconChevronDown}
@@ -1601,7 +1349,6 @@ export function AgentBoard({
               />
             </div>
           </div>
-        )}
       </section>
 
       <SessionBloatSheet

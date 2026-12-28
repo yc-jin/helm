@@ -339,26 +339,5 @@ export function AccountSection({ active }: { active: boolean }) {
         </Disclosure>
       </Card>
     </Block>
-
-    {connected ? <Block keywords="仓库 远程 维护 分支 提交 Release 项目">
-      <Card title="远程仓库维护">
-        <SettingRow
-          title="在项目页维护已授权仓库"
-          description={repoCatalog ? `已授权 ${repoCatalog.length} 个仓库，可在项目页集中查看分支、提交、Issue 与 Release 状态。` : "可在项目页集中查看已授权仓库的分支、提交、Issue 与 Release 状态。"}
-          control={
-            <Button
-              variant="secondary"
-              size="compact"
-              onClick={() => {
-                projectNavigation.setTab("github");
-                window.appShell?.navigate("projects");
-              }}
-            >
-              {"前往项目页 ›"}
-            </Button>
-          }
-        />
-      </Card>
-    </Block> : null}
   </Section>;
 }

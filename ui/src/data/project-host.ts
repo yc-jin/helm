@@ -45,7 +45,7 @@ import type {
   ViolationReason,
 } from "./governance-host";
 
-export type ProjectTab = "overview" | "git" | "governance" | "storage" | "github" | "sessions";
+export type ProjectTab = "overview" | "git" | "storage" | "sessions";
 
 export interface ProjectEntry {
   id: string;

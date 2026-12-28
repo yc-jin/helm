@@ -54,6 +54,19 @@ export const agentCommStore = {
     currentState = { ...currentState, ...partial };
     for (const listener of listeners) listener();
   },
+  clear() {
+    currentState = {
+      project: null,
+      projects: [],
+      selectedAgent: null,
+      meshSnapshot: null,
+      commSnapshot: null,
+      governance: null,
+      storage: null,
+      loading: false,
+    };
+    for (const listener of listeners) listener();
+  },
 };
 
 export function useAgentCommSummary(): AgentCommSummaryBridge {

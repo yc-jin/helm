@@ -347,8 +347,6 @@ test('Mini chrome edge hygiene, summary drawer scroll, right-rail agent rings, a
   assert.ok(fieldTsx.includes('"aria-describedby": ariaDescribedBy') && fieldTsx.includes('mergedDescribedBy'), 'Field.Control must merge custom aria-describedby with ctx.errorId instead of overwriting');
   const projectWsJs = read('src/m1/project-workspace.js');
   assert.ok(!projectWsJs.includes('for-each-ref\', \'--sort=-committerdate\', \'--format=%(refname)%x1f') && projectWsJs.includes('SAFE_GIT_PREFIX'), 'Electron project-workspace.js must use literal \\x1f for for-each-ref and enforce SAFE_GIT_PREFIX on git calls');
-  const govTabTsx = read('ui/src/pages/projects/governance-tab.tsx');
-  assert.equal((govTabTsx.match(/data-gov-trusted/g) || []).length, 1, 'governance-tab.tsx must render Workspace Trust badge in header only (never duplicated in history toolbar)');
   assert.ok(
     tokensCss.includes('.quota-segments .quota-fill i')
     && tokensCss.includes('[data-widget-cells]')
@@ -461,7 +459,7 @@ test('Mini chrome edge hygiene, summary drawer scroll, right-rail agent rings, a
     && !productTourTsx.includes('left: pos.left, top: pos.top')
     && productTourTsx.includes('isVerticalRail')
     && helmTourTsx.includes('window.sessionsHost?.read(null)')
-    && helmTourTsx.includes('代码检查')
+    && helmTourTsx.includes('空间与产物')
     && !helmTourTsx.includes('切到「治理」和「存储」'),
     'ProductTour must animate GPU x/y (not layout left/top), highlight vertical rails full-height, exit Session Reader on Step 6, and use live Projects tab names'
   );
@@ -568,7 +566,6 @@ test('Mini chrome edge hygiene, summary drawer scroll, right-rail agent rings, a
   const govHostRs = read('src-tauri/src/governance_host.rs');
   const boardStateRs = read('crates/project-workspace/src/board_state.rs');
   const projectsIdxTsx = read('ui/src/pages/projects/index.tsx');
-  const actionBoardTsx = read('ui/src/pages/projects/action-board.tsx');
   const shellExtrasTsx = read('ui/src/shell-extras.tsx');
   const costChartsTsx = read('ui/src/pages/cost/charts.tsx');
   const pricingSecTsx = read('ui/src/pages/settings/pricing/section.tsx');
@@ -597,8 +594,6 @@ test('Mini chrome edge hygiene, summary drawer scroll, right-rail agent rings, a
     && costChartsTsx.includes('min-h-7')
     && pricingSecTsx.includes('data-pricing-stale-targets')
     && projectsIdxTsx.includes('onGovernanceProgress')
-    && govTabTsx.includes('data-gov-live-bar')
-    && actionBoardTsx.includes('data-board-idle-bar')
     && sourcesPageCheck.includes('toggleRowSynced')
     && sourcesPageCheck.includes('items-start')
     && shellCss.includes('padding-inline: 2px;')

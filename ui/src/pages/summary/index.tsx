@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import {
   IconAlertTriangle,
   IconCloudUpload,
+  IconDatabase,
   IconDownload,
   IconFolder,
   IconFolderPlus,
@@ -10,7 +11,6 @@ import {
   IconRefresh,
   IconSearch,
   IconSettings,
-  IconShieldCheck,
   IconX,
 } from "@tabler/icons-react";
 import {
@@ -1809,7 +1809,7 @@ function ProjectsSummary({ active = true }: { active?: boolean }) {
       });
   }, [projectSel.projects, activeProject?.id, query]);
 
-  const openProjectTab = (tab: "overview" | "git" | "governance" | "sessions", worktreeId?: string | null) => {
+  const openProjectTab = (tab: "overview" | "git" | "storage" | "sessions", worktreeId?: string | null) => {
     if (activeProject) {
       projectNavigation.focusProject({ projectId: activeProject.id, tab, worktreeId: worktreeId ?? null });
     } else {
@@ -1890,15 +1890,15 @@ function ProjectsSummary({ active = true }: { active?: boolean }) {
             </button>
             <button
               type="button"
-              onClick={() => openProjectTab("governance")}
+              onClick={() => openProjectTab("storage")}
               className="summary-tile flex min-w-0 flex-col gap-0.5 rounded-lg px-3 py-2 text-left text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               <span className="flex items-center gap-1 text-micro text-muted-foreground">
-                <IconShieldCheck size={12} stroke={1.8} />
-                {"代码检查"}
+                <IconDatabase size={12} stroke={1.8} />
+                {"空间与产物"}
               </span>
-              <span className="text-body font-semibold">{"质量把关"}</span>
-              <span className="text-micro text-muted-foreground">{"运行与报告 ›"}</span>
+              <span className="text-body font-semibold">{"全机冷缓存"}</span>
+              <span className="text-micro text-muted-foreground">{"扫描与清理 ›"}</span>
             </button>
           </div>
         </Part>

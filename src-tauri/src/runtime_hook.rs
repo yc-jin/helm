@@ -218,7 +218,7 @@ fn evaluate_pre_tool_use(usage_dir: &Path, payload: &Value) -> Result<(), String
     );
     if let Some(v) = eval.active.first() {
         let msg = format!(
-            "Helm 运行时护栏已拦截写入 `{}`（命中受保护文件或任务边界规则 {:?}）。请先在 Helm 代码检查确认边界或申请人工放行。",
+            "Helm 运行时护栏已拦截写入 `{}`（命中受保护文件或任务边界规则 {:?}）。请先在 Helm 看板「规则」确认边界或申请人工放行。",
             v.path, v.reason
         );
         record_activity(
@@ -401,9 +401,8 @@ pub fn evaluate_stop_visual_gate(usage_dir: &Path, payload: &Value) -> Result<()
     }
 
     let msg = format!(
-        "Helm 视觉红线硬门禁已拦截本轮收尾（命中 {} 项阻断缺陷，已自动记入协同发现{}）：\n{}",
+        "Helm 视觉红线硬门禁已拦截本轮收尾（命中 {} 项阻断缺陷）：\n{}",
         blocking.len(),
-        if visual_policy.auto_record_lesson { "与项目错题本" } else { "" },
         summary_lines.join("\n")
     );
     record_activity(
@@ -436,7 +435,7 @@ fn format_hook_inbox_note(
     let first = &unread[0];
     let preview: String = first.body.chars().take(120).collect();
     Some(format!(
-        "[Helm 留言信箱] {} 条未读通知：{}（可调用 helm_comm_list 查看并在完成后调用 helm_comm_ack）",
+        "[Helm 留言信箱] {} 条未读通知：{}（可调用 helm_comm(op:\"list\") 查看并在完成后调用 helm_comm(op:\"ack\")）",
         total_unread, preview
     ))
 }

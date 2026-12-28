@@ -2,14 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconChevronDown, IconChevronUp, IconFileText, IconFolder, IconListTree, IconRefresh, IconSearch, IconTerminal2, IconX } from "@tabler/icons-react";
 import { Banner, Button, CodeBlock, Collapse, CopyButton, EmptyState, FileMark, IconButton, Marquee, Markdown, OpenWithMenu, SearchField, Sheet, SidePanel, SideRow, SplitPane, StackBar, SubTabs, TabPanel, TreeChevron, extractMarkdownHeadings, toast, type ChartTone } from "@ui/kit";
 import { getProjectBridge, projectErrorMessage, useViewActive, type GitState, type ProjectCollaborationState, type ProjectDirNode, type ProjectDocContent, type ProjectDocEntry, type ProjectEntry, type ProjectGovernanceState, type ProjectOverview, type ProjectStackItem } from "@ui/data";
-import { GovernanceOverviewHint } from "./governance-panels";
 import {
   buildOverviewDocHandoff,
   buildOverviewTestSuiteHandoff,
   type ProjectHandoffContext,
 } from "./agent-handoff";
 import { AgentHandoffButton, AgentHandoffIconButton } from "./agent-handoff-ui";
-import { PageAgentSurface } from "./page-agent-surface";
 
 const DOC_CACHE_TTL_MS = 15_000;
 
@@ -915,13 +913,6 @@ export function OverviewTab({
                   <span className="text-micro text-muted-foreground tabular-nums">{overview.tests.length + " 个脚本入口"}</span>
                 </div>
                 <div className="pj-pane-scroll flex flex-col gap-3 p-3">
-                  {onOpenGovernance ? (
-                    <GovernanceOverviewHint
-                      state={governance}
-                      running={governanceRunning}
-                      onOpenGovernance={onOpenGovernance}
-                    />
-                  ) : null}
                   {overview.tests.length ? (
                     <div className="flex flex-col gap-1.5">
                       {overview.tests.map(suite => (
@@ -976,7 +967,6 @@ export function OverviewTab({
           />
         ) : null}
       </TabPanel>
-      <PageAgentSurface page="projects.overview" projectId={project?.id ?? null} className="pj-page-surface-dock mx-3 mb-3 rounded-xl border border-border/50 bg-card px-4 py-3" />
       <Sheet
         open={Boolean(previewPath)}
         onOpenChange={open => { if (!open) setPreviewPath(null); }}

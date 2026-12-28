@@ -88,10 +88,10 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
               : `已断开 ${agent.label} MCP`,
         );
       } else {
-        toast.show("配置未能写入，可稍后在协同看板重试", { tone: "warn" });
+        toast.show("配置未能写入，可稍后在看板「连接管理」重试", { tone: "warn" });
       }
     } catch {
-      toast.show("配置未能写入，可稍后在协同看板重试", { tone: "warn" });
+      toast.show("配置未能写入，可稍后在看板「连接管理」重试", { tone: "warn" });
     } finally {
       setMcpBusyAgent(null);
     }
@@ -226,10 +226,10 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
       : "连接已就绪";
 
   const description = step === "discover"
-    ? "本地用量、额度监控、代码检查与 Agent 协同，数据始终留在你的电脑。"
+    ? "查看本地用量与剩余额度，配合全机冷缓存清理、路径防误改护栏和 Agent 轻互联，数据全留在本机。"
     : step === "connect"
-      ? "授权后立即在概览查看剩余额度，登录信息仅加密留在本地。"
-      : "已加入概览实时看板，后续无需重复配置。";
+      ? "授权后即可在概览查看剩余额度，凭据只加密存在本机。"
+      : "已加入概览，之后不用重复配置。";
 
   const row = (capability: (typeof capabilities)[number]) => {
     const fact = facts.get(capability.provider);
@@ -278,11 +278,11 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
   const footer = step === "discover" ? (
     <div className="flex w-full flex-wrap items-center justify-between gap-3">
       <Button variant="ghost" size="compact" onClick={finishAndStartTour}>
-        {"带我逛一遍（6 步）"}
+        {"逛一遍功能"}
       </Button>
       <span data-guide-finish className="flex items-center gap-2">
         <Button variant="primary" onClick={finish}>
-          {accounts.length > 0 ? "进入 Helm" : "直接开始使用"}
+          {accounts.length > 0 ? "进入 Helm" : "直接开始"}
         </Button>
       </span>
     </div>
@@ -290,7 +290,7 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
     <div className="flex w-full flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-2">
         <Button variant="secondary" size="compact" onClick={goDiscover}>{"继续连接"}</Button>
-        <Button variant="ghost" size="compact" onClick={finishAndStartTour}>{"30 秒界面导览"}</Button>
+        <Button variant="ghost" size="compact" onClick={finishAndStartTour}>{"逛一遍功能"}</Button>
       </div>
       <span data-guide-finish>
         <Button variant="primary" onClick={finish}>{"进入 Helm"}</Button>
@@ -346,15 +346,15 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
                   <div className="grid gap-2 sm:grid-cols-3" data-guide-pillars>
                     <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
                       <span className="block text-caption font-semibold text-foreground">{"用量与额度"}</span>
-                      <span className="mt-0.5 block text-micro text-muted-foreground">{"汇总消耗与剩余额度"}</span>
+                      <span className="mt-0.5 block text-micro text-muted-foreground">{"剩余额度与消耗走势"}</span>
                     </div>
                     <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
-                      <span className="block text-caption font-semibold text-foreground">{"检查与瘦身"}</span>
-                      <span className="mt-0.5 block text-micro text-muted-foreground">{"代码检查与缓存清理"}</span>
+                      <span className="block text-caption font-semibold text-foreground">{"空间与护栏"}</span>
+                      <span className="mt-0.5 block text-micro text-muted-foreground">{"全机冷缓存瘦身与防误改拦截"}</span>
                     </div>
                     <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
-                      <span className="block text-caption font-semibold text-foreground">{"Agent 协同"}</span>
-                      <span className="mt-0.5 block text-micro text-muted-foreground">{"同步计划、发现与拍板"}</span>
+                      <span className="block text-caption font-semibold text-foreground">{"Agent 互联"}</span>
+                      <span className="mt-0.5 block text-micro text-muted-foreground">{"极简 4 工具省额度与双向提醒"}</span>
                     </div>
                   </div>
 
@@ -425,9 +425,9 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-foreground">
                           <IconPlugConnected size={14} aria-hidden="true" />
-                          {"一步接入原生 MCP（可选）"}
+                          {"顺手接入 MCP（可选）"}
                         </span>
-                        <span className="text-micro text-muted-foreground">{"接入后可在代码检查与看板双向协同"}</span>
+                        <span className="text-micro text-muted-foreground">{"仅暴露 4 个高密工具，帮各 Agent 省上下文并实时同步提醒"}</span>
                       </div>
                       <div className="flex flex-col">
                         {mcpAgents

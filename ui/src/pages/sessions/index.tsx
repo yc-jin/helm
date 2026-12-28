@@ -21,7 +21,6 @@ import { columns, Estimate, projectGroup, type SubagentDisplayMode } from "./row
 import { SessionDetail } from "./detail";
 import { ContextHealthStrip } from "../projects/context-health-strip";
 import { HandoffBundleSheet, SessionBloatSheet } from "../projects/handoff-drawer";
-import { PageAgentSurface } from "../projects/page-agent-surface";
 import { SessionReader } from "./reader";
 import { ContentSearch } from "./search";
 
@@ -351,6 +350,5 @@ export function SessionsPage() {
       sessionKey={handoffTarget?.sessionKey ?? null}
       sessionTitle={handoffTarget?.sessionTitle ?? null}
     />
-    <PageAgentSurface page="sessions" />
   </div></SlideIn></ViewContent>;
 }

@@ -765,31 +765,31 @@ fn json_container_path(format: ConfigFormat) -> Option<&'static [&'static str]> 
     }
 }
 
-fn build_json_entry(format: ConfigFormat, exe: &str) -> Value {
+fn build_json_entry(format: ConfigFormat, exe: &str, agent_id: &str) -> Value {
     match format {
         ConfigFormat::JsonMcpServers | ConfigFormat::JsonNestedMcpServers => json!({
             "command": exe,
-            "args": ["--mcp-server"]
+            "args": ["--mcp-server", "--agent", agent_id]
         }),
         ConfigFormat::JsonMcpServersStdio => json!({
             "type": "stdio",
             "command": exe,
-            "args": ["--mcp-server"]
+            "args": ["--mcp-server", "--agent", agent_id]
         }),
         ConfigFormat::JsonCopilotLocal => json!({
             "type": "local",
             "command": exe,
-            "args": ["--mcp-server"],
+            "args": ["--mcp-server", "--agent", agent_id],
             "tools": ["*"]
         }),
         ConfigFormat::JsonMcpLocal => json!({
             "type": "local",
-            "command": [exe, "--mcp-server"],
+            "command": [exe, "--mcp-server", "--agent", agent_id],
             "enabled": true
         }),
         _ => json!({
             "command": exe,
-            "args": ["--mcp-server"]
+            "args": ["--mcp-server", "--agent", agent_id]
         }),
     }
 }
@@ -875,6 +875,7 @@ fn update_codex_toml_mcp(
     usage_dir: &Path,
     path: &Path,
     exe: &str,
+    agent_id: &str,
     connect: bool,
 ) -> Result<(), String> {
     with_file_lock(path, || {
@@ -909,7 +910,7 @@ fn update_codex_toml_mcp(
         let next = if connect {
             let escaped = exe.replace('\\', "\\\\").replace('"', "\\\"");
             let block = format!(
-                "{CODEX_TOML_BEGIN}\n[mcp_servers.helm]\ncommand = \"{escaped}\"\nargs = [\"--mcp-server\"]\n{CODEX_TOML_END}\n"
+                "{CODEX_TOML_BEGIN}\n[mcp_servers.helm]\ncommand = \"{escaped}\"\nargs = [\"--mcp-server\", \"--agent\", \"{agent_id}\"]\n{CODEX_TOML_END}\n"
             );
             if trimmed.is_empty() {
                 block
@@ -929,6 +930,7 @@ fn update_continue_yaml_mcp(
     usage_dir: &Path,
     path: &Path,
     exe: &str,
+    agent_id: &str,
     connect: bool,
 ) -> Result<(), String> {
     with_file_lock(path, || {
@@ -941,7 +943,7 @@ fn update_continue_yaml_mcp(
         }
         let escaped = serde_json::to_string(exe).map_err(|_| "MCP_CONFIG_ENCODE_FAILED".to_owned())?;
         let yaml = format!(
-            "name: Helm MCP\nversion: 0.0.1\nschema: v1\nmcpServers:\n  - name: helm\n    command: {escaped}\n    args:\n      - \"--mcp-server\"\n"
+            "name: Helm MCP\nversion: 0.0.1\nschema: v1\nmcpServers:\n  - name: helm\n    command: {escaped}\n    args:\n      - \"--mcp-server\"\n      - \"--agent\"\n      - \"{agent_id}\"\n"
         );
         write_bytes_atomic(path, yaml.as_bytes()).map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())
     })
@@ -952,6 +954,7 @@ fn update_json_or_jsonc_mcp(
     path: &Path,
     format: ConfigFormat,
     exe: &str,
+    agent_id: &str,
     connect: bool,
 ) -> Result<(), String> {
     let container = json_container_path(format).ok_or_else(|| "MCP_FORMAT_UNSUPPORTED".to_owned())?;
@@ -964,7 +967,7 @@ fn update_json_or_jsonc_mcp(
         if !connect && raw.trim().is_empty() {
             return Ok(());
         }
-        let entry = build_json_entry(format, exe);
+        let entry = build_json_entry(format, exe, agent_id);
         let patched = patch_jsonc_nested_entry(
             &raw,
             container,
@@ -981,15 +984,16 @@ fn update_candidate_file(
     usage_dir: &Path,
     cand: &ResolvedCandidate,
     exe: &str,
+    agent_id: &str,
     connect: bool,
 ) -> Result<(), String> {
     match cand.format {
-        ConfigFormat::TomlCodex => update_codex_toml_mcp(usage_dir, &cand.path, exe, connect),
+        ConfigFormat::TomlCodex => update_codex_toml_mcp(usage_dir, &cand.path, exe, agent_id, connect),
         ConfigFormat::YamlContinueDropin => {
-            update_continue_yaml_mcp(usage_dir, &cand.path, exe, connect)
+            update_continue_yaml_mcp(usage_dir, &cand.path, exe, agent_id, connect)
         }
         ConfigFormat::ManualOnly => Err("MCP_MANUAL_ONLY".to_owned()),
-        _ => update_json_or_jsonc_mcp(usage_dir, &cand.path, cand.format, exe, connect),
+        _ => update_json_or_jsonc_mcp(usage_dir, &cand.path, cand.format, exe, agent_id, connect),
     }
 }
 
@@ -1182,21 +1186,22 @@ pub fn set_agent_hooks_with_env(
     Ok(connect)
 }
 
-fn manual_snippet_for(format: ConfigFormat, exe: &str) -> String {
+fn manual_snippet_for(format: ConfigFormat, exe: &str, agent_id: &str) -> String {
     match format {
         ConfigFormat::TomlCodex => format!(
-            "[mcp_servers.helm]\ncommand = \"{}\"\nargs = [\"--mcp-server\"]",
-            exe.replace('\\', "\\\\")
+            "[mcp_servers.helm]\ncommand = \"{}\"\nargs = [\"--mcp-server\", \"--agent\", \"{}\"]",
+            exe.replace('\\', "\\\\"),
+            agent_id
         ),
         ConfigFormat::YamlContinueDropin => {
             let escaped = serde_json::to_string(exe).unwrap_or_else(|_| format!("\"{exe}\""));
             format!(
-                "name: Helm MCP\nversion: 0.0.1\nschema: v1\nmcpServers:\n  - name: helm\n    command: {escaped}\n    args:\n      - \"--mcp-server\""
+                "name: Helm MCP\nversion: 0.0.1\nschema: v1\nmcpServers:\n  - name: helm\n    command: {escaped}\n    args:\n      - \"--mcp-server\"\n      - \"--agent\"\n      - \"{agent_id}\""
             )
         }
-        ConfigFormat::ManualOnly => format!("\"{}\" --mcp-server", exe.replace('\\', "/")),
+        ConfigFormat::ManualOnly => format!("\"{}\" --mcp-server --agent {}", exe.replace('\\', "/"), agent_id),
         _ => {
-            let entry = build_json_entry(format, exe);
+            let entry = build_json_entry(format, exe, agent_id);
             let wrapped = match json_container_path(format) {
                 Some(["mcpServers"]) => json!({ "mcpServers": { "helm": entry } }),
                 Some(["mcp"]) => json!({ "mcp": { "helm": entry } }),
@@ -1507,6 +1512,7 @@ pub fn inspect_agent_mcp_statuses_with_env(
             .or_else(|| config_path.clone())
             .unwrap_or_default();
 
+        let manual_snippet = manual_snippet_for(effective_format, &env.exe, &adapter.entry.id);
         out.push(AgentMcpStatus {
             agent: adapter.entry.id,
             label: adapter.entry.label,
@@ -1528,7 +1534,7 @@ pub fn inspect_agent_mcp_statuses_with_env(
             hook_config_path,
             can_auto_connect,
             config_path,
-            manual_snippet: manual_snippet_for(effective_format, &env.exe),
+            manual_snippet,
             note,
         });
     }
@@ -1560,26 +1566,27 @@ pub fn set_agent_mcp_connection_with_env(
     }
 
     let primary_key = path_dedup_key(&primary.path);
+    let agent_id = &adapter.entry.id;
     if connect {
-        update_candidate_file(usage_dir, primary, &env.exe, true)?;
+        update_candidate_file(usage_dir, primary, &env.exe, agent_id, true)?;
         // Clean up any legacy/shadow entries so old dead configs don't linger.
         for other in &adapter.all_candidates {
             if path_dedup_key(&other.path) != primary_key
                 && extract_helm_command_from_file(&other.path, other.format).is_some()
             {
-                let _ = update_candidate_file(usage_dir, other, &env.exe, false);
+                let _ = update_candidate_file(usage_dir, other, &env.exe, agent_id, false);
             }
         }
     } else {
         // Disconnect cleanly from primary AND every shadow candidate that contains helm.
         if extract_helm_command_from_file(&primary.path, primary.format).is_some() {
-            update_candidate_file(usage_dir, primary, &env.exe, false)?;
+            update_candidate_file(usage_dir, primary, &env.exe, agent_id, false)?;
         }
         for other in &adapter.all_candidates {
             if path_dedup_key(&other.path) != primary_key
                 && extract_helm_command_from_file(&other.path, other.format).is_some()
             {
-                update_candidate_file(usage_dir, other, &env.exe, false)?;
+                update_candidate_file(usage_dir, other, &env.exe, agent_id, false)?;
             }
         }
     }

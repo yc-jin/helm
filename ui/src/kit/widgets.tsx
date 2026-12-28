@@ -93,7 +93,7 @@ function DetailLine({ row, open, onToggle }: { row: DetailRow; open: boolean; on
     {row.lead ?? (row.tone ? <span className={"h-2 w-2 shrink-0 ff-widget-cell " + chartTone(row.tone).background} aria-hidden="true" /> : null)}
     <span className={"min-w-0 flex-1 text-left " + (row.wrap ? "break-words" : "truncate")}>{row.name}</span>
     {row.value !== undefined ? <span className="shrink-0 font-medium tabular-nums">{row.value}</span> : null}
-    {row.share ? <span className="w-9 shrink-0 text-right text-caption tabular-nums text-muted-foreground">{row.share}</span> : null}
+    {row.share ? <span className="min-w-9 shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">{row.share}</span> : null}
   </>;
   const line = "flex min-h-7 w-full items-center gap-2 rounded-lg text-body text-foreground";
   return <div role="listitem">

@@ -22,18 +22,18 @@ export function General({ onEditProfile }: { onEditProfile: () => void }) {
   const changeStart = (value: string) => { setStart(value); try { localStorage.setItem(START_KEY, value); } catch { /* Stays the default next time. */ } };
   const canOpenGuide = Boolean(window.usageBridge || isInteractiveDemoMode());
   return <Section name="general" title="常规">
-    <Block keywords="引导 首次 教程 使用 说明 连接 Agent 快速开始">
+    <Block keywords="引导 首次 教程 使用 说明 连接 Agent 快速开始 导览">
       <Card title="快速开始">
         <div>
           <SettingRow
-            title="体验实景导览"
-            description="6 步快速了解概览、统计、代码检查与空间瘦身、Agent 协同看板与会话阅读"
-            control={<span data-settings-tour><Button variant="primary" size="compact" onClick={() => { openProductTour(); }}>{"开始导览"}</Button></span>}
+            title="功能导览"
+            description="走一遍概览、统计、全机空间清理、Agent 互联看板和会话阅读"
+            control={<span data-settings-tour><Button variant="primary" size="compact" onClick={() => { openProductTour(); }}>{"开始"}</Button></span>}
           />
           {canOpenGuide ? (
             <SettingRow
-              title="欢迎与连接向导"
-              description="扫描本机已安装的 AI 工具，按需连接额度账号与原生 MCP"
+              title="连接本机工具"
+              description="检查这台电脑上装了哪些 AI 编程工具，顺手接上额度账号或 MCP"
               control={<span data-settings-guide><Button variant="secondary" size="compact" onClick={() => { openGuide(); }}>{"打开向导"}</Button></span>}
             />
           ) : null}

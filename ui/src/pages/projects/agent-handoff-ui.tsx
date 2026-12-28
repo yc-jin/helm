@@ -227,7 +227,7 @@ export function AgentHandoffSheet() {
           ) : null}
 
           <div className="pj-handoff-note">
-            <span>{"推荐在「Agent 协同看板」通过原生 MCP 与外部 Agent 双向协同；纯文本复制适合尚未接入 MCP 的场景。"}</span>
+            <span>{"推荐在「Agent 互联看板」通过原生 MCP 与外部 Agent 双向同步；纯文本复制适合尚未接入 MCP 的场景。"}</span>
             <Button
               variant="ghost"
               size="compact"
@@ -237,7 +237,7 @@ export function AgentHandoffSheet() {
                 window.dispatchEvent(new Event("projects-open-board"));
               }}
             >
-              {"去协同看板"}
+              {"去互联看板"}
             </Button>
           </div>
 

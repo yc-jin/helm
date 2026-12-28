@@ -9,11 +9,11 @@ const STEPS: readonly ProductTourStep[] = [
   {
     id: "overview-board",
     chapter: "概览",
-    title: "用量与额度一屏掌握",
-    summary: "本机 AI 工具的消耗、剩余额度与恢复时间都在这里，数据全程留在本地。",
+    title: "额度与首页小组件",
+    summary: "各账号的剩余额度、恢复倒计时和今日消耗都在这里，所有数据留在本地。",
     tips: [
-      "卡片支持拖拽重排，也可点右上角「编辑」自由组合首页小组件",
-      "最右侧工具栏随时展开「概要」栏，不用离开当前页面即可核对明细",
+      "卡片可以拖着调顺序，点右上角「编辑」能增减或换一套首页小组件",
+      "最右侧工具栏随时展开「概要」，不用切页就能核对明细",
     ],
     selector: "[data-quota-toolbar], [data-widget-board]",
     placement: "bottom",
@@ -25,10 +25,10 @@ const STEPS: readonly ProductTourStep[] = [
   {
     id: "stats-center",
     chapter: "统计",
-    title: "Token、费用走势与请求日志",
-    summary: "按天、按模型、按工具追踪消耗变化，点任意日期柱条即可联动查看明细。",
+    title: "用量、费用与请求记录",
+    summary: "按天、模型和工具拆开看消耗变化，点任意一根柱条直接看当天明细。",
     tips: [
-      "顶部可切换「用量 / 费用 / 请求日志」，支持按时间范围与 Agent 筛选",
+      "顶部切换「用量 / 费用 / 请求日志」，可按时间范围或单个工具筛选",
     ],
     selector: "[data-stats-page] header, [data-stats-page]",
     placement: "bottom",
@@ -41,30 +41,30 @@ const STEPS: readonly ProductTourStep[] = [
   {
     id: "projects-workbench",
     chapter: "项目工作台",
-    title: "代码检查与过期产物瘦身",
-    summary: "在仓库工作台直接跑本机自检、发起 Agent 专项审查，或清理数 GB 的过期编译缓存。",
+    title: "工作树与全机空间清理",
+    summary: "查看本地项目的文档、Git 分支与工作树；「空间与产物」默认扫全机项目，按 7 天或 14 天一键预览清理冷构建缓存，绝不碰源码。",
     tips: [
-      "「代码检查」支持本机检查与 Agent 审查，随时可取消或查看详情",
-      "「空间与产物」自动扫描可清理的构建缓存，两步确认不误删源码",
+      "支持从「全部项目」一键切到单个项目，占用中的目录会自动锁定避让",
+      "检测到大量冷缓存或遗留临时编译目录时，会自动推到看板提醒你确认",
     ],
     selector: "[data-projects-rail], [data-projects-page]",
     placement: "right",
     prepare: () => {
       showView("projects");
-      projectNavigation.setTab("governance");
+      projectNavigation.setTab("storage");
       window.scrollTo({ top: 0 });
     },
   },
   {
     id: "projects-board",
-    chapter: "协同看板",
-    title: "与本机 Agent 实时协同",
-    summary: "连接本机 AI 工具后，工作中的新发现、计划、待办、共识风格与待你拍板的决定都会同步到这里。",
+    chapter: "互联看板",
+    title: "双通道 Agent 互联",
+    summary: "命令行与编辑器通道、实时动态、待确认提醒和手动通知都在这里；Helm 只做轻量协同与路径防误改护栏，不做 Agent 本体。",
     tips: [
-      "你可以直接在看板里拍板选择方案、勾选步骤，结果会立即回流给 Agent",
-      "点右上角「规范与风格」可阅读审查规范，或切换界面风格并随时还原原生",
+      "待确认提醒可直接行内改字再发，底部随时拉起手动通知（点外部即收起）",
+      "右侧「概要」可切看今日调用频次、项目联动和路径护栏规则",
     ],
-    selector: "[data-agent-board] .pj-mesh-pulse, [data-agent-board]",
+    selector: "[data-agent-comm-board], [data-board-stage]",
     placement: "bottom",
     prepare: () => {
       window.__helmPendingOpenBoard = true;
@@ -78,10 +78,10 @@ const STEPS: readonly ProductTourStep[] = [
   {
     id: "sessions-reader",
     chapter: "会话",
-    title: "跨工具全文检索与并排对比",
-    summary: "把所有 AI 编程工具的历史对话统一归档，随时按关键词或 Ctrl + K 快速直达。",
+    title: "历史会话检索与对照",
+    summary: "把本机各工具的对话汇总在一起，Ctrl + K 搜关键词直达，拖一下就能并排对照。",
     tips: [
-      "进入阅读页后，拖动标题或会话行即可并排开多栏对比",
+      "进入阅读页后，把另一条会话拖进窗口即可左右分栏对照",
     ],
     selector: "[data-sessions-page] header, [data-sessions-page], [data-reader]",
     placement: "bottom",
@@ -94,10 +94,10 @@ const STEPS: readonly ProductTourStep[] = [
   {
     id: "sources-settings",
     chapter: "管理与设置",
-    title: "扩展管理、定价与随时重温",
-    summary: "集中管理本机 Agent 的 Skills、MCP、Hooks 与指令文件，并在设置里校准模型定价与更新。",
+    title: "工具配置与随时重看",
+    summary: "集中管理各工具的 MCP、Hooks、Skills 和模型单价，这份导览随时可以在设置里再开。",
     tips: [
-      "今后随时可在「设置 → 常规」重新体验本导览或打开欢迎连接向导",
+      "在「设置 → 常规 → 快速开始」随时重走一遍导览或重新检测本机工具",
     ],
     selector: "[data-settings-page] header, [data-settings-page]",
     placement: "bottom",
@@ -132,7 +132,7 @@ export function HelmProductTour() {
   }, []);
 
   const finalAction = useMemo(() => ({
-    label: "连接额度账号",
+    label: "连接本机工具",
     onClick: () => {
       setOpen(false);
       showView("quota");

@@ -44,7 +44,6 @@ import {
   type SessionRow,
 } from "@ui/data";
 import { formatWorktreeGatePill } from "./governance-copy";
-import { PageAgentSurface } from "./page-agent-surface";
 import {
   buildGitCommitHandoff,
   buildGitConflictsHandoff,
@@ -1192,26 +1191,21 @@ export function GitTab({
                             </div>
 
                             <div className="flex shrink-0 items-center gap-1.5">
-                              {governance && wt.id === governance.worktreeId ? (
-                                governance.liveViolations.length > 0 ? (
+                              {governance && wt.id === governance.worktreeId && governance.liveViolations.length > 0 ? (
+                                onOpenBoard ? (
                                   <button
                                     type="button"
                                     className="pj-pill pj-pill-error shrink-0 cursor-pointer tabular-nums"
-                                    onClick={onOpenGovernance}
-                                    title="前往代码检查处理越界改动"
+                                    onClick={onOpenBoard}
+                                    title="前往互联看板查看路径护栏"
                                   >
                                     {`越界 ${governance.liveViolations.length}`}
                                   </button>
-                                ) : governance.latestRun && governance.latestRun.overallStatus !== "pass" ? (
-                                  <button
-                                    type="button"
-                                    className={`pj-pill ${statusPillClass(governance.latestRun.overallStatus)} shrink-0 cursor-pointer`}
-                                    onClick={onOpenGovernance}
-                                    title="前往代码检查查看详情"
-                                  >
-                                    {formatWorktreeGatePill(governance.latestRun)}
-                                  </button>
-                                ) : null
+                                ) : (
+                                  <span className="pj-pill pj-pill-error shrink-0 tabular-nums">
+                                    {`越界 ${governance.liveViolations.length}`}
+                                  </span>
+                                )
                               ) : null}
 
                               {wt.unmergedFiles.length ? (
@@ -1593,7 +1587,7 @@ export function GitTab({
                       action={
                         onOpenBoard ? (
                           <Button variant="ghost" size="compact" trailingIcon={IconArrowRight} onClick={onOpenBoard}>
-                            {"去协同看板编排多 Agent"}
+                            {"去互联看板查看 Agent 动态"}
                           </Button>
                         ) : undefined
                       }
@@ -1663,11 +1657,6 @@ export function GitTab({
           </div>
         ) : null}
       </Sheet>
-      <PageAgentSurface
-        page="projects.git"
-        projectId={project.id}
-        className="pj-page-surface-dock mx-3 mb-3 rounded-xl border border-border/50 bg-card px-4 py-3"
-      />
     </div>
   );
 }

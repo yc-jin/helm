@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 // pure; this store keeps the one parsed state for the window, writes it to local storage and tells
 // every reader (the sidebar, the title bar readout, settings) through widget-layout-change.
 export type WidgetType = "quota.windows" | "quota.wallets" | "quota.next" | "quota.upcoming" | "quota.status" |
-  "projects.board" | "projects.governance" | "projects.github" | "projects.storage" |
+  "projects.comm" | "projects.storage" |
   "perf.rate" |
   "cost.month" | "cost.daily" | "cost.where" | "cost.budgets" |
   "usage.today" | "usage.models" | "usage.heatmap" | "usage.week" | "usage.live" |

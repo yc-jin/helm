@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, animate, motion, useAnimationControls, useMotionValue } from "motion/react";
-import { instant, marquee, reducedFade, sidebarPopover, spring, taskStage } from "@ui/design/motion";
+import { instant, marquee, reducedFade, sidebarPopover, spring } from "@ui/design/motion";
 import { useKitMotion } from "./motion-mode";
 
 function MarqueeSlider({
@@ -181,7 +181,8 @@ export function DropdownPanel({
 }
 
 /** Spatial-continuity bottom dock morph (resting pill <-> expanded notice card) anchored at bottom center.
- *  Lives inside @ui/kit so pages remain 100% free of direct motion/react or inline transition rules. */
+ *  Uses critically damped Apple physical spring on container & surface, plus optional pointer-outside dismiss,
+ *  while keeping pages 100% free of direct motion/react or inline transition rules. */
 export function DockMorph({
   open,
   hidden = false,
@@ -191,6 +192,8 @@ export function DockMorph({
   expandedClassName,
   expandedRole = "region",
   expandedLabel,
+  onDismiss,
+  dismissDisabled = false,
 }: {
   open: boolean;
   hidden?: boolean;
@@ -200,39 +203,78 @@ export function DockMorph({
   expandedClassName?: string;
   expandedRole?: string;
   expandedLabel?: string;
+  onDismiss?: () => void;
+  dismissDisabled?: boolean;
 }) {
   const { full, fade } = useKitMotion();
-  const transition = full ? taskStage.panel : fade ? reducedFade : instant;
+  const shellRef = useRef<HTMLDivElement>(null);
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+
+  useEffect(() => {
+    if (!open || hidden || dismissDisabled || !dismissRef.current) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target) return;
+      if (shellRef.current?.contains(target)) return;
+      if (target.closest("[data-ui-portal], [role='dialog'], [role='menu'], [role='listbox']")) return;
+      dismissRef.current?.();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) {
+        dismissRef.current?.();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, hidden, dismissDisabled]);
+
+  const springTransition = full ? spring.moderate : fade ? reducedFade : instant;
+  const exitTransition = full ? spring.fast : fade ? reducedFade : instant;
+
   return (
-    <AnimatePresence mode="popLayout" initial={false}>
-      {hidden ? null : !open ? (
-        <motion.div
-          key="dock-pill"
-          initial={full ? { opacity: 0, y: 8, scale: 0.96 } : fade ? { opacity: 0 } : false}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={full ? { opacity: 0, y: 6, scale: 0.96 } : fade ? { opacity: 0 } : undefined}
-          transition={transition}
-          style={{ transformOrigin: "bottom center" }}
-          className={collapsedClassName}
-        >
-          {collapsed}
-        </motion.div>
-      ) : (
-        <motion.div
-          key="dock-card"
-          role={expandedRole}
-          aria-label={expandedLabel}
-          initial={full ? { opacity: 0, y: 14, scale: 0.97 } : fade ? { opacity: 0 } : false}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={full ? { opacity: 0, y: 10, scale: 0.97 } : fade ? { opacity: 0 } : undefined}
-          transition={transition}
-          style={{ transformOrigin: "bottom center" }}
-          className={expandedClassName}
-        >
-          {expanded}
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <motion.div
+      ref={shellRef}
+      layout={full ? "size" : false}
+      transition={springTransition}
+      className="flex w-full justify-center"
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        {hidden ? null : !open ? (
+          <motion.div
+            key="dock-pill"
+            layout={full ? "position" : false}
+            initial={full ? { opacity: 0, y: 10, scale: 0.92 } : fade ? { opacity: 0 } : false}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={full ? { opacity: 0, y: 6, scale: 0.92, transition: exitTransition } : fade ? { opacity: 0, transition: reducedFade } : undefined}
+            transition={springTransition}
+            style={{ transformOrigin: "bottom center" }}
+            className={collapsedClassName}
+          >
+            {collapsed}
+          </motion.div>
+        ) : (
+          <motion.div
+            key="dock-card"
+            layout={full ? "position" : false}
+            role={expandedRole}
+            aria-label={expandedLabel}
+            initial={full ? { opacity: 0, y: 16, scale: 0.94 } : fade ? { opacity: 0 } : false}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={full ? { opacity: 0, y: 12, scale: 0.94, transition: exitTransition } : fade ? { opacity: 0, transition: reducedFade } : undefined}
+            transition={springTransition}
+            style={{ transformOrigin: "bottom center" }}
+            className={expandedClassName}
+          >
+            {expanded}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 }
 

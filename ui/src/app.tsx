@@ -405,16 +405,11 @@ const SidebarAccountHub = memo(function SidebarAccountHub({
           ) : null}
           <button type="button" role="menuitem" className="sidebar-account-item" onClick={() => {
             setAccountMenuOpen(false);
-            if (bound) {
-              projectNavigation.setTab("github");
-              onNavigate("projects");
-            } else {
-              openAccountSettings();
-            }
+            openAccountSettings();
           }}>
             <span className="sidebar-account-icon" aria-hidden="true"><IconBrandGithub size={15} stroke={1.75} /></span>
-            <span className="sidebar-account-label">{bound ? "GitHub 仓库维护" : "连接 GitHub 账号"}</span>
-            {bound && githubState.repoCatalog ? <span className="sidebar-account-count">{githubState.repoCatalog.length + " 仓库"}</span> : null}
+            <span className="sidebar-account-label">{bound ? "GitHub 账号与同步" : "连接 GitHub 账号"}</span>
+            {bound && ghSync.enabled && ghSync.repository ? <span className="sidebar-account-count">已启用</span> : null}
           </button>
           <button type="button" role="menuitem" className="sidebar-account-item" onClick={() => {
             if (updateState.status === "downloaded") { setAccountMenuOpen(false); void updateActions.install(); }

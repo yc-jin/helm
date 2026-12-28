@@ -5,7 +5,6 @@ import {
   IconGitBranch,
   IconLock,
   IconRefresh,
-  IconRobot,
   IconTrash,
 } from "@tabler/icons-react";
 import {
@@ -43,8 +42,6 @@ import {
 } from "@ui/data";
 import { buildStorageIssueHandoff, type ProjectHandoffContext } from "./agent-handoff";
 import { AgentHandoffButton, AgentHandoffIconButton } from "./agent-handoff-ui";
-import { AgentSurfaceSlot, filterWorkspaceItems } from "./agent-surface-slot";
-import { notifyGlobalMeshSurfaceChanged } from "./page-agent-surface";
 
 type CategoryFilter = "all" | ArtifactCategory;
 type ScopeMode = "project" | "all";
@@ -119,11 +116,6 @@ export function StorageTab({
   onOpenWorktreeCleanup,
   meshSnapshot = null,
   onRefreshMesh,
-  onRequestAgentCleanup,
-  onOpenStylePanel,
-  onNavigatePage,
-  onRunGovernanceTier,
-  onOpenFile,
 }: {
   project: ProjectEntry | null;
   git?: GitState | null;
@@ -143,11 +135,6 @@ export function StorageTab({
   onOpenWorktreeCleanup?: (worktreeId: string) => void;
   meshSnapshot?: MeshSnapshot | null;
   onRefreshMesh?: () => Promise<void> | void;
-  onRequestAgentCleanup?: () => void;
-  onOpenStylePanel?: () => void;
-  onNavigatePage?: (page: string) => void;
-  onRunGovernanceTier?: (tier: "quick" | "pre_commit" | "full") => void;
-  onOpenFile?: (projectId: string, worktreeId: string | null, relPath: string, line?: number | null) => void;
 }) {
   const bridge = getProjectBridge();
   const storageSupported = Boolean(bridge?.storageInspect && bridge?.storageClean);
@@ -164,6 +151,7 @@ export function StorageTab({
   }, [storage, scope, project]);
 
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
+  const [staleDaysThreshold, setStaleDaysThreshold] = useState<7 | 14>(7);
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -255,7 +243,7 @@ export function StorageTab({
       } else {
         reclaimableBytes += art.sizeBytes;
         reclaimableCount += 1;
-        if (art.idleDays >= 7 && art.category !== "deps") {
+        if (art.idleDays >= staleDaysThreshold && art.category !== "deps") {
           staleBuildBytes += art.sizeBytes;
           staleBuildCount += 1;
         }
@@ -274,7 +262,7 @@ export function StorageTab({
       inUseBytes,
       inUseCount,
     };
-  }, [scopedArtifacts]);
+  }, [scopedArtifacts, staleDaysThreshold]);
 
   const compositionSegments = useMemo(() => {
     if (scopedStats.totalBytes <= 0) return [];
@@ -343,14 +331,14 @@ export function StorageTab({
     let bytes = 0;
     for (const group of visibleGroups) {
       for (const art of group.artifacts) {
-        if (!art.inUse && art.idleDays >= 7 && art.category !== "deps") {
+        if (!art.inUse && art.idleDays >= staleDaysThreshold && art.category !== "deps") {
           ids.push(art.id);
           bytes += art.sizeBytes;
         }
       }
     }
     return { ids, bytes };
-  }, [visibleGroups]);
+  }, [visibleGroups, staleDaysThreshold]);
   const staleVisibleIds = staleVisible.ids;
   const staleVisibleBytes = staleVisible.bytes;
 
@@ -385,12 +373,12 @@ export function StorageTab({
 
   const selectStaleBuilds = useCallback((openConfirm: boolean) => {
     if (staleVisibleIds.length === 0) {
-      toast.show("当前视图下没有 7 天未动且未占用的编译产物。");
+      toast.show(`当前视图下没有 ${staleDaysThreshold} 天未动且未占用的编译产物。`);
       return;
     }
     setSelectedIds(new Set(staleVisibleIds));
     if (openConfirm) setConfirmOpen(true);
-  }, [staleVisibleIds]);
+  }, [staleVisibleIds, staleDaysThreshold]);
 
   const selectGroupBuilds = useCallback((artifacts: ArtifactEntry[]) => {
     const candidates = artifacts.filter(a => !a.inUse && a.category !== "deps");
@@ -428,7 +416,7 @@ export function StorageTab({
       setSelectedIds(new Set());
       setLastClean(result);
       onCleaned(result);
-      notifyGlobalMeshSurfaceChanged("storage-clean");
+      window.dispatchEvent(new CustomEvent("helm-mesh-changed", { detail: { origin: "storage-clean" } }));
       if (result.skippedCount > 0 || result.failedCount > 0) {
         toast.show(
           `已清理 ${result.deletedCount} 项（释放 ${formatBytes(result.freedBytes)}），另有 ${result.skippedCount + result.failedCount} 项未清理`,
@@ -469,17 +457,16 @@ export function StorageTab({
           <header className="pj-storage-header">
             <h2 className="min-w-0 text-title font-semibold text-foreground">{"空间与产物"}</h2>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {onRequestAgentCleanup ? (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  leadingIcon={IconRobot}
-                  disabled={!project}
-                  onClick={onRequestAgentCleanup}
-                >
-                  {"Agent 体检"}
-                </Button>
-              ) : null}
+              <Segmented<"7" | "14">
+                size="compact"
+                value={String(staleDaysThreshold) as "7" | "14"}
+                onChange={next => setStaleDaysThreshold(next === "14" ? 14 : 7)}
+                aria-label="冷缓存天数阈值"
+                items={[
+                  { value: "7", label: "7 天未动" },
+                  { value: "14", label: "14 天未动" },
+                ]}
+              />
               <Button
                 variant="secondary"
                 size="compact"
@@ -503,7 +490,7 @@ export function StorageTab({
                 {hasSelection
                   ? `清理选中项 (${selectedEntries.length} · ${formatBytes(selectedBytes)})`
                   : canQuickPreviewStale
-                    ? `预览清理 7 天未动 · ${formatBytes(staleVisibleBytes)}`
+                    ? `预览清理 ${staleDaysThreshold} 天未动 · ${formatBytes(staleVisibleBytes)}`
                     : "清理选中项"}
               </Button>
             </div>
@@ -693,7 +680,7 @@ export function StorageTab({
                           data-tone={scopedStats.staleBuildBytes > 0 ? "warn" : "neutral"}
                           aria-hidden="true"
                         />
-                        <span className="truncate text-caption text-muted-foreground">{"7 天未动编译"}</span>
+                        <span className="truncate text-caption text-muted-foreground">{`${staleDaysThreshold} 天未动编译`}</span>
                       </div>
                       <div className="pj-storage-metric-val">
                         <span className="text-figure-sm font-semibold text-foreground tabular-nums">
@@ -824,7 +811,7 @@ export function StorageTab({
                         disabled={staleVisibleIds.length === 0}
                         onClick={() => selectStaleBuilds(false)}
                       >
-                        {"勾选 7 天未动"}
+                        {`勾选 ${staleDaysThreshold} 天未动`}
                       </Button>
                     )}
                   </div>
@@ -997,7 +984,7 @@ export function StorageTab({
                                               if (res.ok) {
                                                 toast.show("已移除该自定义空间规则");
                                                 onRefresh();
-                                                notifyGlobalMeshSurfaceChanged("storage-rule");
+                                                window.dispatchEvent(new CustomEvent("helm-mesh-changed", { detail: { origin: "storage-rule" } }));
                                               } else {
                                                 toast.show("移除规则失败，请重试", { tone: "warn" });
                                               }
@@ -1029,7 +1016,7 @@ export function StorageTab({
                                               if (res.ok) {
                                                 toast.show("已忽略该 Agent 空间发现");
                                                 onRefresh();
-                                                notifyGlobalMeshSurfaceChanged("storage-finding");
+                                                window.dispatchEvent(new CustomEvent("helm-mesh-changed", { detail: { origin: "storage-finding" } }));
                                               } else {
                                                 toast.show("忽略该发现失败，请重试", { tone: "warn" });
                                               }
@@ -1214,31 +1201,6 @@ export function StorageTab({
               />
             </section>
           ) : null}
-
-          {(() => {
-            const scopedPid = scope === "project" ? (project?.id ?? null) : null;
-            const storageItems = filterWorkspaceItems(meshSnapshot?.workspaceItems ?? [], {
-              page: "projects.storage",
-              projectId: scopedPid,
-              showClosed: false,
-            });
-            if (storageItems.length === 0 || !onRefreshMesh) return null;
-            return (
-              <section className="pj-storage-panel p-5" aria-label="Agent 空间建议与自定义模块">
-                <AgentSurfaceSlot
-                  page="projects.storage"
-                  items={meshSnapshot?.workspaceItems ?? []}
-                  projectId={scopedPid}
-                  sectionTitle="Agent 空间洞察与建议"
-                  onChanged={onRefreshMesh}
-                  onOpenFile={onOpenFile}
-                  onNavigatePage={onNavigatePage}
-                  onRunGovernanceTier={onRunGovernanceTier}
-                  onOpenStylePanel={onOpenStylePanel}
-                />
-              </section>
-            );
-          })()}
         </div>
       </div>
 

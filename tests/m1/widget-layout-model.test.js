@@ -85,10 +85,10 @@ test('layouts: copy on add, rename, keep the last one, cap the count, reset keep
   assert.deepEqual(types(state), ['quota.windows', 'usage.today', 'cost.daily', 'usage.week']);
 });
 
-test('catalog covers all 23 widget types and 4 presets apply cleanly without mutating input', () => {
+test('catalog covers all 21 widget types and 4 presets apply cleanly without mutating input', () => {
   const allTypes = Object.keys(m.TYPES);
-  assert.equal(allTypes.length, 23);
-  for (const type of ['projects.board', 'projects.governance', 'projects.github', 'projects.storage', 'perf.rate', 'usage.models', 'quota.wallets', 'cost.budgets', 'agents.health']) {
+  assert.equal(allTypes.length, 21);
+  for (const type of ['projects.comm', 'projects.storage', 'perf.rate', 'usage.models', 'quota.wallets', 'cost.budgets', 'agents.health']) {
     assert.ok(allTypes.includes(type), `missing new widget type ${type}`);
   }
   assert.equal(m.PRESETS.length, 4);
@@ -99,7 +99,7 @@ test('catalog covers all 23 widget types and 4 presets apply cleanly without mut
     assert.deepEqual(types(next), preset.widgets.map(([type]) => type));
   }
   assert.equal(m.applyPreset(start, 'unknown-preset'), start);
-  for (const nonAgentType of ['projects.board', 'projects.governance', 'projects.github', 'projects.storage', 'cost.budgets']) {
+  for (const nonAgentType of ['projects.comm', 'projects.storage', 'cost.budgets']) {
     assert.equal(m.TYPES[nonAgentType].agentScope, false, `${nonAgentType} must declare agentScope: false`);
     let scoped = m.add(m.defaults(), nonAgentType);
     const addedKey = m.activeLayout(scoped).widgets.at(-1).key;

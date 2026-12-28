@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { IconPlus, IconSettings, IconX } from "@tabler/icons-react";
 import { AgentMark, Button, Segmented, Select, Sheet, Sortable, Switch, WidgetAddSlot, WidgetGrip, WidgetPlace, WidgetTool, WidgetTools } from "@ui/kit";
-import { getGlobals, showView } from "@ui/data";
+import { getGlobals, projectNavigation, showView } from "@ui/data";
 import { changeWidgets, useWidgetState, widgetModel, type WidgetBackground, type WidgetColor, type WidgetConfig, type WidgetSize, type WidgetType } from "@ui/data/widgets";
 import { useWidgetQuota } from "@ui/data/widget-data";
 import { WIDGETS } from "./registry";
@@ -83,6 +83,19 @@ function Gallery({ open, onClose }: { open: boolean; onClose: () => void }) {
 // A widget opens the page it summarizes; the quota widgets, already on 概览, bring the Agent cards into view.
 const PAGE_OF: Record<string, string> = { cost: "cost", usage: "usage", perf: "usage", projects: "projects", sessions: "sessions", agents: "sources" };
 function openFor(type: WidgetType) {
+  if (type === "projects.comm") {
+    window.__helmPendingOpenBoard = true;
+    showView("projects");
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("projects-open-board"));
+    });
+    return;
+  }
+  if (type === "projects.storage") {
+    projectNavigation.setTab("storage");
+    showView("projects");
+    return;
+  }
   const page = PAGE_OF[widgetModel().TYPES[type].category];
   if (page) showView(page as Parameters<typeof showView>[0]);
   else document.getElementById("quotaCards")?.scrollIntoView({ block: "start", behavior: document.body.dataset.motion === "full" ? "smooth" : "auto" });

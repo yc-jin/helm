@@ -586,7 +586,7 @@ export function getDemoProjectBridge(): ProjectBridge | null {
 
   const docsContentByProject: Record<string, Record<string, string>> = {
     "demo-proj-helm": {
-      "README.md": "# Helm\n\n本地优先的 AI 编程 Agent 用量统计、额度看板与项目工作台。\n\n## 核心能力\n- **多 Agent 统计**：自动聚合 Codex、Claude Code、Antigravity、Cursor、DeepSeek 等本机日志。\n- **实时额度追踪**：同屏查看各账号剩余额度与恢复倒计时。\n- **项目工作台**：统一管理 Git 工作树、代码检查与构建产物清理。\n",
+      "README.md": "# Helm\n\n本地优先的 AI 编程 Agent 用量统计、额度看板与项目工作台。\n\n## 核心能力\n- **多 Agent 统计**：自动聚合 Codex、Claude Code、Antigravity、Cursor、DeepSeek 等本机日志。\n- **实时额度追踪**：同屏查看各账号剩余额度与恢复倒计时。\n- **项目工作台**：统一管理 Git 工作树、路径防误改护栏与全机冷缓存清理。\n",
       "AGENTS.md": "# 项目协作规范（示例）\n\n- 只做目标需要的改动，保持界面克制与一致。\n- 交付前运行类型检查与单元测试。\n",
       "REVIEW.md": "# 代码评审标准（示例）\n\n1. 不引入未核实的兼容层或冗余开关。\n2. 保持前后端契约一致，禁止把未报告字段伪造为 0。\n",
     },
@@ -712,22 +712,20 @@ export function getDemoProjectBridge(): ProjectBridge | null {
       delivery: "inbox",
       status: "delivered",
       title: "巡检与空间发现同步",
-      body: "巡检未发现逻辑错误（14 项脚本测试因本机策略跳过）。同步写入 1 条新检查建议和 248 MB 可清理缓存到工作台，等你确认。",
+      body: "已完成工作区路径护栏核验（0 处越界），并扫描到 248 MB 超 7 天未动冷缓存，等你确认清理。",
       callCount: 2,
       durationMs: 14,
       links: [
-        { label: "去批准", target: "governance", detail: "前端首屏包体预算", tone: "accent" },
         { label: "去清理", target: "storage", detail: "artifacts/stale-snapshots · 248 MB", tone: "accent" },
       ],
       wireDetail: {
         source: "codex",
-        syncedTo: ["checks", "storage"],
+        tools: ["helm_guard", "helm_query"],
         finding: "artifacts/stale-snapshots (248 MB)",
-        ruleProposal: "前端首屏包体预算",
         requiresApproval: true,
         durationMs: 14,
       },
-      contextTags: ["代码检查", "空间发现"],
+      contextTags: ["空间发现", "路径护栏"],
       ackedAt: null,
     },
     {
@@ -741,12 +739,12 @@ export function getDemoProjectBridge(): ProjectBridge | null {
       delivery: "inbox",
       status: "delivered",
       title: "读取信息",
-      body: "Codex 读取了项目状态、检查规则与空间清单",
-      callCount: 3,
+      body: "Codex 单次拉取了全景脉搏、路径护栏与空间占用",
+      callCount: 1,
       durationMs: 12,
       links: [],
       wireDetail: {
-        tools: ["helm_get_project_context", "helm_check_rule_list", "helm_storage_rule_list"],
+        tools: ["helm_pulse"],
         project: "helm",
         durationMs: 12,
       },
@@ -763,15 +761,15 @@ export function getDemoProjectBridge(): ProjectBridge | null {
       kind: "sync_write",
       delivery: "inbox",
       status: "delivered",
-      title: "更新界面视觉共识",
-      body: "已将最新的无框悬浮卡片与全量 Kit 组件规范同步到项目共识和错题本。",
-      callCount: 2,
+      title: "跨项目空间与护栏同步",
+      body: "已核验本机 2 个仓库路径护栏无越界，并将 7 天未动冷缓存摘要回传看板。",
+      callCount: 1,
       durationMs: 16,
       links: [
-        { label: "查看检查", target: "governance", detail: "样式守卫 30/30 通过", tone: "ok" },
+        { label: "去清理", target: "storage", detail: "target · 412 MB", tone: "accent" },
       ],
-      wireDetail: { source: "antigravity", syncedTo: ["workspace", "lessons"], durationMs: 16 },
-      contextTags: ["错题本"],
+      wireDetail: { source: "antigravity", tools: ["helm_pulse", "helm_comm"], durationMs: 16 },
+      contextTags: ["空间发现"],
       ackedAt: null,
     },
   ];
@@ -788,7 +786,7 @@ export function getDemoProjectBridge(): ProjectBridge | null {
       title: "待确认通知 · 工作区 3 处改动",
       body: "已整理本次 3 处改动清单，请求只读复核 1024px 窄屏与深浅色排版，不修改代码。",
       suggestedDelivery: "inbox",
-      contextTags: ["代码检查", "空间发现", "错题本"],
+      contextTags: ["空间发现", "路径护栏", "工作区"],
       sourceReason: "工作区 3 处改动",
       dismissed: false,
       sentEventId: null,
@@ -859,10 +857,8 @@ export function getDemoProjectBridge(): ProjectBridge | null {
   }
 
   const demoBuiltinSkills: BuiltinSkillSummary[] = [
-    { id: "helm-workspace", title: "Helm 工作台与治理协作", summary: "用 helm CLI 或 MCP 查契约、发计划/待拍板决策、跑检查并记错题本。", mcpUri: "helm://skills/helm-workspace", sha256: "demo-sha-1" },
-    { id: "helm-view-builder", title: "Helm 自定义工作面构建器", summary: "把需求转为合法声明式 CustomViewSpec 与可选风格提案并热刷新呈现。", mcpUri: "helm://skills/helm-view-builder", sha256: "demo-sha-2" },
-    { id: "helm-handoff", title: "Helm 上下文健康检查与无损交接", summary: "上下文偏高或换工具前查健康度并生成高信噪比交接包。", mcpUri: "helm://skills/helm-handoff", sha256: "demo-sha-3" },
-    { id: "helm-alchemy", title: "Helm 经验炼丹与复盘提炼", summary: "从历史会话与审查账本提炼项目错题本、剧本或自定义工作面。", mcpUri: "helm://skills/helm-alchemy", sha256: "demo-sha-4" },
+    { id: "helm-workspace", title: "Helm 极简 4 工具互联与路径护栏", summary: "用 4 个高密 MCP 工具或 helm --cli 单次查全盘状态、校验路径红线并处理未读提醒。", mcpUri: "helm://skills/helm-workspace", sha256: "demo-sha-1" },
+    { id: "helm-handoff", title: "Helm 跨工具历史检索与无损交接", summary: "跨工具检索历史会话并生成精简脱敏交接包。", mcpUri: "helm://skills/helm-handoff", sha256: "demo-sha-2" },
   ];
 
   let demoSkillTargets: SkillSyncTarget[] = [
@@ -873,15 +869,13 @@ export function getDemoProjectBridge(): ProjectBridge | null {
       skillsDir: "~/.agents/skills",
       detected: true,
       sharedNamespace: true,
-      syncedCount: 2,
+      syncedCount: 1,
       outdatedCount: 0,
-      missingCount: 2,
+      missingCount: 1,
       modifiedCount: 0,
       skills: [
-        { id: "helm-workspace", title: "Helm 工作台与治理协作", status: "synced", path: "~/.agents/skills/helm-workspace/SKILL.md" },
-        { id: "helm-view-builder", title: "Helm 自定义工作面构建器", status: "synced", path: "~/.agents/skills/helm-view-builder/SKILL.md" },
-        { id: "helm-handoff", title: "Helm 上下文健康检查与无损交接", status: "missing", path: "~/.agents/skills/helm-handoff/SKILL.md" },
-        { id: "helm-alchemy", title: "Helm 经验炼丹与复盘提炼", status: "missing", path: "~/.agents/skills/helm-alchemy/SKILL.md" },
+        { id: "helm-workspace", title: "Helm 极简 4 工具互联与路径护栏", status: "synced", path: "~/.agents/skills/helm-workspace/SKILL.md" },
+        { id: "helm-handoff", title: "Helm 跨工具历史检索与无损交接", status: "missing", path: "~/.agents/skills/helm-handoff/SKILL.md" },
       ],
     },
     {

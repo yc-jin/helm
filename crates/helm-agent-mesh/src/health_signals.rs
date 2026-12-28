@@ -383,7 +383,7 @@ pub fn format_hook_alert_banner(data_root: &Path, project_id: Option<&str>) -> O
     }
     let headlines: Vec<String> = high.iter().map(|s| s.title.clone()).collect();
     Some(format!(
-        "[Helm 热自检] 发现 {} 项未读预警：{}。建议先提醒用户并调用 helm_signals_list 查看现场（切勿未经确认修改代码或配置）。",
+        "[Helm 热自检] 发现 {} 项未读预警：{}。建议先提醒用户并调用 helm_pulse(scopes:[\"signals\"]) 查看现场（切勿未经确认修改代码或配置）。",
         summary.unread_count,
         headlines.join("；")
     ))

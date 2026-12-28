@@ -9,11 +9,9 @@ import {
   IconFolder,
   IconGitBranch,
   IconGitFork,
-  IconGitMerge,
   IconPlus,
   IconRefresh,
   IconRobot,
-  IconShieldCheck,
   IconTrash,
 } from "@tabler/icons-react";
 import {
@@ -54,34 +52,22 @@ import {
   useViewActive,
   type ActionBoardSnapshot,
   type DerivedWorktreeSeat,
-  type GateTier,
   type GitState,
   type GovernanceProgressEvent,
   type MeshSnapshot,
-  type PlaybookEntry,
   type ProjectCollaborationState,
   type ProjectGovernanceState,
   type ProjectOverview,
   type ProjectTab,
-  type ReviewProfile,
-  type ReviewSession,
   type StorageScanResult,
-  type StyleProfile,
 } from "@ui/data";
-import { useGithub } from "@ui/data/github-host";
 import { OverviewTab } from "./overview-tab";
 import { GitTab, type GitSubView } from "./git-tab";
-import { GithubTab } from "./github-tab";
-import { summarizeGovernanceState, type GovernanceTone } from "./governance-copy";
-import { GovernanceTab } from "./governance-tab";
+import { type GovernanceTone } from "./governance-copy";
 import { SessionsBudgetTab } from "./sessions-budget-tab";
 import { StorageTab } from "./storage-tab";
 import { AgentBoard } from "./agent-board";
 import { McpConnectSheet } from "./mcp-connect-sheet";
-import { PlaybookLibrarySheet } from "./playbook-library-sheet";
-import { ReviewDrawer } from "./review-drawer";
-import { UnconnectedAgentPrompt } from "./agent-review-section";
-import { copyPlainText } from "./governance-panels";
 import { TimelineSheet, type TimelineSheetTarget } from "./timeline-sheet";
 import {
   aggregateWorktreeConflicts,
@@ -105,8 +91,6 @@ const PROJECT_CACHE_MAX = 3;
 
 const MemoOverviewTab = memo(OverviewTab);
 const MemoGitTab = memo(GitTab);
-const MemoGithubTab = memo(GithubTab);
-const MemoGovernanceTab = memo(GovernanceTab);
 const MemoSessionsBudgetTab = memo(SessionsBudgetTab);
 const MemoStorageTab = memo(StorageTab);
 const MemoAgentBoard = memo(AgentBoard);
@@ -193,14 +177,13 @@ let savedProjectsUi: {
   worktreeId: null,
   branchFilter: null,
   gitQuery: "",
-  storageScope: "project",
+  storageScope: "all",
 };
 
 export function ProjectsPage() {
   const active = useViewActive("projects");
   const bridge = getProjectBridge();
   const sel = useProjectSelection();
-  const { state: ghAccount } = useGithub();
   const sessionsHost = useSessionsHost(active);
   const allSessions = (sessionsHost.get().all ?? sessionsHost.get().list)?.sessions ?? [];
 
@@ -245,9 +228,6 @@ export function ProjectsPage() {
   const [meshSnapshot, setMeshSnapshot] = useState<MeshSnapshot | null>(null);
   const [meshLoading, setMeshLoading] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
-  const [libraryState, setLibraryState] = useState<{ open: boolean; tab: "playbooks" | "visual" | "style" }>({ open: false, tab: "playbooks" });
-  const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
-  const [unconnectedPrompt, setUnconnectedPrompt] = useState<{ title: string; manualCopy: () => Promise<void> } | null>(null);
   const lastMeshRevisionRef = useRef<string | null>(null);
   const [collaboration, setCollaboration] = useState<ProjectCollaborationState | null>(() => (initialProjectId ? moduleCollabCache.get(initialProjectId) ?? null : null));
   const [timelineTarget, setTimelineTarget] = useState<TimelineSheetTarget | null>(null);
@@ -548,7 +528,7 @@ export function ProjectsPage() {
   // Load mesh snapshot whenever viewing Board, Code Checks, or Storage so Agent reviews,
   // orphan caches, custom surfaces, and style profiles stay synchronized everywhere.
   const meshSurfaceActive =
-    active && (viewMode === "board" || sel.tab === "governance" || sel.tab === "storage");
+    active && (viewMode === "board" || sel.tab === "storage");
 
   useEffect(() => {
     if (!meshSurfaceActive) return;
@@ -703,61 +683,7 @@ export function ProjectsPage() {
     }
   }, [bridge]);
 
-  const handleRunGovernance = useCallback(async (tier: GateTier) => {
-    if (!bridge?.governanceRun || !selectedProjectId) return;
-    const targetProjectId = selectedProjectId;
-    const targetWtId = activeWorktreeIdRef.current;
-    const runSeq = ++govRunSeqRef.current;
-    govRunScopeRef.current = { projectId: targetProjectId, worktreeId: targetWtId };
-    setGovernanceProgress([]);
-    setGovernanceRunning(true);
-    try {
-      const reply = await bridge.governanceRun(targetProjectId, { worktreeId: targetWtId, tier });
-      const stillCurrent =
-        govRunSeqRef.current === runSeq &&
-        prevProjectIdRef.current === targetProjectId &&
-        activeWorktreeIdRef.current === targetWtId;
-      if (!stillCurrent) return;
-      govRunScopeRef.current = null;
-      setGovernanceRunning(false);
-      setGovernanceProgress([]);
-      if (!reply.ok) {
-        if (reply.error !== "GOVERNANCE_CANCELED") {
-          toast.show(governanceErrorMessage(reply.error), { tone: "warn" });
-        }
-        void loadGovernance(targetProjectId, targetWtId);
-        return;
-      }
-      setGovernance(reply.state);
-      void loadCollaboration(targetProjectId);
-      const nextSummary = summarizeGovernanceState(reply.state, false);
-      toast.show(nextSummary.headline, {
-        tone: reply.run.overallStatus === "fail" || reply.run.overallStatus === "blocked" ? "warn" : undefined,
-      });
-    } catch (err) {
-      if (
-        govRunSeqRef.current === runSeq &&
-        prevProjectIdRef.current === targetProjectId &&
-        activeWorktreeIdRef.current === targetWtId
-      ) {
-        govRunScopeRef.current = null;
-        setGovernanceRunning(false);
-        setGovernanceProgress([]);
-        toast.show(governanceErrorMessage(err instanceof Error ? err.message : null), { tone: "warn" });
-      }
-    }
-  }, [bridge, selectedProjectId, loadGovernance, loadCollaboration]);
-
-  const handleCancelGovernance = useCallback(async () => {
-    if (!bridge?.governanceCancel || !selectedProjectId) return;
-    govRunSeqRef.current += 1;
-    govRunScopeRef.current = null;
-    setGovernanceRunning(false);
-    setGovernanceProgress([]);
-    await bridge.governanceCancel(selectedProjectId, activeWorktreeIdRef.current);
-  }, [bridge, selectedProjectId]);
-
-  // Stream live per-check progress & guaranteed done notification from Rust governance_host.
+  // Stream live governance state refreshes from Rust governance_host.
   useEffect(() => {
     if (!bridge) return;
     const stopProgress = bridge.onGovernanceProgress?.(ev => {
@@ -1359,75 +1285,9 @@ export function ProjectsPage() {
     : undefined;
   const gitRailTone: GovernanceTone | undefined = totalConflictAlerts > 0 ? "error" : undefined;
 
-  const githubPrAlertCount = useMemo(
-    () =>
-      (collaboration?.seats ?? []).reduce(
-        (sum, s) => sum + (s.ciFailedCount > 0 || s.unresolvedReviewCount > 0 ? 1 : 0),
-        0,
-      ),
-    [collaboration],
-  );
-
-  const openGovernanceView = useCallback(() => {
-    toast.dismiss();
-    projectNavigation.setTab("governance");
-  }, []);
-
-  const openGovernanceDoc = useCallback((relPath: string) => {
-    if (!selectedProjectId) return;
-    void loadOverviewOnly(selectedProjectId, true);
-    projectNavigation.setTab("overview");
-    setFocusDocSignal(prev => ({ projectId: selectedProjectId, path: relPath, seq: (prev?.seq ?? 0) + 1 }));
-  }, [selectedProjectId, loadOverviewOnly]);
-
   const clearFocusDocSignal = useCallback(() => {
     setFocusDocSignal(null);
   }, []);
-
-  const openGovernanceFile = useCallback(async (appId: string, relPath: string, line?: number | null) => {
-    if (!selectedProjectId) return;
-    if (!bridge?.openWith) {
-      if (appId === "explorer") void bridge?.openFolder(selectedProjectId, activeWorktreeIdRef.current);
-      else toast.show("请在桌面端中使用本机编辑器打开方式", { tone: "warn" });
-      return;
-    }
-    const reply = await bridge.openWith(selectedProjectId, appId, {
-      relPath,
-      worktreeId: activeWorktreeIdRef.current,
-      line: line ?? null,
-    });
-    if (!reply.ok) {
-      toast.show(projectErrorMessage(reply.error, "无法使用该方式打开文件"), { tone: "warn" });
-    }
-  }, [bridge, selectedProjectId]);
-
-  const openMeshFile = useCallback(async (
-    projectId: string,
-    wtId: string | null,
-    appId: string,
-    relPath: string,
-    line?: number | null,
-  ) => {
-    if (!projectId) return;
-    if (!bridge?.openWith) {
-      if (appId === "explorer") void bridge?.openFolder(projectId, wtId);
-      else toast.show("请在桌面端中使用本机编辑器打开方式", { tone: "warn" });
-      return;
-    }
-    const reply = await bridge.openWith(projectId, appId, {
-      relPath,
-      worktreeId: wtId,
-      line: line ?? null,
-    });
-    if (!reply.ok) {
-      toast.show(projectErrorMessage(reply.error, "无法使用该方式打开文件"), { tone: "warn" });
-    }
-  }, [bridge]);
-
-  const govSummary = useMemo(
-    () => summarizeGovernanceState(governance, governanceRunning),
-    [governance, governanceRunning],
-  );
 
   const navItems: {
     key: string;
@@ -1461,19 +1321,6 @@ export function ProjectsPage() {
         projectNavigation.setTab("git");
       },
     },
-    ...(bridge?.governanceState
-      ? [
-          {
-            key: "governance",
-            label: "代码检查",
-            selected: sel.tab === "governance",
-            icon: IconShieldCheck,
-            tail: govSummary.railTail || undefined,
-            tailTone: govSummary.railTone,
-            onClick: openGovernanceView,
-          },
-        ]
-      : []),
     {
       key: "storage",
       label: "空间与产物",
@@ -1484,22 +1331,6 @@ export function ProjectsPage() {
         toast.dismiss();
         setStorageFocusWorktreeId(null);
         projectNavigation.setTab("storage");
-      },
-    },
-    {
-      key: "github",
-      label: "GitHub",
-      selected: sel.tab === "github",
-      icon: IconGitMerge,
-      tail: githubPrAlertCount > 0
-        ? `${githubPrAlertCount} 待办`
-        : ghAccount.connection.status === "connected" && ghAccount.repoCatalog
-          ? String(ghAccount.repoCatalog.length)
-          : undefined,
-      tailTone: githubPrAlertCount > 0 ? "error" : undefined,
-      onClick: () => {
-        toast.dismiss();
-        projectNavigation.setTab("github");
       },
     },
     {
@@ -1726,7 +1557,7 @@ export function ProjectsPage() {
     return items;
   }, [selectedProject, activeWorktree, fetching, bridge]);
 
-  const hasPagePrimary = viewMode === "workbench" && (sel.tab === "governance" || sel.tab === "storage");
+  const hasPagePrimary = viewMode === "workbench" && sel.tab === "storage";
   const boardScopeLabel = boardScopeProjectId
     ? (sel.projects.find(p => p.id === boardScopeProjectId)?.name ?? "当前项目")
     : `全部项目 (${sel.projects.length})`;
@@ -1741,19 +1572,6 @@ export function ProjectsPage() {
       a.health !== "stale_path" &&
       a.health !== "shadow_config",
   ).length;
-  const effectiveStyleProfile: StyleProfile | null = useMemo(() => {
-    const cfg = meshSnapshot?.styleConfig;
-    if (!cfg) return null;
-    const scopePid = viewMode === "board" ? boardScopeProjectId : selectedProject?.id ?? null;
-    if (scopePid && cfg.projects?.[scopePid]) return cfg.projects[scopePid];
-    return cfg.global ?? null;
-  }, [meshSnapshot?.styleConfig, viewMode, boardScopeProjectId, selectedProject?.id]);
-
-  const selectedReviewSession: ReviewSession | null = useMemo(
-    () => (meshSnapshot?.sessions ?? []).find(s => s.sessionId === selectedReviewId) ?? null,
-    [meshSnapshot?.sessions, selectedReviewId],
-  );
-
   const refreshActiveMesh = useCallback(async () => {
     const scopeId = viewMode === "board" ? boardScopeProjectId : null;
     const focusId = viewMode === "board" ? boardScopeProjectId : selectedProjectId;
@@ -1764,93 +1582,10 @@ export function ProjectsPage() {
     window.dispatchEvent(new CustomEvent("helm-mesh-changed", { detail: { origin: "projects-refresh" } }));
   }, [viewMode, boardScopeProjectId, selectedProjectId, loadMesh, loadBoard]);
 
-  const executeOpenReview = useCallback(
-    async (profile: ReviewProfile, playbook?: PlaybookEntry, overrideProjectId?: string | null) => {
-      const targetProj =
-        (overrideProjectId ? sel.projects.find(p => p.id === overrideProjectId) : null) ??
-        selectedProject ??
-        sel.projects[0] ??
-        null;
-      if (!targetProj || !bridge?.meshOpenReview) {
-        toast.show("请先选择一个本地项目", { tone: "warn" });
-        return;
-      }
-      const res = await bridge.meshOpenReview(targetProj.id, {
-        worktreeId: overrideProjectId && overrideProjectId !== selectedProject?.id ? null : activeWorktreeIdRef.current,
-        profile,
-        playbookId: playbook?.id ?? null,
-        title: playbook?.title ?? null,
-      });
-      if (!res.ok) {
-        toast.show("创建审查单失败，请重试", { tone: "warn" });
-        return;
-      }
-      await copyPlainText(
-        res.directive.shortPrompt,
-        `已生成「${res.session.title}」并复制交接指令，粘贴给外部 Agent 即可开始`,
-      );
-      setViewMode("workbench");
-      projectNavigation.focusProject({ projectId: targetProj.id, tab: "governance" });
-      await refreshActiveMesh();
-    },
-    [selectedProject, sel.projects, bridge, refreshActiveMesh],
-  );
-
-  const requestAgentReview = useCallback(
-    (profile: ReviewProfile, playbook?: PlaybookEntry, overrideProjectId?: string | null) => {
-      const label =
-        playbook?.title ??
-        (profile === "frontend"
-          ? "前端界面与动效审查"
-          : profile === "backend"
-            ? "后端与接口审查"
-            : profile === "release"
-              ? "发版全量终审"
-              : "当前改动快速审查");
-      if (connectedAgentCount === 0) {
-        setUnconnectedPrompt({
-          title: label,
-          manualCopy: () => executeOpenReview(profile, playbook, overrideProjectId),
-        });
-        return;
-      }
-      void executeOpenReview(profile, playbook, overrideProjectId);
-    },
-    [connectedAgentCount, executeOpenReview],
-  );
-
-  const executeCopyCleanup = useCallback(async () => {
-    const targetProj = selectedProject ?? sel.projects[0] ?? null;
-    if (!targetProj || !bridge?.meshCleanupDirective) return;
-    const res = await bridge.meshCleanupDirective(targetProj.id);
-    if (res.ok) {
-      await copyPlainText(res.directive.shortPrompt, "已复制空间体检指令（两步确认，不删源码）");
-    }
-  }, [selectedProject, sel.projects, bridge]);
-
-  const requestAgentCleanup = useCallback(() => {
-    if (connectedAgentCount === 0) {
-      setUnconnectedPrompt({
-        title: "Agent 空间体检",
-        manualCopy: executeCopyCleanup,
-      });
-      return;
-    }
-    void executeCopyCleanup();
-  }, [connectedAgentCount, executeCopyCleanup]);
-
   const handleNavigateSurfacePage = useCallback((target: string) => {
     switch (target) {
-      case "projects.compare":
-        setViewMode("board");
-        setOpenCompareSeq(n => n + 1);
-        return;
       case "projects.board":
         setViewMode("board");
-        return;
-      case "projects.governance":
-        setViewMode("workbench");
-        projectNavigation.setTab("governance");
         return;
       case "projects.storage":
         setViewMode("workbench");
@@ -1864,15 +1599,12 @@ export function ProjectsPage() {
         setViewMode("workbench");
         projectNavigation.setTab("git");
         return;
-      case "projects.github":
-        setViewMode("workbench");
-        projectNavigation.setTab("github");
-        return;
       case "projects.budget":
         setViewMode("workbench");
         projectNavigation.setTab("sessions");
         return;
       case "overview":
+      case "quota":
         showView("quota");
         return;
       case "stats":
@@ -1892,21 +1624,7 @@ export function ProjectsPage() {
     }
   }, []);
 
-  const handleSurfaceRunGovernance = useCallback(
-    (tier: GateTier) => {
-      setViewMode("workbench");
-      projectNavigation.setTab("governance");
-      void handleRunGovernance(tier);
-    },
-    [handleRunGovernance],
-  );
-
   return (
-      <StyleProfileProvider
-        profile={effectiveStyleProfile}
-        globalProfile={meshSnapshot?.styleConfig?.global}
-        className="h-full min-h-0"
-      >
       <div ref={workbenchRef} className="pj-workbench" data-projects-page data-view-mode={viewMode}>
         <header className="pj-topbar" aria-label="项目工作台工具栏" data-unified-topbar>
           <div className="pj-topbar-l">
@@ -2093,7 +1811,7 @@ export function ProjectsPage() {
                   <SearchField
                     value={boardQuery}
                     onChange={setBoardQuery}
-                    placeholder="搜索通道、记录或工作面…"
+                    placeholder="搜索通道或同步记录…"
                     variant="filled"
                     aria-label="搜索 Agent 互联看板"
                   />
@@ -2211,7 +1929,7 @@ export function ProjectsPage() {
             <span className="shrink-0" data-topbar-refresh>
               <IconButton
                 icon={IconRefresh}
-                label={viewMode === "board" ? "刷新协同看板" : "刷新当前项目"}
+                label={viewMode === "board" ? "刷新互联看板" : "刷新当前项目"}
                 size="compact"
                 loading={
                   viewMode === "board"
@@ -2219,7 +1937,6 @@ export function ProjectsPage() {
                     : sel.loading
                       || (sel.tab === "overview" && overviewLoading)
                       || (sel.tab === "git" && gitLoading)
-                      || (sel.tab === "governance" && governanceLoading)
                       || (sel.tab === "storage" && storageLoading)
                 }
                 onClick={() => {
@@ -2235,19 +1952,13 @@ export function ProjectsPage() {
                       tasks.push(loadOverviewOnly(selectedProject.id, true));
                     } else if (sel.tab === "git") {
                       tasks.push(loadGitOnly(selectedProject.id, undefined, true), loadCollaboration(selectedProject.id));
-                    } else if (sel.tab === "governance") {
-                      tasks.push(loadGovernance(selectedProject.id, activeWorktreeIdRef.current), loadCollaboration(selectedProject.id));
                     } else if (sel.tab === "storage") {
                       tasks.push(loadStorage({ projectId: selectedProject.id, scope: storageScope, force: true }));
-                    } else if (sel.tab === "github") {
-                      window.dispatchEvent(new Event("projects-github-refresh-request"));
                     } else {
                       tasks.push(loadGitOnly(selectedProject.id, undefined, true), loadCollaboration(selectedProject.id));
                     }
                   } else if (sel.tab === "storage" && storageScope === "all") {
                     tasks.push(loadStorage({ projectId: null, scope: "all", force: true }));
-                  } else if (sel.tab === "github") {
-                    window.dispatchEvent(new Event("projects-github-refresh-request"));
                   }
                   return Promise.allSettled(tasks);
                 }}
@@ -2284,7 +1995,6 @@ export function ProjectsPage() {
             <div className="pj-stage-layer" hidden={viewMode !== "board"} data-board-stage>
               <FrozenTabPane active={active && viewMode === "board"}>
                 <MemoAgentBoard
-                  openCompareSeq={openCompareSeq}
                   project={
                     boardScopeProjectId
                       ? (sel.projects.find(p => p.id === boardScopeProjectId) ?? null)
@@ -2293,8 +2003,6 @@ export function ProjectsPage() {
                   projects={sel.projects}
                   meshSnapshot={meshSnapshot}
                   meshLoading={meshLoading}
-                  boardSnapshot={boardSnapshot}
-                  boardLoading={boardLoading}
                   governance={boardGovernance ?? (boardScopeProjectId === selectedProjectId ? governance : null)}
                   storage={boardStorage}
                   query={boardQuery}
@@ -2303,29 +2011,12 @@ export function ProjectsPage() {
                     setMeshSnapshot(prev => (prev ? { ...prev, comm: nextComm } : prev))
                   }
                   onOpenConnect={() => setConnectOpen(true)}
-                  onOpenLibrary={() => setLibraryState({ open: true, tab: "playbooks" })}
-                  onOpenStylePanel={() => setLibraryState({ open: true, tab: "style" })}
-                  onOpenSeat={handleOpenBoardSeat}
-                  onOpenSeatTab={handleOpenBoardSeatTab}
-                  onOpenTimeline={setTimelineTarget}
-                  onCopySeatHandoff={handleCopySeatHandoff}
-                  onOpenCreateWorktree={selectedProject?.isGit ? () => setCreateWtOpen(true) : undefined}
-                  onStartReview={(pid, profile) => requestAgentReview(profile, undefined, pid)}
-                  onInspectReview={sess => setSelectedReviewId(sess.sessionId)}
                   onNavigateStorage={() => {
                     setViewMode("workbench");
                     projectNavigation.setTab("storage");
                   }}
-                  onNavigateGovernance={() => {
-                    setViewMode("workbench");
-                    projectNavigation.setTab("governance");
-                  }}
                   onNavigateWorkbench={() => setViewMode("workbench")}
                   onNavigatePage={handleNavigateSurfacePage}
-                  onRunGovernanceTier={handleSurfaceRunGovernance}
-                  onOpenFile={(projectId, wtId, appId, relPath, line) => void openMeshFile(projectId, wtId, appId, relPath, line)}
-                  onOpenFolder={(projectId, wtId) => void bridge?.openFolder(projectId, wtId)}
-                  onOpenUrl={url => void bridge?.openUrl(url)}
                 />
               </FrozenTabPane>
             </div>
@@ -2421,7 +2112,7 @@ export function ProjectsPage() {
                               selected={activeWorktree?.id === wt.id}
                               onClick={() => {
                                 setWorktreeId(wt.id);
-                                if (sel.tab !== "git" && sel.tab !== "governance" && sel.tab !== "sessions" && sel.tab !== "github") {
+                                if (sel.tab !== "git" && sel.tab !== "sessions") {
                                   projectNavigation.setTab("git");
                                 }
                                 void loadGitOnly(selectedProject.id, { wtId: wt.id });
@@ -2589,11 +2280,6 @@ export function ProjectsPage() {
                       }}
                       meshSnapshot={meshSnapshot}
                       onRefreshMesh={refreshActiveMesh}
-                      onRequestAgentCleanup={requestAgentCleanup}
-                      onOpenStylePanel={() => setLibraryState({ open: true, tab: "style" })}
-                      onNavigatePage={handleNavigateSurfacePage}
-                      onRunGovernanceTier={handleSurfaceRunGovernance}
-                      onOpenFile={(pid, wtId, relPath, line) => void openMeshFile(pid, wtId, "system", relPath, line)}
                     />
                     </FrozenTabPane>
                   </div>
@@ -2608,46 +2294,13 @@ export function ProjectsPage() {
                       overview={overview}
                       governance={governance}
                       worktreeId={activeWorktreeId}
-                      onGovernanceStateChange={applyGovernanceState}
-                      onOpenGovernance={openGovernanceView}
                       active={active && viewMode === "workbench" && sel.tab === "sessions"}
                     />
                     </FrozenTabPane>
                   </div>
                 ) : null}
 
-                {visitedTabs.github ? (
-                  <div className="pj-tab-pane" hidden={viewMode !== "workbench" || sel.tab !== "github"} data-project-tab-pane="github">
-                    <FrozenTabPane active={active && viewMode === "workbench" && sel.tab === "github"}>
-                    <MemoGithubTab
-                      project={selectedProject}
-                      git={git}
-                      governance={governance}
-                      collaboration={collaboration}
-                      onOpenGovernance={openGovernanceView}
-                      onOpenTimeline={setTimelineTarget}
-                      onFocusWorktree={wtId => {
-                        setWorktreeId(wtId);
-                        openGitView("worktrees");
-                        if (selectedProject) void loadGitOnly(selectedProject.id, { wtId });
-                      }}
-                      onCollaborationSync={handleGithubCollaborationSync}
-                      onJumpCommit={sha => {
-                        if (!selectedProject) return;
-                        setGitSubView("graph");
-                        projectNavigation.focusProject({
-                          projectId: selectedProject.id,
-                          tab: "git",
-                          commitHash: sha,
-                        });
-                      }}
-                      active={active && viewMode === "workbench" && sel.tab === "github"}
-                    />
-                    </FrozenTabPane>
-                  </div>
-                ) : null}
-
-                {(sel.tab === "overview" || sel.tab === "governance" || sel.tab === "git") && sel.loading && !selectedProject ? (
+                {(sel.tab === "overview" || sel.tab === "git") && sel.loading && !selectedProject ? (
                   <div className="pj-skeleton" data-projects-loading aria-busy="true" aria-label="正在加载本地项目与 Git 工作树">
                     <div className="pj-skeleton-bar" />
                     <div className="pj-skeleton-grid">
@@ -2658,7 +2311,7 @@ export function ProjectsPage() {
                   </div>
                 ) : null}
 
-                {(sel.tab === "overview" || sel.tab === "governance" || sel.tab === "git") && !sel.loading && !selectedProject ? (
+                {(sel.tab === "overview" || sel.tab === "git") && !sel.loading && !selectedProject ? (
                   <div className="flex flex-1 items-center justify-center p-6">
                     <EmptyState
                       message="还没有发现本地项目，点击「添加本地项目」选择本地代码仓库根目录。"
@@ -2686,53 +2339,9 @@ export function ProjectsPage() {
                       governanceRunning={governanceRunning}
                       focusDocSignal={focusDocSignal}
                       onConsumeFocusDoc={clearFocusDocSignal}
-                      onOpenGovernance={openGovernanceView}
-                      onOpenGithub={() => projectNavigation.setTab("github")}
                       onOpenStorage={() => projectNavigation.setTab("storage")}
                       onRefresh={() => void loadOverviewOnly(selectedProject.id, true)}
                       onOpenGit={() => openGitView("graph")}
-                    />
-                    </FrozenTabPane>
-                  </div>
-                ) : null}
-
-                {selectedProject && visitedTabs.governance ? (
-                  <div className="pj-tab-pane" hidden={viewMode !== "workbench" || sel.tab !== "governance"} data-project-tab-pane="governance">
-                    <FrozenTabPane active={active && viewMode === "workbench" && sel.tab === "governance"}>
-                    <MemoGovernanceTab
-                      active={active && viewMode === "workbench" && sel.tab === "governance"}
-                      project={selectedProject}
-                      git={git}
-                      overview={overview}
-                      collaboration={collaboration}
-                      worktreeId={activeWorktreeId}
-                      state={governance}
-                      loading={governanceLoading}
-                      error={governanceError}
-                      running={governanceRunning}
-                      progressEvents={governanceProgress}
-                      onRun={tier => void handleRunGovernance(tier)}
-                      onCancel={() => void handleCancelGovernance()}
-                      onRefresh={() => void loadGovernance(selectedProject.id, activeWorktreeId, { forceSpinner: true })}
-                      onStateChange={applyGovernanceState}
-                      onGitChanged={() => {
-                        void loadGitOnly(selectedProject.id, { wtId: activeWorktreeIdRef.current }, true);
-                      }}
-                      onOpenDoc={openGovernanceDoc}
-                      onOpenFile={(appId, relPath, line, overrideWorktreeId) => {
-                        if (overrideWorktreeId && selectedProject) {
-                          void openMeshFile(selectedProject.id, overrideWorktreeId, appId, relPath, line);
-                        } else {
-                          void openGovernanceFile(appId, relPath, line);
-                        }
-                      }}
-                      meshSnapshot={meshSnapshot}
-                      onRefreshMesh={refreshActiveMesh}
-                      onStartAgentReview={profile => requestAgentReview(profile)}
-                      onInspectReview={sess => setSelectedReviewId(sess.sessionId)}
-                      onOpenLibrary={() => setLibraryState({ open: true, tab: "playbooks" })}
-                      onOpenStylePanel={() => setLibraryState({ open: true, tab: "style" })}
-                      onNavigatePage={handleNavigateSurfacePage}
                     />
                     </FrozenTabPane>
                   </div>
@@ -2748,7 +2357,6 @@ export function ProjectsPage() {
                       overview={overview}
                       governance={governance}
                       collaboration={collaboration}
-                      onOpenGovernance={openGovernanceView}
                       onOpenTimeline={setTimelineTarget}
                       onOpenBoard={() => setViewMode("board")}
                       loading={gitLoading}
@@ -3042,151 +2650,7 @@ export function ProjectsPage() {
           );
         })()}
 
-        <PlaybookLibrarySheet
-          open={libraryState.open}
-          onOpenChange={open => setLibraryState(prev => ({ ...prev, open }))}
-          initialTab={libraryState.tab}
-          playbooks={meshSnapshot?.playbooks ?? []}
-          playbooksDir={meshSnapshot?.playbooksDir ?? ""}
-          domProbeJs={meshSnapshot?.visualRubric.domProbeJs ?? ""}
-          styleConfig={meshSnapshot?.styleConfig ?? null}
-          activeProjectId={selectedProject?.id ?? null}
-          onOpenPlaybooksDir={() => void bridge?.meshOpenPlaybooksDir?.()}
-          onStartPlaybookReview={pb => {
-            const prof: ReviewProfile =
-              pb.id === "review-frontend-visual" || pb.category === "visual"
-                ? "frontend"
-                : pb.id === "review-release"
-                  ? "release"
-                  : pb.id === "review-backend"
-                    ? "backend"
-                    : pb.id === "review-fast"
-                      ? "fast"
-                      : "custom";
-            requestAgentReview(prof, pb);
-          }}
-          onSaveStyle={async (profile, pid) => {
-            if (!bridge?.meshStyleSet) return;
-            try {
-              const res = await bridge.meshStyleSet(profile, pid);
-              if (res.ok) {
-                toast.show("界面风格已更新");
-                window.dispatchEvent(new Event("helm-style-changed"));
-                await refreshActiveMesh();
-              } else {
-                toast.show("保存界面风格失败，请重试", { tone: "warn" });
-              }
-            } catch {
-              toast.show("保存界面风格失败，请重试", { tone: "warn" });
-            }
-          }}
-          onResetStyle={async pid => {
-            if (!bridge?.meshStyleReset) return;
-            try {
-              const res = await bridge.meshStyleReset(pid);
-              if (res.ok) {
-                toast.show("已恢复 Helm 原生风格");
-                window.dispatchEvent(new Event("helm-style-changed"));
-                await refreshActiveMesh();
-              } else {
-                toast.show("恢复原生风格失败，请重试", { tone: "warn" });
-              }
-            } catch {
-              toast.show("恢复原生风格失败，请重试", { tone: "warn" });
-            }
-          }}
-          onResolveStyleProposal={async (proposalId, apply, pid) => {
-            if (!bridge?.meshStyleApplyProposal) return;
-            try {
-              const res = await bridge.meshStyleApplyProposal(proposalId, apply, pid ?? null);
-              if (res.ok) {
-                toast.show(apply ? "已应用建议风格" : "已忽略该建议");
-                window.dispatchEvent(new Event("helm-style-changed"));
-                await refreshActiveMesh();
-              } else {
-                toast.show("处理风格建议失败，请重试", { tone: "warn" });
-              }
-            } catch {
-              toast.show("处理风格建议失败，请重试", { tone: "warn" });
-            }
-          }}
-        />
-
-        <ReviewDrawer
-          session={selectedReviewSession}
-          onClose={() => setSelectedReviewId(null)}
-          onAdvanceRound={async sess => {
-            if (!bridge?.meshOpenReview) return;
-            try {
-              const res = await bridge.meshOpenReview(sess.projectId, {
-                worktreeId: sess.worktreeId,
-                profile: sess.profile,
-                playbookId: sess.playbookId,
-                sessionId: sess.sessionId,
-              });
-              if (res.ok) {
-                await copyPlainText(res.directive.shortPrompt, "已开启下一轮复验并复制交接指令");
-                await refreshActiveMesh();
-              } else {
-                toast.show("开启复验失败，请重试", { tone: "warn" });
-              }
-            } catch {
-              toast.show("开启复验失败，请重试", { tone: "warn" });
-            }
-          }}
-          onCancelSession={async sess => {
-            if (!bridge?.meshCancelReview) return;
-            try {
-              const res = await bridge.meshCancelReview(sess.projectId, sess.sessionId, "已取消");
-              if (res.ok) {
-                toast.show(`已取消「${sess.title}」`);
-                await refreshActiveMesh();
-              } else {
-                toast.show("取消审查失败，请重试", { tone: "warn" });
-              }
-            } catch {
-              toast.show("取消审查失败，请重试", { tone: "warn" });
-            }
-          }}
-          onDeleteSession={async sess => {
-            if (!bridge?.meshDeleteReview) return;
-            try {
-              const res = await bridge.meshDeleteReview(sess.projectId, sess.sessionId);
-              if (res.ok) {
-                toast.show("已移除审查记录");
-                await refreshActiveMesh();
-              } else {
-                toast.show("移除审查记录失败，请重试", { tone: "warn" });
-              }
-            } catch {
-              toast.show("移除审查记录失败，请重试", { tone: "warn" });
-            }
-          }}
-          onLaunchTerminal={async (sess, agent) => {
-            if (!bridge?.meshLaunchAgentTerminal) return;
-            const res = await bridge.meshLaunchAgentTerminal(sess.projectId, agent, {
-              worktreeId: sess.worktreeId,
-            });
-            if (res.ok) toast.show(res.message);
-            else toast.show("无法打开终端，请检查本机环境", { tone: "warn" });
-          }}
-          onOpenFile={(pid, wtId, appId, relPath, line) => void openMeshFile(pid, wtId, appId, relPath, line)}
-        />
-
-        <UnconnectedAgentPrompt
-          open={Boolean(unconnectedPrompt)}
-          actionTitle={unconnectedPrompt?.title ?? "Agent 协同"}
-          onOpenChange={open => {
-            if (!open) setUnconnectedPrompt(null);
-          }}
-          onOpenConnect={() => setConnectOpen(true)}
-          onProceedManualCopy={async () => {
-            if (unconnectedPrompt) await unconnectedPrompt.manualCopy();
-          }}
-        />
-
         <AgentHandoffSheet />
       </div>
-      </StyleProfileProvider>
   );
 }

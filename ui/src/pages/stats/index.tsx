@@ -6,7 +6,6 @@ import { useCostHost } from "@ui/data/cost-host";
 import { useUsageHost } from "@ui/data/usage-host";
 import { appShell, useShellSelector, type StatsTab } from "../../app-store";
 import { UsagePage } from "../usage";
-import { PageAgentSurface } from "../projects/page-agent-surface";
 import { monthRange } from "./sync-model";
 import { openDayInCost, openDayInUsage, useStatsSync } from "./sync";
 
@@ -330,7 +329,6 @@ export function StatsPage() {
       >
         {logsMounted ? <Suspense fallback={null}><RequestLogsPane active={active && statsTab === "logs"} /></Suspense> : null}
       </div>
-      <PageAgentSurface page="stats" />
     </div>
   );
 }

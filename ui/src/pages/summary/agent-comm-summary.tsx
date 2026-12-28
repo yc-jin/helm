@@ -71,13 +71,15 @@ export function AgentCommSummary({ active }: { active: boolean }) {
     [connectedAgents, brokenAgents],
   );
 
-  const untrustedRules = useMemo(
-    () => (ctx.governance?.customRules ?? []).filter(r => !r.trusted),
-    [ctx.governance?.customRules],
+  const liveViolations = ctx.governance?.liveViolations ?? [];
+  const protectedPaths = ctx.governance?.policy?.protectedPaths ?? [];
+  const hookAgents = useMemo(
+    () => eligibleAgents.filter(a => a.hookSupported),
+    [eligibleAgents],
   );
-  const unresolvedReports = useMemo(
-    () => (ctx.governance?.agentReports ?? []).filter(r => !r.resolved),
-    [ctx.governance?.agentReports],
+  const connectedHooksCount = useMemo(
+    () => hookAgents.filter(a => a.hookConnected).length,
+    [hookAgents],
   );
   const storageScanned = ctx.storage !== null;
   const reclaimableBytes = ctx.storage?.reclaimableBytes ?? 0;
@@ -118,7 +120,7 @@ export function AgentCommSummary({ active }: { active: boolean }) {
   const mixSegments = useMemo(
     () => [
       { key: "read", label: "读取信息", value: readsToday / denom, count: readsToday, tone: "cost:input" as ChartTone },
-      { key: "sync", label: "检查与清理", value: syncWritesToday / denom, count: syncWritesToday, tone: "cost:output" as ChartTone },
+      { key: "sync", label: "同步与清理", value: syncWritesToday / denom, count: syncWritesToday, tone: "cost:output" as ChartTone },
       { key: "alert", label: "异常提醒", value: alertsToday / denom, count: alertsToday, tone: "cost:read" as ChartTone },
       { key: "manual", label: "手动通知", value: manualToday / denom, count: manualToday, tone: "cost:write" as ChartTone },
     ],
@@ -141,9 +143,8 @@ export function AgentCommSummary({ active }: { active: boolean }) {
     [hourlyBuckets],
   );
 
-  const proposalCount = untrustedRules.length + unresolvedReports.length;
   const linkedAttentionCount =
-    proposalCount + (reclaimableBytes > 0 ? 1 : 0) + (brokenAgents.length > 0 ? 1 : 0);
+    liveViolations.length + (reclaimableBytes > 0 ? 1 : 0) + (brokenAgents.length > 0 ? 1 : 0);
 
   const totalText = String(totalToday);
   const totalDensity =
@@ -197,7 +198,9 @@ export function AgentCommSummary({ active }: { active: boolean }) {
                 <Figure text={totalText} unit="次" size={totalDensity ? "inherit" : "md"} />
               </div>
               <span className="text-caption text-muted-foreground tabular-nums">
-                {`今日成功 ${(stats?.successRatePct ?? 100).toFixed(1)}% · 均耗时 ${stats?.avgDurationMs ?? 0}ms`}
+                {totalToday > 0
+                  ? `今日成功 ${(stats?.successRatePct ?? 100).toFixed(1)}% · 均耗时 ${stats?.avgDurationMs ?? 0}ms`
+                  : "今日暂无调用"}
               </span>
             </div>
 
@@ -208,17 +211,18 @@ export function AgentCommSummary({ active }: { active: boolean }) {
               </div>
               <button
                 type="button"
-                onClick={() => ctx.onNavigateGovernance?.()}
+                data-tone={liveViolations.length > 0 ? "warn" : undefined}
+                onClick={() => setTab("rules")}
                 className="summary-tile flex min-w-0 flex-col gap-0.5 rounded-lg px-3 py-2 text-left text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
-                <span className="text-micro text-muted-foreground">{"新增建议"}</span>
+                <span className="text-micro text-muted-foreground">{"路径护栏"}</span>
                 <span
                   className={
                     "text-body font-semibold tabular-nums " +
-                    (proposalCount > 0 ? "text-accent-text" : "text-foreground")
+                    (liveViolations.length > 0 ? "text-warn-text" : "text-foreground")
                   }
                 >
-                  {proposalCount > 0 ? `+${proposalCount} 条` : "0 条"}
+                  {liveViolations.length > 0 ? `${liveViolations.length} 拦截` : `${connectedHooksCount} 钩子`}
                 </span>
               </button>
               <button
@@ -402,54 +406,43 @@ export function AgentCommSummary({ active }: { active: boolean }) {
             <div className="flex min-w-0 flex-col gap-0.5" data-summary-lead="">
               <div className="summary-lead-val">
                 {linkedAttentionCount > 0 ? (
-                  <Figure text={String(linkedAttentionCount)} unit="项待确认" size="md" />
+                  <Figure text={String(linkedAttentionCount)} unit="项待关注" size="md" />
                 ) : (
                   <Figure text="状态正常" size="md" />
                 )}
               </div>
               <span className="text-caption text-muted-foreground">
-                {"代码检查与空间发现已同步至工作台"}
+                {"全机空间、路径护栏与工作区变动汇总"}
               </span>
             </div>
 
-            <div className="flex flex-col gap-2" data-summary-part="代码检查">
+            <div className="flex flex-col gap-2" data-summary-part="路径护栏与钩子">
               <div className="flex items-center justify-between text-caption">
-                <span className="font-semibold text-muted-foreground">{"代码检查"}</span>
+                <span className="font-semibold text-muted-foreground">{"路径护栏与钩子"}</span>
                 <span className="tabular-nums text-muted-foreground">
-                  {proposalCount > 0 ? `+${proposalCount} 条建议` : "基础通过"}
+                  {`${connectedHooksCount}/${hookAgents.length} 已启`}
                 </span>
               </div>
-              {untrustedRules.slice(0, 2).map(rule => (
-                <div key={rule.id} className="summary-comm-row">
+              {liveViolations.slice(0, 2).map(v => (
+                <div key={v.path} className="summary-comm-row">
                   <div className="summary-comm-row-static">
-                    <span className="truncate text-caption font-medium text-foreground">{rule.name}</span>
-                    <span className="truncate text-micro text-muted-foreground">
-                      {`${rule.registeredBy || "Agent"} 建议 · 待批准`}
-                    </span>
+                    <span className="truncate font-mono text-caption font-medium text-warn-text">{v.path}</span>
+                    <span className="truncate text-micro text-muted-foreground">{"命中受保护路径规则"}</span>
                   </div>
-                  <Button variant="ghost" size="compact" onClick={() => ctx.onNavigateGovernance?.()}>
-                    {"去批准 ›"}
+                  <Button variant="ghost" size="compact" onClick={() => setTab("rules")}>
+                    {"规则 ›"}
                   </Button>
                 </div>
               ))}
-              {unresolvedReports.slice(0, 2).map(rep => (
-                <div key={rep.id} className="summary-comm-row">
-                  <div className="summary-comm-row-static">
-                    <span className="truncate text-caption font-medium text-foreground">{rep.name}</span>
-                    <span className="truncate text-micro text-muted-foreground">{rep.summary}</span>
-                  </div>
-                  <Button variant="ghost" size="compact" onClick={() => ctx.onNavigateGovernance?.()}>
-                    {"查看 ›"}
-                  </Button>
-                </div>
-              ))}
-              {proposalCount === 0 ? (
+              {liveViolations.length === 0 ? (
                 <div className="summary-comm-row">
                   <div className="summary-comm-row-static">
-                    <span className="text-caption font-medium text-foreground">{"基础规则校验"}</span>
-                    <span className="text-micro text-muted-foreground">{"无待批准的新检查建议"}</span>
+                    <span className="text-caption font-medium text-foreground">{"防误改红线"}</span>
+                    <span className="text-micro text-muted-foreground">
+                      {protectedPaths.length > 0 ? `守护 ${protectedPaths.length} 条敏感路径` : "默认守护工作流与规则文件"}
+                    </span>
                   </div>
-                  <span className="shrink-0 text-caption font-medium text-ok-text">{"通过"}</span>
+                  <span className="shrink-0 text-caption font-medium text-ok-text">{"正常"}</span>
                 </div>
               ) : null}
             </div>
@@ -569,8 +562,8 @@ export function AgentCommSummary({ active }: { active: boolean }) {
                   },
                   {
                     key: "autoAlertGovernance",
-                    title: "检查异常自动提醒",
-                    desc: "检查拦截或新增建议时生成提醒",
+                    title: "护栏拦截自动提醒",
+                    desc: "命中受保护路径或越界改动时发出提醒",
                   },
                   {
                     key: "autoAlertStorage",
@@ -604,8 +597,44 @@ export function AgentCommSummary({ active }: { active: boolean }) {
               ))}
             </div>
 
+            <div className="flex flex-col gap-2" data-summary-part="路径防误改护栏">
+              <div className="flex items-center justify-between text-caption">
+                <span className="font-semibold text-muted-foreground">{"路径护栏与本地钩子"}</span>
+                <Button variant="ghost" size="compact" onClick={() => ctx.onOpenConnect?.()}>
+                  {"配置 ›"}
+                </Button>
+              </div>
+              <div className="summary-comm-row">
+                <div className="summary-comm-row-static">
+                  <span className="text-caption font-medium text-foreground">{"运行时硬拦截钩子"}</span>
+                  <span className="text-micro text-muted-foreground">
+                    {hookAgents.length > 0
+                      ? `${connectedHooksCount}/${hookAgents.length} 个通道已启用，放行 0 字节静默`
+                      : "接入支持钩子的命令行后启用"}
+                  </span>
+                </div>
+                <span className={"shrink-0 text-caption font-medium " + (connectedHooksCount > 0 ? "text-ok-text" : "text-muted-foreground")}>
+                  {connectedHooksCount > 0 ? "守护中" : "未启用"}
+                </span>
+              </div>
+              {protectedPaths.length > 0 ? (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {protectedPaths.slice(0, 6).map(pat => (
+                    <span key={pat} className="rounded-lg bg-surface-2 px-2 py-0.5 font-mono text-micro text-muted-foreground">
+                      {pat}
+                    </span>
+                  ))}
+                  {protectedPaths.length > 6 ? (
+                    <span className="px-1 py-0.5 text-micro text-muted-foreground">
+                      {`+${protectedPaths.length - 6}`}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
             <div className="rounded-xl bg-surface-2 px-3 py-2.5 text-caption leading-relaxed text-muted-foreground">
-              {"安全边界：所有同步与提醒严格只读；新增检查规则、清理缓存或命令行触发均需你确认后执行。"}
+              {"安全边界：所有同步与提醒严格只读；清理缓存或命令行触发均需你确认后执行。"}
             </div>
 
             <div className="mt-auto flex items-center gap-2 pt-2" data-summary-dock-actions>

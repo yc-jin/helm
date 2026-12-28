@@ -29,9 +29,7 @@
     'quota.next': { category: 'quota', name: '下一次恢复', periods: [] },
     'quota.upcoming': { category: 'quota', name: '接下来', periods: ['24h', '7d'] },
     'quota.status': { category: 'quota', name: '连接状态', periods: [] },
-    'projects.board': { category: 'projects', name: '工作区看板', periods: [], agentScope: false },
-    'projects.governance': { category: 'projects', name: '代码检查', periods: [], agentScope: false },
-    'projects.github': { category: 'projects', name: 'GitHub 同步', periods: [], agentScope: false },
+    'projects.comm': { category: 'projects', name: 'Agent 互联', periods: [], agentScope: false },
     'projects.storage': { category: 'projects', name: '产物与缓存', periods: [], agentScope: false },
     'perf.rate': { category: 'perf', name: '生成速度与延迟', periods: ['7', '14', '30'] },
     'cost.month': { category: 'cost', name: '本月至今', periods: [] },
@@ -53,9 +51,9 @@
   const DEFAULT_WIDGETS = Object.freeze([['quota.windows', 'm'], ['usage.today', 'm'], ['cost.daily', 'm'], ['usage.week', 'm']]);
   const PRESETS = Object.freeze([
     { id: 'daily', name: '日常经典', description: '额度、今日用量与近 7 天趋势', widgets: [['quota.windows', 'm'], ['usage.today', 'm'], ['cost.daily', 'm'], ['usage.week', 'm']] },
-    { id: 'engineering', name: '开发概览', description: '工作区、代码检查、速度与模型排行', widgets: [['projects.board', 'm'], ['projects.governance', 'm'], ['perf.rate', 'm'], ['usage.models', 'm'], ['quota.windows', 'm'], ['agents.health', 'm']] },
+    { id: 'engineering', name: '开发概览', description: 'Agent 互联、全机空间缓存、生成速度与模型排行', widgets: [['projects.comm', 'm'], ['projects.storage', 'm'], ['perf.rate', 'm'], ['usage.models', 'm'], ['quota.windows', 'm']] },
     { id: 'perf-models', name: '性能与模型', description: '生成速度、模型占比、预算与热力图', widgets: [['perf.rate', 'm'], ['usage.models', 'm'], ['cost.budgets', 'm'], ['usage.heatmap', 'm'], ['usage.live', 'm']] },
-    { id: 'quota-assets', name: '额度与空间', description: '额度窗口、积分余额、预算与构建缓存', widgets: [['quota.windows', 'm'], ['quota.wallets', 'm'], ['cost.budgets', 'm'], ['projects.storage', 'm'], ['projects.github', 'm']] },
+    { id: 'quota-assets', name: '额度与空间', description: '额度窗口、积分余额、预算与全机冷缓存', widgets: [['quota.windows', 'm'], ['quota.wallets', 'm'], ['cost.budgets', 'm'], ['projects.storage', 'm']] },
   ]);
 
   function widget(type, key, size) {

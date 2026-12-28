@@ -179,11 +179,11 @@ export function HandoffBundleSheet({
             />
           </div>
           <div className="flex items-center justify-between gap-2 text-caption text-foreground">
-            <span>{"项目防踩坑红线（错题本）"}</span>
+            <span>{"项目关键规则与注意事项"}</span>
             <Switch
               checked={sections.includeLessons}
               onChange={() => toggleSection("includeLessons")}
-              label="包含项目错题本"
+              label="包含项目关键规则"
               labelHidden
             />
           </div>

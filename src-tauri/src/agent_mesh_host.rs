@@ -1719,7 +1719,7 @@ pub(super) async fn mesh_report_ui_fault(
                 summary,
                 source: "ui_runtime".to_owned(),
                 project_id: None,
-                suggested_action: Some("调用 helm_signals_list 查看前端未捕获异常堆栈并提醒用户".to_owned()),
+                suggested_action: Some("调用 helm_pulse(scopes:[\"signals\"]) 查看前端未捕获异常堆栈并提醒用户".to_owned()),
             },
         )?;
         Ok(json!({ "ok": true, "signal": signal, "revision": revision }))

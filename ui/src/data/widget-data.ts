@@ -3,6 +3,7 @@ import type { SourceStatus, UsageRow } from "./types";
 import { getAgeTick, subscribeAgeTick } from "./age-tick";
 import { useQuotaHost } from "./quota-host";
 import { getProjectBridge, projectNavigation, useProjectSelection, type ActionBoardSnapshot, type StorageScanResult } from "./project-host";
+import type { MeshSnapshot } from "./mesh-host";
 import type { ProjectGovernanceState } from "./governance-host";
 import { useGithub } from "./github-host";
 import type { InsightsHost } from "./insights-host";
@@ -118,6 +119,7 @@ function isCacheFresh<T>(box: CachedBox<T>, ttlMs: number): boolean {
 }
 
 const boardCache = makeCache<ActionBoardSnapshot>();
+const meshCache = makeCache<MeshSnapshot>();
 const storageCache = makeCache<StorageScanResult>();
 const govCaches = new Map<string, CachedBox<ProjectGovernanceState>>();
 function getGovCache(projectId: string): CachedBox<ProjectGovernanceState> {
@@ -273,6 +275,57 @@ export function useWidgetStorage(active = true) {
 
 export function useWidgetGithub() {
   return useGithub();
+}
+
+/** Cross-project Agent 互联 / MCP / comm snapshot (cached 30s, refreshes on helm-mesh-changed). */
+export function useWidgetMesh(active = true) {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const fn = () => bump(n => n + 1);
+    const onChanged = () => {
+      meshCache.updatedAt = 0;
+      bump(n => n + 1);
+    };
+    meshCache.listeners.add(fn);
+    window.addEventListener("helm-mesh-changed", onChanged);
+    return () => {
+      meshCache.listeners.delete(fn);
+      window.removeEventListener("helm-mesh-changed", onChanged);
+    };
+  }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    const bridge = getProjectBridge();
+    if (!bridge?.meshSnapshot || meshCache.promise || isCacheFresh(meshCache, 30_000)) return;
+    const reqSeq = ++meshCache.seq;
+    meshCache.loading = true;
+    notifyCache(meshCache);
+    meshCache.promise = bridge.meshSnapshot(null, null)
+      .then(reply => {
+        if (meshCache.seq !== reqSeq) return;
+        if (reply.ok) { meshCache.value = reply; meshCache.error = null; meshCache.updatedAt = Date.now(); meshCache.errorAt = 0; }
+        else { meshCache.error = reply.error; meshCache.errorAt = Date.now(); }
+      })
+      .catch(() => {
+        if (meshCache.seq !== reqSeq) return;
+        meshCache.error = "MESH_UNAVAILABLE";
+        meshCache.errorAt = Date.now();
+      })
+      .finally(() => {
+        if (meshCache.seq === reqSeq) {
+          meshCache.loading = false;
+          meshCache.promise = null;
+          notifyCache(meshCache);
+        }
+      });
+  });
+  return {
+    mesh: meshCache.value,
+    loading: meshCache.loading && !meshCache.value,
+    error: meshCache.error,
+    available: Boolean(getProjectBridge()?.meshSnapshot),
+  };
 }
 
 const insightsBus = on(["insights-change"], () => {});

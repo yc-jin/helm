@@ -108,160 +108,59 @@ struct BuiltinSkillDef {
 const BUILTIN_SKILL_DEFS: &[BuiltinSkillDef] = &[
     BuiltinSkillDef {
         id: "helm-workspace",
-        title: "Helm 工作台与治理协作",
-        summary: "教外部 Agent 用 helm CLI 或 Helm MCP 查项目契约、发计划与待拍板决策、跑检查并沉淀错题本。",
+        title: "Helm 极简 4 工具互联与路径护栏",
+        summary: "用 Helm 4 个高密 MCP 工具或 helm --cli 单次查全盘状态、校验路径防误改红线并处理未读提醒。",
         content: r#"---
 name: helm-workspace
-description: "Use Helm CLI (`helm --cli`) or native Helm MCP tools to read project context, publish plans/decisions/findings/todos, run deterministic governance checks, and record project lessons."
+description: "Use Helm's 4 ultra-lean MCP tools (`helm_pulse`, `helm_query`, `helm_guard`, `helm_comm`) or `helm --cli` for batched quota/usage/health checks, protected-path validation, and low-noise notifications."
 ---
 
-# Helm Workspace Collaboration
+# Helm Ultra-Lean Collaboration
 
-Use this skill whenever the workspace is tracked by Helm (via Helm MCP tools or `helm.exe --cli` / `helm.cmd`).
+Use this skill whenever the workspace is tracked by Helm (via Helm MCP or `helm.exe --cli` / `helm.cmd`).
 
-## 1. Orient First (Before Editing)
-- Call `helm_get_project_context` (MCP) or run `helm --cli project context --cwd "<repo>"`.
-- Read:
-  1. Active task contract (`goal`, allowed/forbidden paths, acceptance items).
-  2. Active project lessons / pitfalls (`lessons[]`) — obey every matching rule.
-  3. Pending human decisions or consensus style tokens.
+## 1. One-Call Batched Pulse (Save Context & Turns)
+- Call `helm_pulse(scopes:["health","quota","signals","comm"])` (or `helm --cli pulse --compact`) to check Helm health, low-quota warnings, unread hot signals, and unread inbox notices in ONE call.
+- Pass the returned `since` cursor on repeat polls to short-circuit unchanged state (~40 bytes).
+- Add `"usage"`, `"sources"`, `"projects"`, or `"storage"` to `scopes` only when needed.
 
-## 2. Keep Human Decisions & Progress Visible
-- Publish or update structured work items via `helm_workspace_upsert` or `helm --cli workspace upsert --stdin`:
-  - `plan`: multi-step milestone checklists (`plan.steps[]`).
-  - `decision`: concrete tradeoffs that need user sign-off (`status: "pending_human"`, 2-4 crisp options).
-  - `finding`: verified defects or regressions (`priority: "p0"|"p1"|"p2"`).
-  - `consensus`: agreed UI/architecture tokens and rules.
-  - `todo`: concrete follow-ups without noise.
-- Always pass `--file <path>` or `--stdin` for JSON payloads on Windows PowerShell to avoid quoting corruption.
-- Read back user approvals/notes via `helm_workspace_query` or `helm --cli workspace query --cwd "<repo>"`.
+## 2. Drill Down Only When Needed
+- Use `helm_query` (or `helm --cli sessions|project|storage --compact`):
+  - `target:"sessions"` / `"session"` — search or read cross-tool conversation history.
+  - `target:"project"` — inspect branch, dirty files, protected paths, and project alerts.
+  - `target:"storage", scope:"all"` — audit cross-project stale build caches (7d/14d idle).
 
-## 3. Verify, Visual Hard Gate, Compare Studio & Lessons
-- Run `helm_run_checks` or `helm --cli review checks --cwd "<repo>" --tier quick` before finishing.
-- Extend project checks or storage hygiene natively via dual-track tools:
-  - Code Checks: propose reusable check rules (`helm_check_rule_upsert`, starts `trusted=false` until the user approves in Helm) or publish live audit findings directly into Helm's Code Checks flow (`helm_check_report_upsert` / `helm_check_report_resolve`).
-  - Storage & Artifacts: register safe worktree-relative cache rules (`helm_storage_rule_upsert`) or report reclaimable directories (`helm_storage_finding_upsert`, live disk size & process locks verified by Helm before human-confirmed cleanup).
-- Inspect global telemetry & hot health signals (zero credentials, read-only):
-  - `helm_quota_overview` / `helm_quota_alerts`, `helm_usage_stats`, `helm_usage_sources_health`, `helm_sessions_search` / `helm_session_detail`, `helm_app_health`, `helm_signals_list` / `helm_signals_ack` (or matching `helm --cli quota|stats|sources|sessions|health|signals`).
-  - Watch `hotAlerts` returned on `helm_get_project_context`, subscribe to `helm://signals/inbox` / `helm://health/live` when supported, and proactively warn the user about runtime faults, low quota, or collector drift — never auto-edit code, delete files, or trust new commands without explicit human approval.
-- Check or configure the project Visual Redline Hard Gate (`advisory | blocking`, 8 static UI/motion/a11y rules, turn-end Stop hook) via `helm_visual_gate_get` / `helm_visual_gate_set` or `helm --cli visual-gate status|scan|set --cwd "<repo>"`.
-- Register or inspect local before/after visual comparison sessions via `helm_compare_session_list` / `helm_compare_session_upsert` or `helm --cli compare list|open --cwd "<repo>"` (strictly `localhost` / `127.0.0.1` / `[::1]` URLs only).
-- Record or probe before/after frontend/backend performance telemetry (FPS, long tasks, p50/p95/p99, N+1 counts, steady-state memory slope) via `helm_perf_autopsy_list` / `helm_perf_autopsy_record` / `helm_perf_autopsy_probe` or `helm --cli perf list|record|probe --cwd "<repo>"` so Helm produces honest Anti-Bluff Evidence Cards.
-- Whenever a real bug, UI rejection, or environment trap is uncovered and fixed, record a concise prevention rule via `helm_lesson_add` / `helm_finding_promote_lesson` or `helm --cli lesson add --stdin` / `helm --cli compare promote-lesson --id <finding_id>` so future sessions and Agents do not repeat it.
+## 3. Zero-Token Guard & Bidirectional Inbox
+- Before editing sensitive configs, run `helm_guard(op:"paths", cwd:"<repo>", paths:[...])` to verify protected-path rules.
+- Run deterministic checks on demand with `helm_guard(op:"checks", cwd:"<repo>", tier:"quick")` (failures only; never dumps raw stdout).
+- Post concise redacted summaries via `helm_comm(op:"post", title:"...", body:"...")` and acknowledge handled notices/signals together via `helm_comm(op:"ack", ids:[...], signal_ids:[...])`.
 
 ## Hard Rules
-- Never fabricate unknown metrics, token limits, or prices (use `null` when unknown).
-- Never read or print external Agent credential/auth files.
-- Never overwrite files blocked by Helm path guard without explicit user approval.
-"#,
-    },
-    BuiltinSkillDef {
-        id: "helm-view-builder",
-        title: "Helm 自定义工作面构建器",
-        summary: "引导 Agent 把用户需求转为合法声明式 CustomViewSpec 与可选风格提案，安全持久化并热刷新呈现。",
-        content: r#"---
-name: helm-view-builder
-description: "Build persistent, refreshable declarative Custom Views (`CustomViewSpec`) and optional `StyleProfile` proposals inside Helm without raw scripts or unsafe CSS."
----
-
-# Helm Custom View Builder
-
-Use this skill when the user wants a custom dashboard, monitor card, checklist view, or project-specific workspace surface inside Helm.
-
-## 1. Inspect Native Schema & Tokens
-- Read MCP resources `helm://schema/custom-surface` and `helm://style/native-tokens` before designing a view.
-- Every view MUST be pure declarative JSON (`CustomViewSpec`) rendered by Helm native Kit components — zero raw HTML, zero arbitrary shell execution, zero raw CSS injection.
-
-## 2. Choose Whitelisted Built-In Data Sources
-Bind live data only from Helm's safe built-in read-only providers:
-- `projects_summary` — registered projects & active worktree counts
-- `git_worktrees` — current branch, dirty counts, ahead/behind
-- `governance_status` — active contract, violations, recent check runs
-- `workspace_items` — decisions, plans, todos, findings
-- `context_health` — recent sessions, context occupancy & cache drop alerts
-- `recent_sessions` — latest multi-agent sessions
-- `quota_summary` — provider quota windows (read-only)
-- `usage_window` — recent token & cost totals
-- `lessons` — project pitfalls & prevention rules
-- `perf_evidence` — before/after frontend & backend performance anti-bluff evidence cards
-
-## 3. Compose Clean Native Blocks
-Use only supported block types (`metrics`, `kv`, `list`, `steps`, `swatches`, `comparison`, `markdown`, `progress_list`, `callout`, `actions`) and whitelisted intents (`copy_text`, `open_file`, `navigate_page`, `resolve_item`, `dismiss_item`, `run_governance_tier`, `open_storage_cleanup`, `open_style_panel`, `refresh_view`, `build_handoff`, `add_lesson`, `open_agent_terminal`).
-
-## 4. Persist & Let the User Confirm
-- Save via MCP `helm_view_upsert` or `helm --cli view save --stdin`.
-- Respect refresh budget: `refresh.mode` in `manual | on_focus | interval`, with `intervalSec >= 30` (Helm automatically pauses polling when unfocused).
-- Agent-created views default to `pendingConfirm: true` so the user can keep, pin, or dismiss them inside Helm.
+- Never fabricate unknown metrics, limits, or prices.
+- Never read external Agent credential/auth files.
+- Never delete caches, modify code, or bypass protected-path blocks without explicit user approval.
 "#,
     },
     BuiltinSkillDef {
         id: "helm-handoff",
-        title: "Helm 上下文健康检查与无损交接",
-        summary: "在上下文占用偏高、缓存击穿、压缩或切换 Agent/模型前，查健康度并生成高信噪比交接包。",
+        title: "Helm 跨工具历史检索与无损交接",
+        summary: "跨 Codex / Claude / Antigravity / Cursor 检索历史会话并生成精简脱敏交接包。",
         content: r#"---
 name: helm-handoff
-description: "Inspect session context window health and build compact, high-signal cross-agent handoff bundles before compacting, switching models, or handing work to another coding Agent."
+description: "Search cross-tool local sessions and build compact, redacted cross-agent handoff bundles via `helm_query` and `helm_guard` before compacting or switching coding Agents."
 ---
 
-# Helm Context Health & Lossless Handoff
+# Helm Cross-Tool Handoff
 
-Use this skill when a conversation feels slow/bloated, cache hit rate drops sharply, or the user wants to switch models/Agents cleanly without losing task state.
+Use this skill when switching coding Agents/models, continuing prior work from another tool, or compacting a long conversation.
 
-## 1. Check Context Health First
-- Run `helm --cli context inspect --cwd "<repo>"` or call MCP `helm_context_inspect` (or read Helm's context health summary).
-- Pay attention to:
-  - `level`: `healthy` (<55%) | `watch` (55-75%) | `compact_soon` (75-88%) | `critical` (>=88% or cache drop) | `unknown` (never guess unknown window limits).
-  - `cacheDropAlert`: sudden drop in prompt cache reuse (e.g. >=70% down to <25%).
-- When diagnosing bloat on a specific session, pass `--session <session_key>` to inspect the 5-category breakdown and top 3 heaviest turns.
+## 1. Locate Relevant Prior Sessions
+- Call `helm_query(target:"sessions", query:"<keywords>", limit:10)` (or `helm --cli sessions search --query "<keywords>" --compact`).
+- Inspect a specific session via `helm_query(target:"session", session_key:"<key>")` to review touched files and recent turns.
 
-## 2. Generate a High-Signal Handoff Bundle
-- Call MCP `helm_handoff_build` or run:
-  `helm --cli handoff build --cwd "<repo>" --format md`
-- Optionally pass `--session <session_key>` and `--target-agent <claude|codex|opencode|gemini|antigravity>` and `--write` (writes `<project>/.helm/latest-handoff.md` only when explicitly requested).
-- The bundle aggregates authoritative Helm state without dumping raw chat transcripts:
-  1. Task contract & acceptance progress
-  2. Approved & pending human decisions + style consensus
-  3. Active plans, open todos, and verified findings
-  4. Live Git branch & dirty file summary
-  5. Matching project lessons / pitfalls
-  6. Compact source session takeaway (strictly <=1500 chars)
-
-## 3. Clean Transition
-- Before handing off, update any completed plan steps or newly discovered pitfalls in Helm so the generated bundle reflects ground truth.
-"#,
-    },
-    BuiltinSkillDef {
-        id: "helm-alchemy",
-        title: "Helm 经验炼丹与复盘提炼",
-        summary: "从项目历史会话、审查记录与修改模式中提炼可复用错题本、剧本或自定义工作面。",
-        content: r#"---
-name: helm-alchemy
-description: "Distill recurring pitfalls, review findings, and successful engineering workflows from Helm project history into reusable Project Lessons, Playbooks, or Custom Views."
----
-
-# Helm Experience Alchemy
-
-Use this skill after finishing a milestone, fixing a tricky regression, or reviewing recent project sessions to turn ad-hoc fixes into durable project guardrails.
-
-## 1. Gather Ground Truth Signals
-- Read project context: `helm --cli project context --cwd "<repo>"`
-- Check review, workspace & performance history:
-  - `helm --cli review status --cwd "<repo>"`
-  - `helm --cli workspace query --cwd "<repo>" --include-closed`
-  - `helm --cli perf list --cwd "<repo>"`
-  - `helm --cli lesson list --cwd "<repo>"`
-
-## 2. Distill Only High-Leverage Rules
-Avoid noisy or generic advice. Distill a rule only when it satisfies all three criteria:
-1. **Concrete symptom**: rooted in an actual failure, visual defect, or repeated friction in this repository.
-2. **Actionable prevention**: states what to do or check next time in 1-2 crisp sentences.
-3. **Scoped trigger**: attaches relevant `category` (`ui | motion | backend | context | workflow`) and `triggerPaths[]` so Helm auto-injects it when matching files are touched.
-
-## 3. Persist the Output
-- Record prevention rules via `helm_lesson_add`, promote an existing visual/review Finding directly via `helm_finding_promote_lesson` (`helm --cli compare promote-lesson --id <finding_id>`), or run `helm --cli lesson add --stdin`.
-- If recurring UI/motion defects keep sneaking in, tighten the project's Visual Redline Hard Gate via `helm_visual_gate_set` (`helm --cli visual-gate set --mode blocking --stop-hook true --auto-lesson true`).
-- If a recurring check or visibility gap deserves a permanent dashboard widget, use `helm-view-builder` to propose a declarative `CustomViewSpec`.
-- Deduplicate against existing lessons before adding; prefer tightening an existing rule over duplicating it.
+## 2. Build a Compact Handoff Pack
+- Call `helm_guard(op:"handoff", cwd:"<repo>", session_key:"<optional>", target_agent:"<optional>")` or run `helm --cli handoff --cwd "<repo>" --compact`.
+- Output is automatically secret-redacted and length-bounded so the next Agent resumes immediately without re-scanning the entire repository.
 "#,
     },
 ];
@@ -823,7 +722,7 @@ mod tests {
     #[test]
     fn builtin_skills_have_valid_helm_names_and_frontmatter() {
         let skills = builtin_skills();
-        assert_eq!(skills.len(), 4);
+        assert_eq!(skills.len(), 2);
         for s in &skills {
             assert!(validate_helm_skill_id(&s.id).is_ok());
             assert!(s.content.starts_with("---\n"));
@@ -848,9 +747,9 @@ mod tests {
         fs::create_dir_all(third_party.parent().unwrap()).unwrap();
         fs::write(&third_party, "custom third-party skill").unwrap();
 
-        // First sync writes all 4 helm-* skills.
+        // First sync writes all 2 helm-* skills.
         let r1 = sync_skills_to_target_with_env(&usage, &env, "shared-agents", false).unwrap();
-        assert_eq!(r1.written.len(), 4);
+        assert_eq!(r1.written.len(), 2);
         assert!(r1.skipped_modified.is_empty());
         assert!(r1.errors.is_empty());
         assert_eq!(
@@ -861,7 +760,7 @@ mod tests {
         // Second sync is idempotent.
         let r2 = sync_skills_to_target_with_env(&usage, &env, "antigravity", false).unwrap();
         assert!(r2.written.is_empty());
-        assert_eq!(r2.unchanged.len(), 4);
+        assert_eq!(r2.unchanged.len(), 2);
 
         // Simulate user editing `helm-workspace/SKILL.md` manually.
         let edited_path = shared.join("helm-workspace").join("SKILL.md");
@@ -873,7 +772,7 @@ mod tests {
             .iter()
             .find(|t| t.target_id == "shared-agents")
             .unwrap();
-        assert_eq!(shared_target.synced_count, 3);
+        assert_eq!(shared_target.synced_count, 1);
         assert_eq!(shared_target.modified_count, 1);
 
         // Sync without force must NOT overwrite user edit.
