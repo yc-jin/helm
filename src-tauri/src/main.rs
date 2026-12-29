@@ -13,6 +13,8 @@ mod desktop_shell;
 #[cfg(windows)]
 mod dock_bar;
 #[cfg(windows)]
+mod global_hotkey;
+#[cfg(windows)]
 mod github_host;
 mod mcp_installer;
 mod mcp_server;

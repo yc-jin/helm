@@ -1,6 +1,4 @@
-use super::{
-    units, utf16_slice, Body, IndexedText, Matcher, ReaderError, Replay, Session, TranscriptControl,
-};
+use super::{units, Body, ReaderError, Replay, Session, TranscriptControl};
 use crate::{
     js_json,
     sessions::js_trim,
@@ -11,15 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
     collections::HashMap,
-    ops::ControlFlow,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
 pub const DEFAULT_BUDGET: Duration = Duration::from_secs(6);
 const SNIPPETS: usize = 3;
-const BEFORE: usize = 36;
-const AFTER: usize = 72;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +54,10 @@ pub struct Snippet {
     pub before: String,
     pub r#match: String,
     pub after: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_number: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -378,71 +377,6 @@ impl Scan<'_, '_> {
     }
 }
 
-fn first_position(text: &str, needle: &str) -> Option<usize> {
-    if text.is_ascii() && needle.is_ascii() {
-        let nb = needle.as_bytes();
-        if nb.is_empty() {
-            return Some(0);
-        }
-        let tb = text.as_bytes();
-        if tb.len() < nb.len() {
-            return None;
-        }
-        let first = nb[0];
-        let limit = tb.len() - nb.len();
-        for i in 0..=limit {
-            if tb[i].to_ascii_lowercase() == first
-                && tb[i..i + nb.len()]
-                    .iter()
-                    .zip(nb.iter())
-                    .all(|(a, b)| a.to_ascii_lowercase() == *b)
-            {
-                return Some(i);
-            }
-        }
-        return None;
-    }
-    let lower = text.to_lowercase();
-    lower.find(needle).map(|index| units(&lower[..index]))
-}
-
-fn position(
-    text: &IndexedText,
-    replay: &mut Replay<'_, '_>,
-    needle: &str,
-) -> Result<Option<usize>, ReaderError> {
-    let mut matcher = Matcher::new(needle);
-    let mut first = None;
-    let mut offset = 0;
-    let width = units(needle);
-    text.visit_until(replay, 0, text.length, |fragment| {
-        if fragment.is_ascii() {
-            for &byte in fragment.as_bytes() {
-                offset += 1;
-                if matcher.accept(byte.to_ascii_lowercase()) {
-                    first = Some(offset - width);
-                    return ControlFlow::Break(());
-                }
-            }
-            return ControlFlow::Continue(());
-        }
-        let lower = fragment.to_lowercase();
-        for character in lower.chars() {
-            offset += character.len_utf16();
-            if character
-                .encode_utf8(&mut [0; 4])
-                .bytes()
-                .any(|byte| matcher.accept(byte))
-            {
-                first = Some(offset - width);
-                return ControlFlow::Break(());
-            }
-        }
-        ControlFlow::Continue(())
-    })?;
-    Ok(first)
-}
-
 fn spaces(text: &str) -> String {
     let mut flat = String::with_capacity(text.len());
     let mut is_space = false;
@@ -460,105 +394,55 @@ fn spaces(text: &str) -> String {
     flat
 }
 
-fn snippet(
-    kind: &str,
-    total: usize,
-    at: usize,
-    width: usize,
-    mut slice: impl FnMut(usize, usize) -> Result<String, ReaderError>,
-) -> Result<Snippet, ReaderError> {
-    let start = at.saturating_sub(BEFORE);
-    let end = total.min(at + width + AFTER);
-    let before = spaces(&slice(start, at)?);
-    let after = spaces(&slice(at + width, end)?);
-    Ok(Snippet {
-        kind: kind.to_owned(),
-        before: format!(
-            "{}{}",
-            if start > 0 { "…" } else { "" },
-            before.trim_start()
-        ),
-        r#match: slice(at, at + width)?,
-        after: format!("{}{}", after.trim_end(), if end < total { "…" } else { "" }),
-    })
-}
-
-fn match_text(
-    kind: &str,
-    text: &IndexedText,
-    replay: &mut Replay<'_, '_>,
-    needle: &str,
-    show_snippet: bool,
-) -> Result<(bool, Option<Snippet>), ReaderError> {
-    let Some(at) = position(text, replay, needle)? else {
-        return Ok((false, None));
-    };
-    let found = show_snippet
-        .then(|| {
-            snippet(kind, text.length, at, units(needle), |start, end| {
-                text.range(replay, start, end)
-            })
-        })
-        .transpose()?;
-    Ok((true, found))
-}
-
-fn match_literal(
-    kind: &str,
-    text: &str,
-    needle: &str,
-    show_snippet: bool,
-) -> Result<(bool, Option<Snippet>), ReaderError> {
-    let Some(at) = first_position(text, needle) else {
-        return Ok((false, None));
-    };
-    let found = show_snippet
-        .then(|| {
-            snippet(kind, units(text), at, units(needle), |start, end| {
-                Ok(utf16_slice(text, start, end).to_owned())
-            })
-        })
-        .transpose()?;
-    Ok((true, found))
-}
-
-fn search_session(
+fn search_session_spec(
     entry: &Entry,
     session: Session,
-    needle: &str,
+    spec: &crate::transcript_query::QuerySpec,
     control: &TranscriptControl<'_>,
 ) -> Result<Option<SearchHit>, ReaderError> {
     let mut replay = Replay::new(&session.sources, control);
-    let mut hits = 0;
+    let mut hits = 0usize;
     let mut snippets = Vec::new();
-    for item in &session.items {
+    let mut turn_no = 0usize;
+    let mut saw_body = false;
+    let mut in_question = false;
+    for (item_index, item) in session.items.iter().enumerate() {
         control.check()?;
-        let show_snippet = snippets.len() < SNIPPETS;
-        let (matched, snippet) = match &item.body {
-            Body::Text(text) => match_text(item.kind, text, &mut replay, needle, show_snippet)?,
-            Body::Tool(tool) => {
-                let mut found = match_literal(item.kind, &tool.summary, needle, show_snippet)?;
-                if !found.0 {
-                    if let Some(output) = &tool.output {
-                        found = match_text(item.kind, output, &mut replay, needle, show_snippet)?;
-                    }
-                }
-                if !found.0 {
-                    if let Some((pointer, _, _)) = &tool.change {
-                        found = match_literal(
-                            item.kind,
-                            &replay.change(*pointer)?.diff,
-                            needle,
-                            show_snippet,
-                        )?;
-                    }
-                }
-                found
+        if super::is_turn_question(item) {
+            if saw_body || !in_question {
+                turn_no += 1;
+                saw_body = false;
+                in_question = true;
             }
-            Body::Image { .. } => (false, None),
-        };
-        hits += usize::from(matched);
-        snippets.extend(snippet);
+        } else {
+            saw_body = true;
+            in_question = false;
+        }
+        if !spec.scope.matches_kind(item.kind) {
+            continue;
+        }
+        let text = super::collect_item_search_text(item, &mut replay, 512 * 1024)?;
+        if text.is_empty() {
+            continue;
+        }
+        let (count, range) = spec.evaluate(&text);
+        if count > 0 {
+            hits += 1;
+            if snippets.len() < SNIPPETS {
+                if let Some((s, e)) = range {
+                    let (before, matched, after) =
+                        crate::transcript_query::extract_snippet(&text, s, e);
+                    snippets.push(Snippet {
+                        kind: item.kind.to_owned(),
+                        before,
+                        r#match: matched,
+                        after,
+                        item_index: Some(item_index),
+                        turn_number: Some(turn_no),
+                    });
+                }
+            }
+        }
     }
     replay.finish()?;
     Ok((hits > 0).then(|| SearchHit {
@@ -566,6 +450,221 @@ fn search_session(
         hits,
         snippets,
     }))
+}
+
+fn index_session_rows(
+    session: &Session,
+    control: &TranscriptControl<'_>,
+) -> Result<Vec<crate::transcript_index::IndexItemRow>, ReaderError> {
+    let mut replay = Replay::new(&session.sources, control);
+    let mut rows = Vec::new();
+    let mut turn_no = 0usize;
+    let mut saw_body = false;
+    let mut in_question = false;
+    for (item_index, item) in session.items.iter().enumerate() {
+        control.check()?;
+        if super::is_turn_question(item) {
+            if saw_body || !in_question {
+                turn_no += 1;
+                saw_body = false;
+                in_question = true;
+            }
+        } else {
+            saw_body = true;
+            in_question = false;
+        }
+        let body = super::collect_item_search_text(item, &mut replay, 128 * 1024)?;
+        if !body.trim().is_empty() {
+            rows.push(crate::transcript_index::IndexItemRow {
+                item_index,
+                turn_number: turn_no,
+                kind: item.kind.to_owned(),
+                body,
+            });
+        }
+    }
+    replay.finish()?;
+    Ok(rows)
+}
+
+/// Search saved entries in the supplied order, backed by the rebuildable FTS5 index when
+/// `usage_dir` is provided and seamlessly falling back to parallel streaming scans.
+pub fn search_with_index(
+    entries: &[Entry],
+    roots: &Value,
+    query: &str,
+    usage_dir: Option<&std::path::Path>,
+    budget: Duration,
+    control: &TranscriptControl<'_>,
+) -> Result<Batch<SearchHit>, ReaderError> {
+    let query = js_trim(query);
+    if !allowed_text(query, 120) {
+        return Err(ReaderError::InvalidSearch);
+    }
+    let Some(spec) = crate::transcript_query::QuerySpec::parse(
+        query,
+        false,
+        crate::transcript_query::SearchScope::All,
+    ) else {
+        return Err(ReaderError::InvalidSearch);
+    };
+
+    // Fast FTS5 path when usage_dir is available and query can use FTS5 candidate recall.
+    if let (Some(dir), Some(_)) = (usage_dir, spec.fts5_match_expr()) {
+        if let Some(mut index) = crate::transcript_index::TranscriptSearchIndex::open(dir) {
+            let started = Instant::now();
+            let index_budget = budget.min(Duration::from_millis(2500));
+            let mut lists: HashMap<Format, HashMap<String, PathBuf>> = HashMap::new();
+            let mut covered_keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let mut scanned = 0usize;
+
+            for entry in entries {
+                control.check()?;
+                let Ok(format) = Format::parse(&entry.agent) else {
+                    scanned += 1;
+                    continue;
+                };
+                if !valid_id(&entry.id) {
+                    scanned += 1;
+                    continue;
+                }
+                if !format.database() {
+                    if !lists.contains_key(&format) {
+                        let agent_roots: Vec<String> = roots[format.name()]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect();
+                        let listed = match file_index(format, &agent_roots, control) {
+                            Ok(map) => map,
+                            Err(_) => {
+                                control.check()?;
+                                HashMap::new()
+                            }
+                        };
+                        lists.insert(format, listed);
+                    }
+                    let Some(file) = lists.get(&format).and_then(|m| m.get(&entry.id)) else {
+                        scanned += 1;
+                        continue;
+                    };
+                    let meta_stamp = std::fs::metadata(file)
+                        .ok()
+                        .map(|m| {
+                            let mtime = m
+                                .modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map_or(0u128, |d| d.as_millis());
+                            format!("{}:{}", m.len(), mtime)
+                        })
+                        .unwrap_or_default();
+                    let already =
+                        index.stamp_of(&entry.key).as_deref() == Some(meta_stamp.as_str());
+                    if already {
+                        covered_keys.insert(entry.key.as_str());
+                        scanned += 1;
+                        continue;
+                    }
+                    if scanned > 0 && started.elapsed() >= index_budget {
+                        break;
+                    }
+                    match Sources::from_listed(format, file.to_owned(), &entry.id, false, control) {
+                        Ok(sources) => match Session::index(sources, true, None, control) {
+                            Ok(Some(session)) => {
+                                let rows = index_session_rows(&session, control)?;
+                                if index.upsert_session(&entry.key, &entry.agent, &meta_stamp, &rows)
+                                {
+                                    covered_keys.insert(entry.key.as_str());
+                                }
+                            }
+                            Ok(None) => {
+                                covered_keys.insert(entry.key.as_str());
+                            }
+                            Err(_) => {
+                                control.check()?;
+                            }
+                        },
+                        Err(_) => {
+                            control.check()?;
+                        }
+                    }
+                    scanned += 1;
+                } else {
+                    if scanned > 0 && started.elapsed() >= index_budget {
+                        break;
+                    }
+                    let agent_roots: Vec<String> = roots[format.name()]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    match crate::transcript_database::resolve(
+                        format,
+                        &entry.id,
+                        &agent_roots,
+                        control,
+                    ) {
+                        Ok(sources) => {
+                            let stamp = sources.stamp().to_owned();
+                            if index.stamp_of(&entry.key).as_deref() == Some(stamp.as_str()) {
+                                covered_keys.insert(entry.key.as_str());
+                                scanned += 1;
+                                continue;
+                            }
+                            match Session::index(sources, true, None, control) {
+                                Ok(Some(session)) => {
+                                    let rows = index_session_rows(&session, control)?;
+                                    if index.upsert_session(&entry.key, &entry.agent, &stamp, &rows)
+                                    {
+                                        covered_keys.insert(entry.key.as_str());
+                                    }
+                                }
+                                Ok(None) => {
+                                    covered_keys.insert(entry.key.as_str());
+                                }
+                                Err(_) => {
+                                    control.check()?;
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            control.check()?;
+                        }
+                    }
+                    scanned += 1;
+                }
+            }
+
+            if let Some(mut hit_map) = index.query_indexed(&spec, &covered_keys) {
+                index.shrink_memory();
+                let mut results = Vec::new();
+                for entry in entries.iter().take(scanned) {
+                    if let Some(hit) = hit_map.remove(&entry.key) {
+                        results.push(hit);
+                    }
+                }
+                return Ok(Batch { results, scanned });
+            }
+            index.shrink_memory();
+        }
+    }
+
+    let primary = spec.primary_prefilter().to_owned();
+    Scan {
+        roots,
+        prefilter: &forms(&primary),
+        codex_event_fallback: true,
+        budget,
+        control,
+    }
+    .run(entries, |entry, session| {
+        search_session_spec(entry, session, &spec, control)
+    })
 }
 
 /// Search saved entries in the supplied order. At least the first entry is attempted even on an expired sweep budget.
@@ -576,21 +675,7 @@ pub fn search(
     budget: Duration,
     control: &TranscriptControl<'_>,
 ) -> Result<Batch<SearchHit>, ReaderError> {
-    let query = js_trim(query);
-    if !allowed_text(query, 120) {
-        return Err(ReaderError::InvalidSearch);
-    }
-    let needle = query.to_lowercase();
-    Scan {
-        roots,
-        prefilter: &forms(&needle),
-        codex_event_fallback: true,
-        budget,
-        control,
-    }
-    .run(entries, |entry, session| {
-        search_session(entry, session, &needle, control)
-    })
+    search_with_index(entries, roots, query, None, budget, control)
 }
 
 fn slashes(value: &str) -> String {

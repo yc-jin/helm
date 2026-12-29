@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { Avatar, Button, Card, Select, SettingRow, Switch } from "@ui/kit";
+import { useEffect, useState } from "react";
+import { Avatar, Button, Card, Segmented, Select, SettingRow, Switch } from "@ui/kit";
 import { useDesktopShell } from "@ui/data/shell-host";
 import { openGuide } from "../quota/guide";
 import { openProductTour } from "../tour/trigger";
 import { isInteractiveDemoMode } from "../sources/demo-agent-bridge";
-import { getGlobals, getSettingsHost, setMotionPreference, showView, useMotionPreference, useProfile, useTheme, type MotionPreference, type ThemePreference } from "@ui/data";
-import { Block, Section } from "./search";
+import { getGlobals, getSettingsHost, setMotionPreference, showView, useMotionPreference, useProfile, useTheme, useViewActive, type MotionPreference, type ThemePreference } from "@ui/data";
+import { Block, Section, useSettingsSectionActive } from "./search";
 import { WidgetLayouts } from "./widgets";
 
 const themes: { value: ThemePreference; label: string }[] = [{ value: "system", label: "跟随系统" }, { value: "light", label: "浅色" }, { value: "dark", label: "深色" }];
@@ -14,11 +14,71 @@ const motions: { value: MotionPreference; label: string }[] = [{ value: "system"
 const STARTS = [["quota", "概览"], ["stats", "统计"], ["projects", "项目"], ["sessions", "会话"], ["sources", "Agent 管理"], ["settings", "设置"]].map(([value, label]) => ({ value, label }));
 const START_KEY = "agentusage.startView";
 const savedStart = () => { try { const v = localStorage.getItem(START_KEY); return v === "usage" || v === "cost" ? "stats" : v || "quota"; } catch { return "quota"; } };
-const KEYS = [["Ctrl K", "快速切换会话、项目和页面"], ["Ctrl B", "显示或隐藏左侧菜单"], ["Ctrl Shift B", "显示或隐藏右侧概要"], ["Ctrl F", "在阅读的会话里查找"], ["Ctrl Enter", "在快速切换里并排打开"], ["Esc", "关闭弹窗，或清空搜索"]];
+const KEYS = [["Ctrl K", "全站命令、项目直达与会话切换"], ["Ctrl B", "显示或隐藏左侧菜单"], ["Ctrl Shift B", "显示或隐藏右侧概要"], ["Ctrl F", "在阅读的会话里查找"], ["Ctrl Enter", "在快速切换里并排打开"], ["Esc", "关闭弹窗，或清空搜索"]];
+const HOTKEY_PRESETS = ["Alt+Space", "Ctrl+Shift+H", "Alt+Shift+Q", "Ctrl+Alt+H"];
+
+function formatRecordedAccelerator(event: KeyboardEvent): string | null {
+  const mods: string[] = [];
+  if (event.ctrlKey) mods.push("Ctrl");
+  if (event.altKey) mods.push("Alt");
+  if (event.shiftKey) mods.push("Shift");
+  if (event.metaKey) mods.push("Win");
+  if (!mods.length) return null;
+  const key = event.key;
+  if (["Control", "Alt", "Shift", "Meta", "Dead", "Process"].includes(key)) return null;
+  let token = "";
+  if (key === " ") token = "Space";
+  else if (/^[a-z0-9]$/i.test(key)) token = key.toUpperCase();
+  else if (/^F([1-9]|1[0-2])$/i.test(key)) token = key.toUpperCase();
+  else if (["Tab", "Home", "End", "PageUp", "PageDown", "Insert", "Delete", "Backspace"].includes(key)) token = key;
+  else if (key.startsWith("Arrow")) token = key.slice(5);
+  else if ("`-=[]\\;',./".includes(key)) token = key;
+  else return null;
+  return [...mods, token].join("+");
+}
 
 export function General({ onEditProfile }: { onEditProfile: () => void }) {
   const profile = useProfile(), theme = useTheme(), motion = useMotionPreference();
   const name = profile.name || "本机用户", [start, setStart] = useState(savedStart), shell = useDesktopShell();
+  const [recordingHotkey, setRecordingHotkey] = useState(false);
+  const settingsActive = useViewActive("settings");
+  const generalActive = useSettingsSectionActive("general");
+  const hotkeyVisible = settingsActive && generalActive;
+  const hotkey = shell.state?.hotkey ?? { enabled: false, accelerator: "Alt+Space", target: "mini" as const };
+  useEffect(() => {
+    if (!hotkeyVisible && recordingHotkey) setRecordingHotkey(false);
+  }, [hotkeyVisible, recordingHotkey]);
+  useEffect(() => {
+    if (!recordingHotkey || !hotkeyVisible) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        setRecordingHotkey(false);
+        return;
+      }
+      const accel = formatRecordedAccelerator(event);
+      if (!accel) return;
+      setRecordingHotkey(false);
+      void shell.set({ hotkey: { accelerator: accel } });
+    };
+    const onBlur = () => setRecordingHotkey(false);
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest("[data-settings-hotkey]")) setRecordingHotkey(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [recordingHotkey, hotkeyVisible, shell]);
+  const hotkeyOptions = HOTKEY_PRESETS.includes(hotkey.accelerator)
+    ? HOTKEY_PRESETS.map(v => ({ value: v, label: v }))
+    : [{ value: hotkey.accelerator, label: `${hotkey.accelerator}（自定义）` }, ...HOTKEY_PRESETS.map(v => ({ value: v, label: v }))];
   const changeStart = (value: string) => { setStart(value); try { localStorage.setItem(START_KEY, value); } catch { /* Stays the default next time. */ } };
   const canOpenGuide = Boolean(window.usageBridge || isInteractiveDemoMode());
   return <Section name="general" title="常规">
@@ -49,11 +109,48 @@ export function General({ onEditProfile }: { onEditProfile: () => void }) {
         </div>
       </Card>
     </Block>
-    {shell.state ? <Block keywords="托盘 开机 自启 后台 关闭窗口">
-      <Card title="后台运行">
+    {shell.state ? <Block keywords="托盘 开机 自启 后台 关闭窗口 全局 热键 呼出 迷你卡 Alt Space">
+      <Card title="后台运行与全局热键">
         <div data-settings-desktop>
-          {shell.state.tray ? <SettingRow title="关闭窗口后留在托盘" control={<Switch labelHidden label="关闭窗口后留在托盘" checked={shell.state.closeToTray} onChange={value => shell.set({ closeToTray: value })} />} /> : null}
-          <SettingRow title="开机时启动，留在托盘" description={shell.state.login.available ? undefined : "安装版才能设置"} control={<Switch labelHidden label="开机时启动，留在托盘" checked={shell.state.login.open} disabled={!shell.state.login.available} onChange={value => shell.set({ login: value })} />} />
+          {shell.state.tray ? <SettingRow title="关闭窗口后留在托盘" control={<Switch labelHidden label="关闭窗口后留在托盘" checked={shell.state.closeToTray} onChange={value => void shell.set({ closeToTray: value })} />} /> : null}
+          <SettingRow title="开机时启动，留在托盘" description={shell.state.login.available ? undefined : "安装版才能设置"} control={<Switch labelHidden label="开机时启动，留在托盘" checked={shell.state.login.open} disabled={!shell.state.login.available} onChange={value => void shell.set({ login: value })} />} />
+          <SettingRow
+            title="全局呼出热键"
+            description="在任意编辑器或终端中一键呼出 Helm（默认关闭，不占用系统快捷键）"
+            control={<Switch labelHidden label="启用全局呼出热键" checked={hotkey.enabled} onChange={value => void shell.set({ hotkey: { enabled: value } })} />}
+          />
+          <SettingRow
+            title="快捷键组合"
+            description={recordingHotkey ? "请直接按下组合键（需含 Ctrl/Alt/Shift），按 Esc 取消" : "冲突时自动提示，不覆盖现有程序热键"}
+            control={
+              <div className="flex items-center gap-2" data-settings-hotkey>
+                <Select
+                  value={hotkey.accelerator}
+                  onChange={value => void shell.set({ hotkey: { accelerator: value } })}
+                  options={hotkeyOptions}
+                  aria-label="全局呼出快捷键组合"
+                />
+                <Button variant={recordingHotkey ? "primary" : "secondary"} size="compact" onClick={() => setRecordingHotkey(v => !v)}>
+                  {recordingHotkey ? "按下组合键…" : "录制"}
+                </Button>
+              </div>
+            }
+          />
+          <SettingRow
+            title="热键呼出目标"
+            control={
+              <Segmented
+                size="compact"
+                value={hotkey.target}
+                onChange={target => void shell.set({ hotkey: { target } })}
+                aria-label="全局热键呼出目标"
+                items={[
+                  { value: "mini", label: "托盘迷你卡" },
+                  { value: "main", label: "主窗口" },
+                ]}
+              />
+            }
+          />
         </div>
       </Card>
     </Block> : null}

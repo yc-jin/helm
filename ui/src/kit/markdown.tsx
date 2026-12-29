@@ -302,17 +302,71 @@ function parseMarkdownUncached(source: string): Block[] {
   return blocks;
 }
 
-/** Text with every occurrence of query (lower case) marked; the current find result is marked strongest. */
+/** Extract positive include terms/phrases from multi-word / quoted / -exclude find queries. */
+export function parseFindTerms(raw: string): string[] {
+  const input = raw.trim();
+  if (!input) return [];
+  const terms: string[] = [];
+  const seen = new Set<string>();
+  const re = /(-?)"([^"]*)"|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(input)) !== null) {
+    let neg = false;
+    let tok = "";
+    if (m[2] !== undefined) {
+      neg = m[1] === "-";
+      tok = m[2].trim();
+    } else if (m[3]) {
+      const rawTok = m[3];
+      if (rawTok.startsWith("-") && rawTok.length > 1) {
+        neg = true;
+        tok = rawTok.slice(1);
+      } else {
+        tok = rawTok;
+      }
+    }
+    if (neg || !tok) continue;
+    const norm = tok.toLowerCase();
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      terms.push(norm);
+    }
+  }
+  terms.sort((a, b) => b.length - a.length);
+  return terms;
+}
+
+export function matchesFindTerms(text: string | null | undefined, query: string): boolean {
+  if (!text) return false;
+  const terms = parseFindTerms(query);
+  if (!terms.length) return false;
+  const lower = text.toLowerCase();
+  return terms.every(term => lower.includes(term));
+}
+
+/** Text with every occurrence of positive include terms marked; the current find result is marked strongest. */
 export function Highlight({ text, query, current }: { text: string; query: string; current?: boolean }) {
   if (!query) return <>{text}</>;
+  const terms = parseFindTerms(query);
+  if (!terms.length) return <>{text}</>;
   const lower = text.toLowerCase(), parts: ReactNode[] = [];
-  let from = 0, at = lower.indexOf(query), n = 0;
-  while (at >= 0 && n < 400) {
-    parts.push(text.slice(from, at));
-    parts.push(<mark key={"m" + n} data-find-mark data-find-current={current || undefined} className={"rounded-lg px-0.5 " + (current ? "bg-foreground text-background" : "bg-selected text-inherit")}>{text.slice(at, at + query.length)}</mark>);
-    from = at + query.length; at = lower.indexOf(query, from); n++;
+  let from = 0, n = 0;
+  while (from < text.length && n < 400) {
+    let bestAt = -1, bestLen = 0;
+    for (const term of terms) {
+      const idx = lower.indexOf(term, from);
+      if (idx >= 0 && (bestAt === -1 || idx < bestAt || (idx === bestAt && term.length > bestLen))) {
+        bestAt = idx;
+        bestLen = term.length;
+      }
+    }
+    if (bestAt < 0 || bestLen <= 0) break;
+    if (bestAt > from) parts.push(text.slice(from, bestAt));
+    parts.push(<mark key={"m" + n} data-find-mark data-find-current={current || undefined} className={"rounded-lg px-0.5 " + (current ? "bg-foreground text-background" : "bg-selected text-inherit")}>{text.slice(bestAt, bestAt + bestLen)}</mark>);
+    from = bestAt + bestLen;
+    n++;
   }
-  parts.push(text.slice(from));
+  if (from < text.length) parts.push(text.slice(from));
   return <>{parts.map((part, index) => <Fragment key={index}>{part}</Fragment>)}</>;
 }
 

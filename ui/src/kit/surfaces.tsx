@@ -25,6 +25,25 @@ interface SheetProps {
   /** Optional Escape-key interceptor (runs only when not IME-composing). Call event.preventDefault() to override closing. */
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }
+// Shared singleton window-width store so N mounted closed <Sheet>s register 1 listener instead of N.
+let sharedViewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
+const viewportListeners = new Set<() => void>();
+let viewportBound = false;
+function subscribeViewportWidth(listener: () => void) {
+  viewportListeners.add(listener);
+  if (!viewportBound && typeof window !== "undefined") {
+    viewportBound = true;
+    window.addEventListener("resize", () => {
+      const next = window.innerWidth;
+      if (next === sharedViewportWidth) return;
+      sharedViewportWidth = next;
+      for (const fn of viewportListeners) fn();
+    }, { passive: true });
+  }
+  return () => { viewportListeners.delete(listener); };
+}
+const getViewportWidth = () => sharedViewportWidth;
+
 // The widget column (window-shell.js) docks or floats on the right: body.summary-docked / summary-floating.
 const widgetsOpen = () => !document.body.classList.contains("session-reading") && (document.body.classList.contains("summary-docked") || document.body.classList.contains("summary-floating"));
 // Every sheet stays inside the window and scrolls its body (owner 2026-11-01: the price editor's 43 candidates
@@ -33,7 +52,7 @@ export function Sheet({ open, onOpenChange, title, description, size = "sm", aut
   placement = "center", dismissDrag = false, floating = false, icon, subtitle, returnFocusTo, onEscapeKeyDown, children }: SheetProps) {
   const lastOpen = useRef(false), trigger = useRef<HTMLElement | null>(null);
   const presentation = useRef({ placement, size });
-  const retained = useRef({ title, description, icon, subtitle, subHeader, footer, children });
+  const retained = useRef<{ title: string; description?: string; icon?: ReactNode; subtitle?: ReactNode; subHeader?: ReactNode; footer?: ReactNode; children: ReactNode }>({ title, description, icon, subtitle, subHeader, footer, children });
   // A floating detail card on the right moves to the left while the widget column is open, so it never
   // covers the widgets; opening the column with the card shown moves it over (owner 2026-10-29).
   const widgets = useSyncExternalStore(subscribeBodyClass, widgetsOpen);
@@ -41,11 +60,18 @@ export function Sheet({ open, onOpenChange, title, description, size = "sm", aut
     presentation.current = { placement: placement === "right" && floating && widgets ? "left" : placement, size };
     retained.current = { title, description, icon, subtitle, subHeader, footer, children };
   }
+  // Release heavy children/subHeader/footer references after exit transition settles so closed Sheets hold 0 memory.
+  useEffect(() => {
+    if (open) return;
+    const timer = setTimeout(() => {
+      retained.current = { title: retained.current.title, description: undefined, icon: undefined, subtitle: undefined, subHeader: undefined, footer: undefined, children: null };
+    }, 340);
+    return () => clearTimeout(timer);
+  }, [open]);
   const shownPlacement = presentation.current.placement, shownSize = presentation.current.size;
   const shown = open ? { title, description, icon, subtitle, subHeader, footer, children } : retained.current;
-  const panel = useRef<HTMLDivElement>(null), shift = useMotionValue(0), { full } = useKitMotion(), [viewport, setViewport] = useState(innerWidth), dragging = useRef<{ id: number; start: number; previous: number; time: number; velocity: number } | null>(null), snap = useRef<ReturnType<typeof animate> | null>(null);
+  const panel = useRef<HTMLDivElement>(null), shift = useMotionValue(0), { full } = useKitMotion(), viewport = useSyncExternalStore(subscribeViewportWidth, getViewportWidth, getViewportWidth), dragging = useRef<{ id: number; start: number; previous: number; time: number; velocity: number } | null>(null), snap = useRef<ReturnType<typeof animate> | null>(null);
   const side = shownPlacement !== "center", isReader = shownSize === "reader", bounded = scrollable || side || isReader, integratedBar = typeof document !== "undefined" && document.body.classList.contains("integrated-titlebar"), width = Math.min(viewport - (floating && side ? 32 : 0), floating && side ? (shownSize === "sm" ? 360 : shownSize === "xl" || isReader ? Math.min(680, Math.max(460, viewport - 48)) : 460) : shownSize === "sm" ? 400 : shownSize === "lg" ? 540 : isReader ? Math.min(980, viewport - 32) : 880), direction = shownPlacement === "left" ? -1 : 1;
-  useEffect(() => { const resize = () => setViewport(innerWidth); window.addEventListener("resize", resize); return () => window.removeEventListener("resize", resize); }, []);
   useLayoutEffect(() => {
     if (open) { snap.current?.stop(); shift.set(0); }
     if (!side) return;
@@ -205,6 +231,10 @@ export function OutlineNav({ items, active, onSelect, fill = true, mono = false,
       lastFollowAt.current = performance.now();
       const nav = root.current, item = nav?.querySelector<HTMLElement>('[data-outline-item="' + CSS.escape(active) + '"]');
       if (!nav || !item) return;
+      if (!fill || nav.scrollHeight <= nav.clientHeight) {
+        item.scrollIntoView({ block: "nearest" });
+        return;
+      }
       if (item.offsetTop < nav.scrollTop) nav.scrollTop = item.offsetTop;
       else if (item.offsetTop + item.offsetHeight > nav.scrollTop + nav.clientHeight) nav.scrollTop = item.offsetTop + item.offsetHeight - nav.clientHeight;
     };
@@ -282,8 +312,8 @@ export function Value({ value, unknown = "未知", className }: {
     data-value={value == null ? "unknown" : undefined}>{value ?? unknown}</span>;
 }
 // Read-only multi-line text (a JSON preview). Focusable so the keyboard can scroll it.
-export function CodeBlock({ text, "aria-label": label }: { text: string; "aria-label": string }) {
-  return <pre tabIndex={0} aria-label={label} className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-surface-2 p-4 font-mono text-caption text-foreground">{text}</pre>;
+export function CodeBlock({ text, "aria-label": label, wrap = true }: { text: string; "aria-label": string; wrap?: boolean }) {
+  return <pre tabIndex={0} aria-label={label} className={"max-h-64 overflow-auto rounded-xl bg-surface-2 p-4 font-mono text-caption text-foreground " + (wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre")}>{text}</pre>;
 }
 // A bounded scrolling list. The edge fades show only where content continues, and drop while
 // focus is inside so the focused row reads fully; at either end the wheel moves the page on.

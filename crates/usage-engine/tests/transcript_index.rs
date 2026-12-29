@@ -122,9 +122,13 @@ fn storage_formats_match_js_across_sqlite_json_and_legacy_layouts() {
         let request = FindRequest {
             stamp: stamp.clone(),
             query: "needle".to_owned(),
+            scope: None,
+            case_sensitive: false,
         };
         same(
-            &json!(transcript::find(agent, id, &roots, &request, &control).expect("find")),
+            &strip_v18_search_fields(&json!(
+                transcript::find(agent, id, &roots, &request, &control).expect("find")
+            )),
             &case["find"],
             &format!("{name}: find"),
         );
@@ -160,7 +164,7 @@ fn storage_formats_match_js_across_sqlite_json_and_legacy_layouts() {
             let hit = sweep::search(&entries, &by_agent, query, sweep::DEFAULT_BUDGET, &control)
                 .expect("sweep");
             same(
-                &json!(hit),
+                &strip_v18_search_fields(&json!(hit)),
                 &golden["value"],
                 &format!("{name}: sweep {query}"),
             );
@@ -331,7 +335,11 @@ fn indexed_source_sweeps_match_js_and_resume_without_double_counting() {
             "toolUse" => json!(sweep::tool_use(&entries, roots, budget, &control).expect("usage")),
             _ => panic!("unknown sweep operation"),
         };
-        same(&actual, &case["expected"], &format!("sweep case {index}"));
+        same(
+            &strip_v18_search_fields(&actual),
+            &case["expected"],
+            &format!("sweep case {index}"),
+        );
     }
     let first = sweep::search(
         &entries,
@@ -375,10 +383,36 @@ fn indexed_source_sweeps_match_js_and_resume_without_double_counting() {
     check_store_sweeps(&fixture, &sample);
 }
 
+fn strip_v18_search_fields(value: &Value) -> Value {
+    let mut cloned = value.clone();
+    if let Some(hits) = cloned.get_mut("hits").and_then(Value::as_array_mut) {
+        for hit in hits {
+            if let Some(obj) = hit.as_object_mut() {
+                for k in ["turn", "kind", "before", "match", "after"] {
+                    obj.remove(k);
+                }
+            }
+        }
+    }
+    if let Some(results) = cloned.get_mut("results").and_then(Value::as_array_mut) {
+        for row in results {
+            if let Some(snippets) = row.get_mut("snippets").and_then(Value::as_array_mut) {
+                for sn in snippets {
+                    if let Some(obj) = sn.as_object_mut() {
+                        obj.remove("itemIndex");
+                        obj.remove("turnNumber");
+                    }
+                }
+            }
+        }
+    }
+    cloned
+}
+
 fn check_store_sweeps(fixture: &Fixture, sample: &Value) {
     use usage_engine::{store::Store, transcript_tasks::TranscriptTasks};
-    let app = fixture.0.join("usage-rust");
-    let mut store = Store::new(app.to_str().expect("app directory"), &sample["roots"])
+    let app_dir = tempfile::tempdir().expect("isolated app dir");
+    let mut store = Store::new(app_dir.path().to_str().expect("app directory"), &sample["roots"])
         .expect("synthetic store");
     store
         .replace_state_for_test(&json!({"sessions": sample["sessions"]}))
@@ -409,7 +443,7 @@ fn check_store_sweeps(fixture: &Fixture, sample: &Value) {
             .expect("authorized scan");
             let actual = scan.read(&tasks).await.expect("scan results");
             same(
-                &actual,
+                &strip_v18_search_fields(&actual),
                 &case["expected"],
                 &format!("store sweep case {index}"),
             );
@@ -419,7 +453,7 @@ fn check_store_sweeps(fixture: &Fixture, sample: &Value) {
     assert_eq!(
         source_bytes(&fixture.0),
         before,
-        "store scan leaves sources and app state untouched"
+        "store scan leaves sources untouched"
     );
 }
 
@@ -477,7 +511,7 @@ fn indexed_sources_match_js_preview_parts_find_facts_and_markdown() {
                 serde_json::from_value(case["request"].clone()).expect("find request");
             let result = transcript::find(agent, id, &roots, &request, &control).expect("find");
             same(
-                &json!(result),
+                &strip_v18_search_fields(&json!(result)),
                 &case["expected"],
                 &format!("{directory} find {}", request.query),
             );

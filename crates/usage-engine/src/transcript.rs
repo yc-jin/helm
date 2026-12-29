@@ -994,6 +994,10 @@ pub struct PartRequest {
 pub struct FindRequest {
     pub stamp: String,
     pub query: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub case_sensitive: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1011,6 +1015,16 @@ pub struct MarkdownRequest {
 pub struct Hit {
     pub index: usize,
     pub count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#match: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1239,70 +1253,190 @@ fn page(text: String, from: usize, to: usize, total: usize, clipped: bool) -> Va
     json!({"text": text, "offset": from, "total": total, "next": (to < total).then_some(to), "clipped": clipped})
 }
 
-struct Matcher<'a> {
-    needle: &'a [u8],
-    prefix: Vec<usize>,
-    matched: usize,
-    count: usize,
+const FIND_CACHE_MAX_SESSIONS: usize = 3;
+const FIND_CACHE_MAX_BYTES: usize = 12 * 1024 * 1024;
+const FIND_CACHE_MAX_ITEM_BYTES: usize = 2 * 1024 * 1024;
+
+struct CachedFindItem {
+    index: usize,
+    turn: usize,
+    kind: &'static str,
+    text: String,
 }
 
-impl<'a> Matcher<'a> {
-    fn new(needle: &'a str) -> Self {
-        let needle = needle.as_bytes();
-        let mut prefix = vec![0; needle.len()];
-        let mut matched = 0;
-        for position in 1..needle.len() {
-            while matched > 0 && needle[position] != needle[matched] {
-                matched = prefix[matched - 1];
-            }
-            if needle[position] == needle[matched] {
-                matched += 1;
-            }
-            prefix[position] = matched;
-        }
-        Self {
-            needle,
-            prefix,
-            matched: 0,
-            count: 0,
-        }
-    }
+struct CachedFindSession {
+    cache_key: String,
+    items: std::sync::Arc<Vec<CachedFindItem>>,
+    approx_bytes: usize,
+}
 
-    fn visit(&mut self, text: &str) {
-        if text.is_ascii() {
-            for &byte in text.as_bytes() {
-                self.accept(byte.to_ascii_lowercase());
-            }
-            return;
-        }
-        let lower = text.to_lowercase();
-        for byte in lower.bytes() {
-            self.accept(byte);
-        }
-    }
+fn find_cache() -> &'static std::sync::Mutex<std::collections::VecDeque<CachedFindSession>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::VecDeque<CachedFindSession>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+}
 
-    fn accept(&mut self, byte: u8) -> bool {
-        while self.matched > 0 && byte != self.needle[self.matched] {
-            self.matched = self.prefix[self.matched - 1];
-        }
-        if byte == self.needle[self.matched] {
-            self.matched += 1;
-        }
-        if self.matched != self.needle.len() {
-            return false;
-        }
-        self.count += 1;
-        self.matched = 0;
-        true
-    }
-
-    fn field(&mut self, text: &str) {
-        self.matched = 0;
-        self.visit(text);
+/// Releases cached in-session search text buffers when parking to tray or freeing memory.
+pub fn clear_find_cache() {
+    if let Ok(mut guard) = find_cache().lock() {
+        guard.clear();
+        guard.shrink_to_fit();
     }
 }
 
-/// Count full-text matches, including across fragments joined into one reply.
+fn is_turn_question(item: &Item) -> bool {
+    item.side.is_none()
+        && (item.kind == "user"
+            || matches!(&item.body, Body::Image { from, .. } if *from == "user"))
+}
+
+fn append_capped_raw(buf: &mut String, part: &str, max_bytes: usize) {
+    if buf.len() >= max_bytes || part.is_empty() {
+        return;
+    }
+    let rem = max_bytes.saturating_sub(buf.len());
+    if part.len() <= rem {
+        buf.push_str(part);
+    } else {
+        let mut end = rem;
+        while end > 0 && !part.is_char_boundary(end) {
+            end -= 1;
+        }
+        buf.push_str(&part[..end]);
+    }
+}
+
+fn append_capped_field(buf: &mut String, part: &str, max_bytes: usize) {
+    if buf.len() >= max_bytes || part.is_empty() {
+        return;
+    }
+    if !buf.is_empty() {
+        buf.push('\u{001f}');
+    }
+    append_capped_raw(buf, part, max_bytes);
+}
+
+fn collect_item_search_text(
+    item: &Item,
+    replay: &mut Replay<'_, '_>,
+    max_bytes: usize,
+) -> Result<String, ReaderError> {
+    let mut out = String::new();
+    match &item.body {
+        Body::Text(text) => {
+            text.visit_until(replay, 0, text.length, |fragment| {
+                append_capped_raw(&mut out, fragment, max_bytes);
+                if out.len() >= max_bytes {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })?;
+        }
+        Body::Tool(tool) => {
+            append_capped_field(&mut out, &tool.summary, max_bytes);
+            if let Some(output) = &tool.output {
+                if out.len() < max_bytes {
+                    if !out.is_empty() {
+                        out.push('\u{001f}');
+                    }
+                    output.visit_until(replay, 0, output.length, |fragment| {
+                        append_capped_raw(&mut out, fragment, max_bytes);
+                        if out.len() >= max_bytes {
+                            ControlFlow::Break(())
+                        } else {
+                            ControlFlow::Continue(())
+                        }
+                    })?;
+                }
+            }
+            if out.len() < max_bytes {
+                if let Some((pointer, _, _)) = &tool.change {
+                    append_capped_field(&mut out, &replay.change(*pointer)?.diff, max_bytes);
+                }
+            }
+            append_capped_field(&mut out, &tool.name, max_bytes);
+        }
+        Body::Image { .. } => {}
+    }
+    Ok(out)
+}
+
+fn load_or_cache_find_session(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    stamp: &str,
+    control: &TranscriptControl<'_>,
+) -> Result<std::sync::Arc<Vec<CachedFindItem>>, ReaderError> {
+    let cache_key = format!("{agent}\0{id}\0{stamp}");
+    if let Ok(mut guard) = find_cache().lock() {
+        if let Some(pos) = guard.iter().position(|entry| entry.cache_key == cache_key) {
+            if let Some(entry) = guard.remove(pos) {
+                let items = std::sync::Arc::clone(&entry.items);
+                guard.push_back(entry);
+                return Ok(items);
+            }
+        }
+    }
+
+    let session = Session::read(agent, id, roots, Some(stamp), control)?;
+    let mut replay = Replay::new(&session.sources, control);
+    let mut built: Vec<CachedFindItem> = Vec::new();
+    let mut approx_bytes = 0usize;
+    let mut turn_no = 0usize;
+    let mut saw_body = false;
+    let mut in_question = false;
+    for (index, item) in session.items.iter().enumerate() {
+        control.check()?;
+        if is_turn_question(item) {
+            if saw_body || !in_question {
+                turn_no += 1;
+                saw_body = false;
+                in_question = true;
+            }
+        } else {
+            saw_body = true;
+            in_question = false;
+        }
+        let text = collect_item_search_text(item, &mut replay, FIND_CACHE_MAX_ITEM_BYTES)?;
+        if !text.is_empty() {
+            approx_bytes = approx_bytes.saturating_add(text.len() + 32);
+            built.push(CachedFindItem {
+                index,
+                turn: turn_no,
+                kind: item.kind,
+                text,
+            });
+        }
+    }
+    replay.finish()?;
+
+    let shared = std::sync::Arc::new(built);
+    if approx_bytes <= FIND_CACHE_MAX_BYTES {
+        if let Ok(mut guard) = find_cache().lock() {
+            guard.retain(|e| e.cache_key != cache_key);
+            while guard.len() >= FIND_CACHE_MAX_SESSIONS
+                || guard.iter().map(|e| e.approx_bytes).sum::<usize>() + approx_bytes
+                    > FIND_CACHE_MAX_BYTES
+            {
+                if guard.pop_front().is_none() {
+                    break;
+                }
+            }
+            guard.push_back(CachedFindSession {
+                cache_key,
+                items: std::sync::Arc::clone(&shared),
+                approx_bytes,
+            });
+        }
+    }
+    Ok(shared)
+}
+
+/// Count full-text matches with multi-term AND, quoted phrases, exclusions (`-term`),
+/// item-kind scope, and in-memory 3-session lookup cache.
 pub fn find(
     agent: &str,
     id: &str,
@@ -1310,47 +1444,48 @@ pub fn find(
     request: &FindRequest,
     control: &TranscriptControl<'_>,
 ) -> Result<FindResult, ReaderError> {
-    let needle = js_trim(&request.query).to_lowercase();
-    if needle.is_empty() || units(&needle) > 120 {
+    let raw = js_trim(&request.query);
+    if raw.is_empty() || units(raw) > 120 {
         return Err(ReaderError::InvalidPart);
     }
-    let session = Session::read(agent, id, roots, Some(&request.stamp), control)?;
-    let mut replay = Replay::new(&session.sources, control);
+    let scope = crate::transcript_query::SearchScope::parse(request.scope.as_deref());
+    let Some(spec) =
+        crate::transcript_query::QuerySpec::parse(raw, request.case_sensitive, scope)
+    else {
+        return Err(ReaderError::InvalidPart);
+    };
+    let cached_items = load_or_cache_find_session(agent, id, roots, &request.stamp, control)?;
     let mut hits = Vec::new();
-    let mut matcher = Matcher::new(&needle);
-    for (index, item) in session.items.iter().enumerate() {
+    let mut total = 0usize;
+    for entry in cached_items.iter() {
         control.check()?;
-        let old_count = matcher.count;
-        matcher.matched = 0;
-        match &item.body {
-            Body::Text(text) => text.visit(&mut replay, 0, text.length, |fragment| {
-                matcher.visit(fragment)
-            })?,
-            Body::Tool(tool) => {
-                matcher.field(&tool.name);
-                matcher.field(&tool.summary);
-                if let Some(output) = &tool.output {
-                    matcher.matched = 0;
-                    output.visit(&mut replay, 0, output.length, |fragment| {
-                        matcher.visit(fragment)
-                    })?;
-                }
-                if let Some((pointer, _, _)) = &tool.change {
-                    matcher.field(&replay.change(*pointer)?.diff);
-                }
-            }
-            Body::Image { .. } => {}
+        if !spec.scope.matches_kind(entry.kind) {
+            continue;
         }
-        let count = matcher.count - old_count;
-        if count > 0 && hits.len() < HITS {
-            hits.push(Hit { index, count });
+        let (count, first_range) = spec.evaluate(&entry.text);
+        if count > 0 {
+            total += count;
+            if hits.len() < HITS {
+                let (before, matched, after) = first_range
+                    .map(|(s, e)| {
+                        let (b, m, a) =
+                            crate::transcript_query::extract_snippet(&entry.text, s, e);
+                        (Some(b), Some(m), Some(a))
+                    })
+                    .unwrap_or((None, None, None));
+                hits.push(Hit {
+                    index: entry.index,
+                    count,
+                    turn: Some(entry.turn),
+                    kind: Some(entry.kind.to_owned()),
+                    before,
+                    r#match: matched,
+                    after,
+                });
+            }
         }
     }
-    replay.finish()?;
-    Ok(FindResult {
-        hits,
-        total: matcher.count,
-    })
+    Ok(FindResult { hits, total })
 }
 
 #[derive(Serialize)]

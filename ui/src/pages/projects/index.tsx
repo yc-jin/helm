@@ -244,6 +244,7 @@ export function ProjectsPage() {
   const [gitLoading, setGitLoading] = useState(false);
   const [gitError, setGitError] = useState("");
   const [gitSubView, setGitSubView] = useState<GitSubView>(() => savedProjectsUi.gitSubView);
+  const [worktreeSheetSeq, setWorktreeSheetSeq] = useState(0);
   const [worktreeId, setWorktreeId] = useState<string | null>(() => savedProjectsUi.worktreeId);
   const [branchFilter, setBranchFilter] = useState<string | null>(() => savedProjectsUi.branchFilter);
   const [gitQuery, setGitQuery] = useState(() => savedProjectsUi.gitQuery);
@@ -338,9 +339,16 @@ export function ProjectsPage() {
 
   useEffect(() => {
     if (!active) return;
-    void sessionsHost.ensure("all");
     void projectNavigation.ensureList();
-  }, [active, sessionsHost]);
+  }, [active]);
+
+  // Only pull full cross-project sessions when the active sub-view actually displays them.
+  useEffect(() => {
+    if (!active) return;
+    if (viewMode === "workbench" && (sel.tab === "overview" || sel.tab === "sessions")) {
+      void sessionsHost.ensure("all");
+    }
+  }, [active, viewMode, sel.tab, sessionsHost]);
 
   useEffect(() => {
     if (!active) setSwitcherOpen(false);
@@ -490,6 +498,7 @@ export function ProjectsPage() {
     }
   }, [bridge]);
 
+  const hasStaticSchemaRef = useRef(false);
   const loadMesh = useCallback(async (scopeId: string | null, focusId?: string | null) => {
     if (!bridge?.meshSnapshot) {
       setMeshSnapshot(null);
@@ -499,11 +508,17 @@ export function ProjectsPage() {
     setMeshLoading(true);
     try {
       const resolvedFocusId = focusId !== undefined ? focusId : (scopeId ?? selectedProjectId);
-      const reply = await bridge.meshSnapshot(scopeId, resolvedFocusId);
+      const includeStatic = !hasStaticSchemaRef.current;
+      const reply = await bridge.meshSnapshot(scopeId, resolvedFocusId, includeStatic);
       if (meshSeqRef.current !== seq) return;
       setMeshLoading(false);
       if (reply.ok) {
-        setMeshSnapshot(reply);
+        if (reply.customSurfaceSchema) hasStaticSchemaRef.current = true;
+        setMeshSnapshot(prev => includeStatic || !prev ? reply : {
+          ...reply,
+          customSurfaceSchema: reply.customSurfaceSchema ?? prev.customSurfaceSchema,
+          visualRubric: reply.visualRubric ?? prev.visualRubric,
+        });
         if (reply.revision) lastMeshRevisionRef.current = reply.revision;
       }
     } catch {
@@ -517,12 +532,21 @@ export function ProjectsPage() {
       setSwitcherOpen(false);
       setViewMode("board");
     };
+    const onOpenWorkbench = () => {
+      if (typeof window !== "undefined") window.__helmPendingOpenBoard = false;
+      setSwitcherOpen(false);
+      setViewMode("workbench");
+    };
     window.addEventListener("projects-open-board", onOpenBoard);
+    window.addEventListener("projects-open-workbench", onOpenWorkbench);
     if (typeof window !== "undefined" && window.__helmPendingOpenBoard) {
       window.__helmPendingOpenBoard = false;
       setViewMode("board");
     }
-    return () => window.removeEventListener("projects-open-board", onOpenBoard);
+    return () => {
+      window.removeEventListener("projects-open-board", onOpenBoard);
+      window.removeEventListener("projects-open-workbench", onOpenWorkbench);
+    };
   }, []);
 
   // Load mesh snapshot whenever viewing Board, Code Checks, or Storage so Agent reviews,
@@ -1460,7 +1484,7 @@ export function ProjectsPage() {
   const handleOpenBoardSeat = useCallback((seat: DerivedWorktreeSeat) => {
     setTimelineTarget(null);
     setViewMode("workbench");
-    if (seat.targetTab === "git") setGitSubView("worktrees");
+    if (seat.targetTab === "git") setGitSubView("changes");
     projectNavigation.focusProject({
       projectId: seat.projectId,
       tab: seat.targetTab,
@@ -2275,7 +2299,8 @@ export function ProjectsPage() {
                       onOpenFolder={(pid, wtId) => void bridge?.openFolder(pid, wtId)}
                       onOpenWorktreeCleanup={wtId => {
                         setWorktreeId(wtId);
-                        openGitView("worktrees");
+                        openGitView("changes");
+                        setWorktreeSheetSeq(n => n + 1);
                         if (selectedProject) void loadGitOnly(selectedProject.id, { wtId });
                       }}
                       meshSnapshot={meshSnapshot}
@@ -2363,6 +2388,7 @@ export function ProjectsPage() {
                       error={gitError}
                       subView={gitSubView}
                       onSubViewChange={setGitSubView}
+                      openWorktreeSignal={worktreeSheetSeq}
                       worktreeId={worktreeId}
                       onWorktreeChange={setWorktreeId}
                       branchFilter={branchFilter}

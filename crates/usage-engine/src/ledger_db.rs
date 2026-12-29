@@ -211,12 +211,26 @@ pub struct RequestLogQueryRow {
     pub session_cwd: Option<String>,
 }
 
+pub struct RequestLogFacetSummary {
+    pub total: usize,
+    pub providers: usize,
+    pub models: usize,
+    pub agent_counts: BTreeMap<String, usize>,
+}
+
 pub struct RequestLogSqlResult {
     pub total: usize,
     pub providers: usize,
     pub models: usize,
     pub agent_counts: BTreeMap<String, usize>,
     pub rows: Vec<RequestLogQueryRow>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct RequestLogQueryOpts<'a> {
+    pub sort_by: &'a str,
+    pub sort_dir: &'a str,
+    pub anomaly: Option<&'a str>,
 }
 
 pub struct SessionGroupSpan {
@@ -245,7 +259,7 @@ fn configure_wal_pragmas(conn: &Connection, path: &Path) -> rusqlite::Result<()>
     }
     conn.execute_batch(
         "PRAGMA synchronous = NORMAL;
-         PRAGMA cache_size = -32000;
+         PRAGMA cache_size = -8000;
          PRAGMA temp_store = MEMORY;
          PRAGMA mmap_size = 0;
          PRAGMA wal_autocheckpoint = 2000;
@@ -1673,6 +1687,11 @@ impl LedgerDb {
         let _ = self.conn.execute("DELETE FROM snapshot_cache", []);
     }
 
+    /// Release idle SQLite page-cache memory back to the allocator after full-table scans.
+    pub fn shrink_memory(&self) {
+        let _ = self.conn.execute_batch("PRAGMA shrink_memory;");
+    }
+
     // -------------------------------------------------------------------------
     // Fast Indexed Queries
     // -------------------------------------------------------------------------
@@ -2379,7 +2398,7 @@ impl LedgerDb {
                     let malformed_lines = parsed.get("malformedLines").and_then(Value::as_u64);
                     let has_err = !read_errors.is_empty()
                         || err_msg.is_some()
-                        || status.eq_ignore_ascii_case("error")
+                        || (status.eq_ignore_ascii_case("error") && notices.is_empty())
                         || status.eq_ignore_ascii_case("failed");
                     if has_err {
                         errors.push(serde_json::json!({
@@ -3076,6 +3095,36 @@ impl LedgerDb {
         page: usize,
         page_size: usize,
     ) -> Result<RequestLogSqlResult, String> {
+        self.query_request_logs_ext(
+            timezone,
+            today,
+            day_filter,
+            min_day,
+            agent_filter,
+            model_filter,
+            search,
+            RequestLogQueryOpts::default(),
+            None,
+            page,
+            page_size,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn query_request_logs_ext(
+        &self,
+        timezone: &str,
+        today: &str,
+        day_filter: Option<&str>,
+        min_day: Option<&str>,
+        agent_filter: Option<&str>,
+        model_filter: Option<&str>,
+        search: Option<&str>,
+        opts: RequestLogQueryOpts<'_>,
+        cached_facets: Option<&RequestLogFacetSummary>,
+        page: usize,
+        page_size: usize,
+    ) -> Result<RequestLogSqlResult, String> {
         let page = page.max(1);
         let page_size = page_size.max(1);
         let has_date_filter = day_filter.is_some() || min_day.is_some();
@@ -3103,6 +3152,8 @@ impl LedgerDb {
                 agent_filter,
                 model_filter,
                 search,
+                opts,
+                cached_facets,
                 page,
                 page_size,
             );
@@ -3120,17 +3171,233 @@ impl LedgerDb {
             agent_filter,
             model_filter,
             search,
+            opts,
             page,
             page_size,
         )
     }
 
+    /// Bounded row fetch for dynamic-pricing queries (`sort_by == "cost"` or `anomaly == "unpriced"`),
+    /// keeping SQL date/agent/model/search filtering while allowing live pricing evaluation in `Store`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn query_request_logs_window_for_pricing(
+        &self,
+        timezone: &str,
+        today: &str,
+        day_filter: Option<&str>,
+        min_day: Option<&str>,
+        agent_filter: Option<&str>,
+        model_filter: Option<&str>,
+        search: Option<&str>,
+        anomaly: Option<&str>,
+        max_rows: usize,
+    ) -> Result<(BTreeMap<String, usize>, Vec<RequestLogQueryRow>), String> {
+        let has_date_filter = day_filter.is_some() || min_day.is_some();
+        let range = if let Some(d) = day_filter {
+            local_day_range_ms(timezone, d, d)
+        } else if let Some(from) = min_day {
+            local_day_range_ms(timezone, from, today)
+        } else {
+            None
+        };
+        if has_date_filter && range.is_none() {
+            return Ok((BTreeMap::new(), Vec::new()));
+        }
+        let mut date_where = String::from("r.is_duplicate = 0");
+        let mut date_params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some((start_ms, end_ms, _)) = range {
+            date_where.push_str(" AND r.ts_ms >= ? AND r.ts_ms < ?");
+            date_params.push(rusqlite::types::Value::Integer(start_ms));
+            date_params.push(rusqlite::types::Value::Integer(end_ms));
+        }
+
+        let mut agent_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let exact = range.is_none_or(|(_, _, ex)| ex);
+        if exact {
+            let sql = format!(
+                "SELECT CASE WHEN r.agent = '' THEN 'unknown' ELSE r.agent END AS ag, COUNT(*)
+                 FROM records r
+                 WHERE {date_where}
+                 GROUP BY ag"
+            );
+            let mut stmt = self
+                .conn
+                .prepare_cached(&sql)
+                .map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+            let mapped = stmt
+                .query_map(rusqlite::params_from_iter(date_params.iter()), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+            for row in mapped {
+                let (ag, count) = row.map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+                agent_counts.insert(ag, count.max(0) as usize);
+            }
+        } else {
+            // DST-crossing date range: compute unfiltered agent_counts over the date window first
+            // so counts stay consistent with the `exact` branch regardless of agent/model/search filters.
+            let sql = format!(
+                "SELECT r.ts_ms, CASE WHEN r.agent = '' THEN 'unknown' ELSE r.agent END AS ag
+                 FROM records r
+                 WHERE {date_where}"
+            );
+            let mut stmt = self
+                .conn
+                .prepare_cached(&sql)
+                .map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+            let mapped = stmt
+                .query_map(rusqlite::params_from_iter(date_params.iter()), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+            for row in mapped {
+                let (ts_ms, ag) = row.map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+                let day = local_day(timezone, ts_ms);
+                if let Some(target_day) = day_filter {
+                    if day != target_day {
+                        continue;
+                    }
+                } else if let Some(from_day) = min_day {
+                    if day.as_str() < from_day || day.as_str() > today {
+                        continue;
+                    }
+                }
+                *agent_counts.entry(ag).or_insert(0) += 1;
+            }
+        }
+
+        let mut full_where = date_where;
+        let mut full_params = date_params;
+        if let Some(ag) = agent_filter {
+            if ag == "unknown" {
+                full_where.push_str(" AND (r.agent = '' OR r.agent = 'unknown')");
+            } else {
+                full_where.push_str(" AND r.agent = ?");
+                full_params.push(rusqlite::types::Value::Text(ag.to_owned()));
+            }
+        }
+        if let Some(m) = model_filter {
+            full_where.push_str(
+                " AND INSTR(LOWER(CASE WHEN r.model = '' THEN 'unknown' ELSE r.model END), ?) > 0",
+            );
+            full_params.push(rusqlite::types::Value::Text(m.to_owned()));
+        }
+        if let Some(q) = search {
+            full_where.push_str(
+                " AND (INSTR(LOWER(CASE WHEN r.model = '' THEN 'unknown' ELSE r.model END), ?) > 0
+                    OR INSTR(LOWER(CASE WHEN r.provider = '' THEN 'unknown' ELSE r.provider END), ?) > 0
+                    OR INSTR(LOWER(CASE WHEN r.agent = '' THEN 'unknown' ELSE r.agent END), ?) > 0)",
+            );
+            full_params.push(rusqlite::types::Value::Text(q.to_owned()));
+            full_params.push(rusqlite::types::Value::Text(q.to_owned()));
+            full_params.push(rusqlite::types::Value::Text(q.to_owned()));
+        }
+        Self::append_anomaly_sql(&mut full_where, anomaly);
+        full_params.push(rusqlite::types::Value::Integer(max_rows.max(1) as i64));
+        let sql = format!(
+            "SELECT {COMPACT_SELECT_COLS}, s.title, s.cwd
+             FROM records r
+             LEFT JOIN sessions s ON s.session_key = r.session_key
+             WHERE {full_where}
+             ORDER BY r.ts_ms DESC, r.timestamp DESC, r.id DESC
+             LIMIT ?"
+        );
+        let mut stmt = self
+            .conn
+            .prepare_cached(&sql)
+            .map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+        let mapped = stmt
+            .query_map(rusqlite::params_from_iter(full_params.iter()), |r| {
+                Ok(RequestLogQueryRow {
+                    record: CompactRecord::from_row(r)?,
+                    session_title: r.get(24)?,
+                    session_cwd: r.get(25)?,
+                })
+            })
+            .map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+        let mut out = Vec::new();
+        for item in mapped {
+            let row = item.map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
+            if !exact {
+                let day = local_day(timezone, row.record.ts_ms);
+                if let Some(target_day) = day_filter {
+                    if day != target_day {
+                        continue;
+                    }
+                } else if let Some(from_day) = min_day {
+                    if day.as_str() < from_day || day.as_str() > today {
+                        continue;
+                    }
+                }
+            }
+            out.push(row);
+        }
+        Ok((agent_counts, out))
+    }
+
+    fn append_anomaly_sql(where_clause: &mut String, anomaly: Option<&str>) {
+        match anomaly {
+            Some("slow") => {
+                where_clause.push_str(" AND r.duration_ms IS NOT NULL AND r.duration_ms > 15000");
+            }
+            Some("lowCache") => {
+                where_clause.push_str(
+                    " AND r.cache_read IS NOT NULL
+                      AND (COALESCE(r.input_uncached, 0) + COALESCE(r.cache_read, 0) + COALESCE(r.cache_write, 0)) > 0
+                      AND (r.cache_read * 2.0 < (COALESCE(r.input_uncached, 0) + COALESCE(r.cache_read, 0) + COALESCE(r.cache_write, 0)))",
+                );
+            }
+            Some("highTokens") => {
+                where_clause.push_str(" AND r.total_tokens >= 100000");
+            }
+            Some("conflict") => {
+                where_clause.push_str(" AND r.usage_conflict = 1");
+            }
+            _ => {}
+        }
+    }
+
+    fn order_by_sql(sort_by: &str, sort_dir: &str) -> &'static str {
+        let asc = sort_dir.eq_ignore_ascii_case("asc");
+        match (sort_by, asc) {
+            ("duration", false) => {
+                "CASE WHEN r.duration_ms IS NULL THEN 1 ELSE 0 END ASC, r.duration_ms DESC, r.ts_ms DESC, r.id DESC"
+            }
+            ("duration", true) => {
+                "CASE WHEN r.duration_ms IS NULL THEN 1 ELSE 0 END ASC, r.duration_ms ASC, r.ts_ms DESC, r.id DESC"
+            }
+            ("ttft", false) => {
+                "CASE WHEN r.first_token_ms IS NULL THEN 1 ELSE 0 END ASC, r.first_token_ms DESC, r.ts_ms DESC, r.id DESC"
+            }
+            ("ttft", true) => {
+                "CASE WHEN r.first_token_ms IS NULL THEN 1 ELSE 0 END ASC, r.first_token_ms ASC, r.ts_ms DESC, r.id DESC"
+            }
+            ("tokens", false) => "r.total_tokens DESC, r.ts_ms DESC, r.id DESC",
+            ("tokens", true) => "r.total_tokens ASC, r.ts_ms DESC, r.id DESC",
+            ("cacheHit", false) => {
+                "CASE WHEN r.cache_read IS NULL OR (COALESCE(r.input_uncached, 0) + COALESCE(r.cache_read, 0) + COALESCE(r.cache_write, 0)) <= 0 THEN 1 ELSE 0 END ASC,
+                 (CAST(COALESCE(r.cache_read, 0) AS REAL) / NULLIF(COALESCE(r.input_uncached, 0) + COALESCE(r.cache_read, 0) + COALESCE(r.cache_write, 0), 0)) DESC,
+                 r.ts_ms DESC, r.id DESC"
+            }
+            ("cacheHit", true) => {
+                "CASE WHEN r.cache_read IS NULL OR (COALESCE(r.input_uncached, 0) + COALESCE(r.cache_read, 0) + COALESCE(r.cache_write, 0)) <= 0 THEN 1 ELSE 0 END ASC,
+                 (CAST(COALESCE(r.cache_read, 0) AS REAL) / NULLIF(COALESCE(r.input_uncached, 0) + COALESCE(r.cache_read, 0) + COALESCE(r.cache_write, 0), 0)) ASC,
+                 r.ts_ms DESC, r.id DESC"
+            }
+            (_, true) => "r.ts_ms ASC, r.timestamp ASC, r.id ASC",
+            (_, false) => "r.ts_ms DESC, r.timestamp DESC, r.id DESC",
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn query_request_logs_sql_exact(
         &self,
         ts_range: Option<(i64, i64)>,
         agent_filter: Option<&str>,
         model_filter: Option<&str>,
         search: Option<&str>,
+        opts: RequestLogQueryOpts<'_>,
+        cached_facets: Option<&RequestLogFacetSummary>,
         page: usize,
         page_size: usize,
     ) -> Result<RequestLogSqlResult, String> {
@@ -3142,9 +3409,11 @@ impl LedgerDb {
             date_params.push(rusqlite::types::Value::Integer(end_ms));
         }
 
-        // 1. Agent facet counts (after date filter, before agent/model/search filters).
-        let mut agent_counts: BTreeMap<String, usize> = BTreeMap::new();
-        {
+        // 1. Agent facet counts (skipped when cached_facets hits on pure pagination).
+        let agent_counts: BTreeMap<String, usize> = if let Some(cached) = cached_facets {
+            cached.agent_counts.clone()
+        } else {
+            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
             let sql = format!(
                 "SELECT CASE WHEN r.agent = '' THEN 'unknown' ELSE r.agent END AS ag, COUNT(*)
                  FROM records r
@@ -3162,9 +3431,10 @@ impl LedgerDb {
                 .map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
             for row in rows {
                 let (ag, count) = row.map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
-                agent_counts.insert(ag, count.max(0) as usize);
+                counts.insert(ag, count.max(0) as usize);
             }
-        }
+            counts
+        };
 
         // 2. Full filter clause.
         let mut full_where = date_where;
@@ -3191,9 +3461,12 @@ impl LedgerDb {
             full_params.push(rusqlite::types::Value::Text(q.to_owned()));
             full_params.push(rusqlite::types::Value::Text(q.to_owned()));
         }
+        Self::append_anomaly_sql(&mut full_where, opts.anomaly);
 
-        // 3. Total + distinct providers & models.
-        let (total, providers, models): (usize, usize, usize) = {
+        // 3. Total + distinct providers & models (reused when cached_facets hits).
+        let (total, providers, models): (usize, usize, usize) = if let Some(cached) = cached_facets {
+            (cached.total, cached.providers, cached.models)
+        } else {
             let sql = format!(
                 "SELECT COUNT(*),
                         COUNT(DISTINCT CASE WHEN r.provider = '' THEN 'unknown' ELSE r.provider END),
@@ -3218,6 +3491,7 @@ impl LedgerDb {
         let total_pages = total.div_ceil(page_size).max(1);
         let safe_page = page.min(total_pages);
         let offset = (safe_page - 1) * page_size;
+        let order_sql = Self::order_by_sql(opts.sort_by, opts.sort_dir);
 
         // 4. Page rows joined with sessions metadata.
         let mut page_params = full_params;
@@ -3228,7 +3502,7 @@ impl LedgerDb {
              FROM records r
              LEFT JOIN sessions s ON s.session_key = r.session_key
              WHERE {full_where}
-             ORDER BY r.timestamp DESC, r.id DESC
+             ORDER BY {order_sql}
              LIMIT ? OFFSET ?"
         );
         let mut stmt = self
@@ -3273,15 +3547,17 @@ impl LedgerDb {
         agent_filter: Option<&str>,
         model_filter: Option<&str>,
         search: Option<&str>,
+        opts: RequestLogQueryOpts<'_>,
         page: usize,
         page_size: usize,
     ) -> Result<RequestLogSqlResult, String> {
+        let order_sql = Self::order_by_sql(opts.sort_by, opts.sort_dir);
         let sql = format!(
             "SELECT {COMPACT_SELECT_COLS}, s.title, s.cwd
              FROM records r
              LEFT JOIN sessions s ON s.session_key = r.session_key
              WHERE r.is_duplicate = 0 AND r.ts_ms >= ?1 AND r.ts_ms < ?2
-             ORDER BY r.timestamp DESC, r.id DESC"
+             ORDER BY {order_sql}"
         );
         let mut stmt = self
             .conn
@@ -3332,6 +3608,24 @@ impl LedgerDb {
                     && !rec_provider.to_ascii_lowercase().contains(q)
                     && !rec_agent.to_ascii_lowercase().contains(q)
                 {
+                    continue;
+                }
+            }
+            if let Some(anom) = opts.anomaly {
+                let rec = &row.record;
+                let keep = match anom {
+                    "slow" => rec.duration_ms.is_some_and(|d| d > 15_000.0),
+                    "lowCache" => {
+                        let cacheable = rec.input_uncached.unwrap_or(0.0)
+                            + rec.cache_read.unwrap_or(0.0)
+                            + rec.cache_write.unwrap_or(0.0);
+                        rec.cache_read.is_some_and(|cr| cacheable > 0.0 && cr * 2.0 < cacheable)
+                    }
+                    "highTokens" => rec.total_tokens >= 100_000.0,
+                    "conflict" => rec.usage_conflict,
+                    _ => true,
+                };
+                if !keep {
                     continue;
                 }
             }

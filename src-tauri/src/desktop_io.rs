@@ -34,13 +34,14 @@ fn write_export(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 pub async fn save(
     window: WebviewWindow,
-    title: &'static str,
+    title: impl Into<String>,
     name: String,
     label: &'static str,
     extension: &'static str,
     content: String,
     rows: Option<usize>,
 ) -> Result<Value, String> {
+    let title = title.into();
     tauri::async_runtime::spawn_blocking(move || {
         if !window.is_visible().unwrap_or(false) {
             return Err("READER_WINDOW_CLOSED".to_owned());
@@ -150,12 +151,19 @@ pub fn transcript_name(name: Option<&str>) -> String {
             units <= 60
         })
         .collect();
+    let trimmed = if stem.len() > 3
+        && stem.as_bytes()[stem.len() - 3..].eq_ignore_ascii_case(b".md")
+    {
+        stem[..stem.len() - 3].trim_end()
+    } else {
+        stem.trim_end()
+    };
     format!(
         "{}.md",
-        if stem.is_empty() {
+        if trimmed.is_empty() {
             "AgentUsage-session"
         } else {
-            &stem
+            trimmed
         }
     )
 }
@@ -228,5 +236,25 @@ mod tests {
         assert_eq!(std::fs::read(&path)?, b"two");
         assert_eq!(std::fs::read_dir(folder.path())?.count(), 1);
         Ok(())
+    }
+
+    #[test]
+    fn transcript_name_strips_existing_md_suffix_without_doubling() {
+        assert_eq!(
+            transcript_name(Some("helm-recap-2026-12-29.md")),
+            "helm-recap-2026-12-29.md"
+        );
+        assert_eq!(
+            transcript_name(Some("helm-recap-2026-12-29.MD")),
+            "helm-recap-2026-12-29.md"
+        );
+        assert_eq!(
+            transcript_name(Some("helm-recap-2026-12-29")),
+            "helm-recap-2026-12-29.md"
+        );
+        // Multi-byte UTF-8 names where `len - 3` falls inside a CJK/emoji char must never panic.
+        assert_eq!(transcript_name(Some("复盘1")), "复盘1.md");
+        assert_eq!(transcript_name(Some("复盘v1.md")), "复盘v1.md");
+        assert_eq!(transcript_name(Some("会话a")), "会话a.md");
     }
 }

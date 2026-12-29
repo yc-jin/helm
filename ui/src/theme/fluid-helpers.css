@@ -117,57 +117,10 @@
   }
 }
 
-/* Scroll-aware: the start/end edge stays solid until there's content past it. */
-@supports (animation-timeline: scroll()) {
-  .ff-scroll-fade {
-    mask-image: linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, var(--sf-start)) 0,
-      #000 var(--scroll-fade-size),
-      #000 calc(100% - var(--scroll-fade-size)),
-      rgba(0, 0, 0, var(--sf-end)) 100%
-    );
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, var(--sf-start)) 0,
-      #000 var(--scroll-fade-size),
-      #000 calc(100% - var(--scroll-fade-size)),
-      rgba(0, 0, 0, var(--sf-end)) 100%
-    );
-    animation: sf-reveal-start both linear, sf-reveal-end both linear;
-    animation-timeline: scroll(self), scroll(self);
-    animation-range-start: 0, calc(100% - var(--scroll-fade-size));
-    animation-range-end: var(--scroll-fade-size), 100%;
-  }
-  .ff-scroll-fade-x {
-    mask-image: linear-gradient(
-      to right,
-      rgba(0, 0, 0, var(--sf-start)) 0,
-      #000 var(--scroll-fade-size),
-      #000 calc(100% - var(--scroll-fade-size)),
-      rgba(0, 0, 0, var(--sf-end)) 100%
-    );
-    -webkit-mask-image: linear-gradient(
-      to right,
-      rgba(0, 0, 0, var(--sf-start)) 0,
-      #000 var(--scroll-fade-size),
-      #000 calc(100% - var(--scroll-fade-size)),
-      rgba(0, 0, 0, var(--sf-end)) 100%
-    );
-    animation: sf-reveal-start both linear, sf-reveal-end both linear;
-    animation-timeline: scroll(self inline), scroll(self inline);
-    animation-range-start: 0, calc(100% - var(--scroll-fade-size));
-    animation-range-end: var(--scroll-fade-size), 100%;
-  }
-}
-
-/* Agent Usage: a kit ScrollArea drops its edge fades while focus is inside, so the focused row
-   is never half dissolved at an edge (the legacy scroll-fade.js rule), and none shows without overflow. */
-.ff-scroll-fade.ff-scroll-focus:focus-within,
-.ff-scroll-fade.ff-scroll-focus:not([data-overflow]) {
-  mask-image: none;
-  -webkit-mask-image: none;
-}
+/* Scroll edge fades intentionally avoid scroll-driven mask-image repainting:
+   dynamic @property + animation-timeline mask-image forces per-frame main-thread
+   rasterization in Chromium/WebView2. Hairline .ff-scroll-divider above stays
+   100% compositor-driven (opacity only) so every scroll container runs at 120/240fps. */
 
 /* Hide visual scrollbar while preserving wheel/trackpad/keyboard scrolling. */
 .ff-scrollbar-hidden {
@@ -361,87 +314,23 @@ body:not([data-motion="full"]) [data-landed] { animation: none; }
 @media (prefers-reduced-transparency: reduce) { .ff-action-bar { background: var(--popover); backdrop-filter: none; } }
 .ff-fold-row { content-visibility: auto; contain-intrinsic-size: auto 48px; }
 .ff-reader-strip[data-show="true"] { opacity: 1; transform: translateY(0); pointer-events: auto; }
-/* Continuous corners on every rounded surface app-wide; pills and circles stay round. */
+/* Continuous superellipse corners scoped strictly to primary hero surfaces, dialogs,
+   and cards (excluded from dense list/table rows and small badges to cut GPU raster cost). */
 @supports (corner-shape: superellipse(1.25)) {
   :is(
-    .rounded-md,
-    .rounded-lg,
-    .rounded-xl,
     .rounded-2xl,
-    [class*="rounded-[10px]"],
-    [class*="rounded-[inherit]"],
     .card,
     .panel-frame,
     .quota-card,
-    .quota-plan,
     .summary-panel,
-    .summary-tile,
-    .summary-line-btn,
-    .topbar .brand,
-    .topbar nav button,
-    .motion-indicator,
-    .sidebar-profile,
-    .sidebar-profile .profile-edit,
     .sidebar-account-popover,
-    .sidebar-account-item,
-    .sidebar-hub-link,
-    .sidebar-group-head,
-    .sidebar-list-item,
-    .sidebar-resizer-tip,
-    .right-rail-btn,
-    .right-rail-ring-btn,
-    .right-rail-indicator,
-    .app-titlebar .window-icon,
-    [data-widget-slot],
-    [data-sortable] [data-sort-key] > *,
     .pj-workbench,
-    .pj-switcher-trigger,
     .pj-switcher-panel,
-    .pj-nav-item,
-    .pj-stack-chip,
-    .pj-file-row,
     .pj-storage-panel,
     .pj-diff-root,
-    .pj-wt-card,
-    .pj-matrix-row,
-    .pj-matrix-kpi,
-    .pj-matrix-wt-cell,
-    .pj-matrix-pair-btn,
-    .pj-gh-row,
-    .pj-test-row,
-    .pj-graph-row,
-    .pj-storage-row,
-    .pj-storage-preview-row,
     .pj-gov-panel,
-    .pj-gov-tier-card,
-    .pj-gov-issue-card,
-    .pj-gov-doc-tile,
-    .pj-gov-docs-tray,
-    .pj-gov-metric-btn,
-    .pj-gov-missing-row,
-    .pj-gov-step,
-    .pj-gov-row,
-    .pj-gov-hint,
-    .pj-gov-top-pill,
-    .pj-gov-history-strip,
-    .pj-gov-path-chip,
-    .pj-gov-cmd,
-    .pj-guard-metrics,
-    .pj-guard-notice,
-    .pj-narrow-violation-card,
-    .pj-handoff-options,
-    .pj-handoff-note,
-    .pj-handoff-preview,
-    .pj-handoff-icon-secondary,
-    .pj-wt-icon-primary,
-    .pj-pill,
-    .pj-wt-agent-chip,
-    .range-tabs,
-    .range-tabs button,
     [role="dialog"],
-    [role="menu"],
-    [role="tablist"],
-    [role="tab"]
+    [role="menu"]
   ) { corner-shape: var(--corner); }
 }
 /* Unified Apple-grade borderless recessed tonal search bar across every page & sheet (zero harsh 1px wireframe boxes). */
@@ -1233,9 +1122,10 @@ body[data-motion='off'] .ff-scan-pulse { animation: none; }
   outline: 1.5px solid var(--focus-ring);
 }
 
-/* Pause ALL infinite agent runtime animations inside hidden tabs or when window is minimized/in tray */
-[hidden] :is(.ff-agent-shimmer, .ff-agent-node-arc, .ff-agent-spinner-rot, .ff-agent-spinner-arc, .ff-scan-pulse),
-body.window-hidden :is(.ff-agent-shimmer, .ff-agent-node-arc, .ff-agent-spinner-rot, .ff-agent-spinner-arc, .ff-scan-pulse) {
+/* Pause ALL infinite animations inside hidden tabs or when window is minimized/in tray (0% idle GPU) */
+[hidden] :is(.ff-agent-shimmer, .ff-agent-node-arc, .ff-agent-spinner-rot, .ff-agent-spinner-arc, .ff-scan-pulse, .ff-widget-flow, .pj-gov-breathe, .pj-storage-pulse, .pj-pulse),
+body.window-hidden :is(.ff-agent-shimmer, .ff-agent-node-arc, .ff-agent-spinner-rot, .ff-agent-spinner-arc, .ff-scan-pulse, .ff-widget-flow, .pj-gov-breathe, .pj-storage-pulse, .pj-pulse),
+body.window-hidden * {
   animation-play-state: paused;
 }
 

@@ -26,14 +26,14 @@
  async function position(key,turn){try{if(bridge?.setSessionLabel)state.labels=await bridge.setSessionLabel(key,{turn:turn>0?turn:null})||{};}catch{/* Not remembered this time. */}}
  async function label(key,patch){
   if(!/^[a-f0-9]{64}$/.test(key)&&!/^d\d+0+$/.test(key))return false;
-  if(!bridge){const next={...state.labels[key],...patch};for(const name of ['alias','pinned','group'])if(!next[name])delete next[name];state.labels={...state.labels};if(Object.keys(next).length)state.labels[key]=next;else delete state.labels[key];publish();return true;}
-  try{state.labels=await bridge.setSessionLabel(key,patch)||{};publish();return true;}catch{toast(patch.alias!==undefined?'保存会话名称失败':patch.group!==undefined?'保存分组失败':'置顶失败');return false;}
+  if(!bridge){const next={...state.labels[key],...patch};for(const name of ['alias','pinned','group'])if(!next[name])delete next[name];if(!Array.isArray(next.stars)||!next.stars.length)delete next.stars;state.labels={...state.labels};if(Object.keys(next).length)state.labels[key]=next;else delete state.labels[key];publish();return true;}
+  try{state.labels=await bridge.setSessionLabel(key,patch)||{};publish();return true;}catch{toast(patch.alias!==undefined?'保存会话名称失败':patch.group!==undefined?'保存分组失败':patch.stars!==undefined?'保存收藏失败':'置顶失败');return false;}
  }
  // The reading view (SESSIONS-READER-20261101.md): one session at a time, read from its file on request, never kept here.
  // Agents with a conversation reader derive from the canonical built-in agent catalogue.
  const isReadable=agent=>Boolean(window.agentCatalog?.isBuiltin?.(agent));
  // Several conversations may be open side by side (UI-SESSIONS-MULTI-20261102.md); each keeps its place when another closes.
- const MAX_ALSO=2,target=(session,slot)=>({key:session.key,slot,agent:session.agent,name:session.name||session.title||null,project:session.project||null,start:session.start,end:session.end,find:typeof session.find==='string'?session.find.slice(0,120):null,file:typeof session.file==='string'?session.file:null,itemIndex:Number.isInteger(session.itemIndex)&&session.itemIndex>=0?session.itemIndex:null,turn:Number.isInteger(session.turn)&&session.turn>0?session.turn:null});let slots=0;
+ const MAX_ALSO=2,target=(session,slot)=>({key:session.key,slot,agent:session.agent,name:session.name||session.title||null,project:session.project||null,start:session.start,end:session.end,find:typeof session.find==='string'?session.find.slice(0,120):null,file:typeof session.file==='string'?session.file:null,itemIndex:Number.isInteger(session.itemIndex)&&session.itemIndex>=0?session.itemIndex:null,turn:Number.isInteger(session.turn)&&session.turn>0?session.turn:null,focusTime:typeof session.focusTime==='string'?session.focusTime:null});let slots=0;
  function read(session){if(!session||!isReadable(session.agent)){state.reading=null;state.also=[];publish();return;}state.also=state.also.filter(pane=>pane.key!==session.key);state.reading=target(session,state.reading?.slot??0);publish();}
  function readAlso(session){if(!state.reading||!isReadable(session?.agent)||state.reading.key===session.key||state.also.some(pane=>pane.key===session.key)||state.also.length>=MAX_ALSO)return;state.also=[...state.also,target(session,++slots)];publish();}
  function readInSlot(slot,session){if(!isReadable(session?.agent)||state.reading?.key===session.key||state.also.some(pane=>pane.key===session.key))return;if(state.reading?.slot===slot)state.reading=target(session,slot);else state.also=state.also.map(pane=>pane.slot===slot?target(session,slot):pane);publish();}
@@ -67,7 +67,8 @@
   const testFile=project==='docs-site'?'tests/docs-nav.test.js':'tests/m1/quota-models.test.js';
   const diffText=`@@ -18,6 +18,12 @@\n-  return <Sheet open={!away} title="连接你的 Agent">\n+  return <Sheet open={!away} title={step === "discover" ? "欢迎使用 Helm" : "连接账号"}>\n+    {/* 单容器连续 3 步过渡，不再销毁弹窗 */}\n+    <StepIndicator current={step} />\n`;
   const items=[
-   {kind:'user',time:at(0),text:`帮我在 ${project} 里完成「${title}」，改动前先定位关键文件并核对现有测试。`},
+   {kind:'user',time:at(0),text:`帮我在 ${project} 里完成「${title}」，改动前先定位关键文件并核对现有测试。`,attached:[{name:'design-spec.md',path:'docs/design-spec.md'}]},
+   {kind:'image',from:'user',time:at(0),image:{mime:'image/svg+xml',bytes:1420}},
    {kind:'thinking',time:at(1),text:`先定位 ${mainFile} 和对应测试 ${testFile}，核对现有状态更新路径与边界条件，再做最小化改造。`},
    {kind:'tool',time:at(2),tool:{name:'read_file',summary:`读取 ${mainFile}`,output:`已读取 128 行：确认状态管理与现有事件契约。`,error:false}},
    {kind:'tool',time:at(4),tool:{name:'edit_file',summary:`更新 ${mainFile}`,output:diffText,error:false,change:{files:[{path:mainFile,kind:'edit',added:26,removed:8}],length:diffText.length}}},
@@ -106,6 +107,10 @@
   if(bridge?.transcriptPart)return bridge.transcriptPart(key,request);
   if(!demoInteractive())throw Error('TRANSCRIPT_PREVIEW');
   const t=buildDemoTranscript(key),item=t.items[request?.index??0];
+  if(request?.field==='image'){
+   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" rx="20" fill="#18181b"/><rect x="28" y="28" width="584" height="304" rx="14" fill="#27272a"/><text x="48" y="84" fill="#f4f4f5" font-family="system-ui" font-size="22" font-weight="600">Helm Session Screenshot Preview</text><text x="48" y="122" fill="#a1a1aa" font-family="monospace" font-size="14">Synthetic Demo Image · 640x360</text><rect x="48" y="156" width="240" height="128" rx="10" fill="#3f3f46"/><rect x="308" y="156" width="284" height="56" rx="10" fill="#3f3f46"/><rect x="308" y="228" width="180" height="56" rx="10" fill="#52525b"/></svg>';
+   return {image:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)};
+  }
   const text=request?.field==='output'||request?.field==='diff'?item?.tool?.output||'':item?.text||'';
   return {text,offset:0,total:text.length,next:null,clipped:false};
  }
@@ -114,17 +119,47 @@
   if(!demoInteractive())throw Error('TRANSCRIPT_PREVIEW');
   return {stamp:'demo-v1-'+key.slice(0,8)};
  }
+ function parseDemoQuery(raw){
+  const includes=[],excludes=[],tokens=String(raw||'').match(/-?"[^"]+"|\S+/g)||[];
+  for(const tok of tokens){
+   const neg=tok.startsWith('-')&&tok.length>1;
+   const body=(neg?tok.slice(1):tok).replace(/^"|"$/g,'').trim().toLowerCase();
+   if(!body)continue;
+   if(neg)excludes.push(body);else includes.push(body);
+  }
+  return {includes,excludes};
+ }
+ function scopeMatchesDemo(kind,scope){
+  if(!scope||scope==='all')return true;
+  if(scope==='talk')return kind==='user'||kind==='assistant';
+  if(scope==='tool')return kind==='tool'||kind==='command';
+  if(scope==='thinking')return kind==='thinking';
+  return true;
+ }
  async function find(key,request){
   if(bridge?.transcriptFind)return bridge.transcriptFind(key,request);
   if(!demoInteractive())throw Error('TRANSCRIPT_PREVIEW');
-  const needle=String(request?.query||'').trim().toLowerCase();
-  if(!needle)return {hits:[],total:0};
-  const t=buildDemoTranscript(key),hits=[];let total=0;
+  const spec=parseDemoQuery(request?.query);
+  if(!spec.includes.length)return {hits:[],total:0};
+  const t=buildDemoTranscript(key),hits=[];let total=0,turnNo=0,sawBody=false,inQ=false;
   t.items.forEach((item,index)=>{
-   const hay=[item.text,item.tool?.summary,item.tool?.output].filter(Boolean).join('\n').toLowerCase();
-   let pos=0,count=0;
-   while((pos=hay.indexOf(needle,pos))!==-1){count++;pos+=needle.length;}
-   if(count){hits.push({index,count});total+=count;}
+   const isQ=!item.side&&(item.kind==='user'||(item.kind==='image'&&item.from==='user'));
+   if(isQ){if(sawBody||!inQ){turnNo++;sawBody=false;inQ=true;}}else{sawBody=true;inQ=false;}
+   if(!scopeMatchesDemo(item.kind,request?.scope))return;
+   const raw=[item.text,item.tool?.summary,item.tool?.output].filter(Boolean).join('\n');
+   const hay=raw.toLowerCase();
+   if(spec.excludes.some(ex=>hay.includes(ex)))return;
+   let count=0,firstIdx=-1,firstLen=0;
+   for(const inc of spec.includes){
+    let pos=0,c=0;
+    while((pos=hay.indexOf(inc,pos))!==-1){if(firstIdx===-1||pos<firstIdx){firstIdx=pos;firstLen=inc.length;}c++;pos+=inc.length;}
+    if(!c)return;
+    count+=c;
+   }
+   if(count){
+    hits.push({index,count,turn:turnNo,kind:item.kind,before:firstIdx>0?'…'+raw.slice(Math.max(0,firstIdx-24),firstIdx):raw.slice(0,Math.max(0,firstIdx)),match:raw.slice(firstIdx,firstIdx+firstLen),after:raw.slice(firstIdx+firstLen,firstIdx+firstLen+48)});
+    total+=count;
+   }
   });
   return {hits,total};
  }
@@ -149,20 +184,28 @@
  async function search(request){
   if(bridge?.searchTranscripts)return bridge.searchTranscripts(request);
   if(!demoInteractive())throw Error('TRANSCRIPT_PREVIEW');
-  const needle=String(request?.query||'').trim().toLowerCase();
+  const spec=parseDemoQuery(request?.query);
+  if(!spec.includes.length)return {schemaVersion:'TranscriptSearchV1',results:[],searched:0,total:0,next:null};
   const list=(state.all?.sessions||state.list?.sessions||[]);
   const results=[];
   for(const session of list){
    const t=buildDemoTranscript(session.key);
-   const snippets=[];let hits=0;
-   for(const item of t.items){
+   const snippets=[];let hits=0,turnNo=0,sawBody=false,inQ=false;
+   t.items.forEach((item,itemIndex)=>{
+    const isQ=!item.side&&(item.kind==='user'||(item.kind==='image'&&item.from==='user'));
+    if(isQ){if(sawBody||!inQ){turnNo++;sawBody=false;inQ=true;}}else{sawBody=true;inQ=false;}
     const raw=item.text||item.tool?.summary||'';
-    const idx=needle?raw.toLowerCase().indexOf(needle):-1;
-    if(idx!==-1){
-     hits++;
-     if(snippets.length<2)snippets.push({kind:item.kind,before:raw.slice(Math.max(0,idx-24),idx),match:raw.slice(idx,idx+needle.length),after:raw.slice(idx+needle.length,idx+needle.length+36)});
+    const low=raw.toLowerCase();
+    if(spec.excludes.some(ex=>low.includes(ex)))return;
+    let firstIdx=-1,firstLen=0;
+    for(const inc of spec.includes){
+     const idx=low.indexOf(inc);
+     if(idx===-1)return;
+     if(firstIdx===-1||idx<firstIdx){firstIdx=idx;firstLen=inc.length;}
     }
-   }
+    hits++;
+    if(snippets.length<3)snippets.push({kind:item.kind,before:raw.slice(Math.max(0,firstIdx-24),firstIdx),match:raw.slice(firstIdx,firstIdx+firstLen),after:raw.slice(firstIdx+firstLen,firstIdx+firstLen+36),itemIndex,turnNumber:turnNo});
+   });
    if(hits)results.push({key:session.key,hits,snippets});
   }
   return {schemaVersion:'TranscriptSearchV1',results,searched:list.length,total:list.length,next:null};

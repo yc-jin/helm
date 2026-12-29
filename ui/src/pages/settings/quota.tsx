@@ -4,6 +4,11 @@ import { useWidgetQuota } from "@ui/data/widget-data";
 import { useDesktopShell } from "@ui/data/shell-host";
 import { Block, Section } from "./search";
 
+const HOURS = Array.from({ length: 24 }, (_, h) => {
+  const v = `${String(h).padStart(2, "0")}:00`;
+  return { value: v, label: v };
+});
+
 // How quota reads everywhere, in the one place a person looks for it; 概览 keeps the same two controls beside the cards.
 export function QuotaSettings() {
   const { host } = useWidgetQuota(), snapshot = host.get(), experimental = snapshot.providerState?.experimentalEnabled === true, shell = useDesktopShell(), watch = shell.state?.watch;
@@ -16,12 +21,50 @@ export function QuotaSettings() {
         </div>
       </Card>
     </Block>
-    {watch ? <Block keywords="提醒 通知 快用完 重置 恢复">
-      <Card title="额度提醒">
+    {watch ? <Block keywords="提醒 通知 快用完 重置 恢复 免打扰 DND 静默 分级 告警">
+      <Card title="系统通知与免打扰">
         <div data-quota-watch={watch.enabled ? "on" : "off"}>
-          <SettingRow title="额度快用完时提醒" control={<Switch labelHidden label="额度快用完时提醒" checked={watch.enabled} onChange={value => shell.set({ watch: { enabled: value } })} />} />
-          <SettingRow title="剩余低于" control={<Select value={String(watch.low)} onChange={value => shell.set({ watch: { low: Number(value) } })} disabled={!watch.enabled} aria-label="剩余低于多少时提醒" options={(shell.state?.lows ?? []).map(low => ({ value: String(low), label: low + "%" }))} />} />
-          <SettingRow title="快重置和恢复时也提醒" control={<Switch labelHidden label="快重置和恢复时也提醒" checked={watch.reset} disabled={!watch.enabled} onChange={value => shell.set({ watch: { reset: value } })} />} />
+          <SettingRow title="额度快用完时提醒" control={<Switch labelHidden label="额度快用完时提醒" checked={watch.enabled} onChange={value => void shell.set({ watch: { enabled: value } })} />} />
+          <SettingRow title="剩余低于" control={<Select value={String(watch.low)} onChange={value => void shell.set({ watch: { low: Number(value) } })} disabled={!watch.enabled} aria-label="剩余低于多少时提醒" options={(shell.state?.lows ?? []).map(low => ({ value: String(low), label: low + "%" }))} />} />
+          <SettingRow title="快重置和恢复时也提醒" control={<Switch labelHidden label="快重置和恢复时也提醒" checked={watch.reset} disabled={!watch.enabled} onChange={value => void shell.set({ watch: { reset: value } })} />} />
+          <SettingRow
+            title="最低提醒级别"
+            description="同源提醒自动 15 分钟冷却防抖，多条提醒自动合并"
+            control={
+              <Select
+                value={watch.minSeverity ?? "info"}
+                onChange={value => void shell.set({ watch: { minSeverity: value as "info" | "warn" | "critical" } })}
+                aria-label="最低系统通知级别"
+                options={[
+                  { value: "info", label: "全部提醒" },
+                  { value: "warn", label: "警告与紧急" },
+                  { value: "critical", label: "仅紧急告警" },
+                ]}
+              />
+            }
+          />
+          <SettingRow
+            title="定时免打扰（DND）"
+            description="免打扰时段内自动静默常规提醒，支持跨午夜时段"
+            control={<Switch labelHidden label="开启定时免打扰" checked={Boolean(watch.dndEnabled)} onChange={value => void shell.set({ watch: { dndEnabled: value } })} />}
+          />
+          {watch.dndEnabled ? <>
+            <SettingRow
+              title="免打扰时段"
+              control={
+                <div className="flex items-center gap-2" data-quota-dnd-range>
+                  <Select value={watch.dndStart ?? "23:00"} onChange={value => void shell.set({ watch: { dndStart: value } })} aria-label="免打扰开始时间" options={HOURS} />
+                  <span className="text-caption text-muted-foreground">{"至"}</span>
+                  <Select value={watch.dndEnd ?? "08:00"} onChange={value => void shell.set({ watch: { dndEnd: value } })} aria-label="免打扰结束时间" options={HOURS} />
+                </div>
+              }
+            />
+            <SettingRow
+              title="免打扰时仍放行紧急告警"
+              description="额度归零、登录过期或治理重试熔断时仍弹窗提醒"
+              control={<Switch labelHidden label="免打扰时放行紧急告警" checked={watch.allowCriticalInDnd !== false} onChange={value => void shell.set({ watch: { allowCriticalInDnd: value } })} />}
+            />
+          </> : null}
         </div>
       </Card>
     </Block> : null}

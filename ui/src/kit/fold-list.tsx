@@ -256,19 +256,24 @@ const STEP = 16;
  * arrow keys step, Home and End reach the limits, a double click returns to the default. The width stays in this window's storage.
  */
 export function ResizableBox({ storageKey, initial, min, max, edge, className = "", "aria-label": label, children }: { storageKey: string; initial: number; min: number; max: number; edge: "left" | "right"; className?: string; "aria-label": string; children: ReactNode }) {
-  const width = useMotionValue(savedWidth(storageKey, initial, min, max)), [now, setNow] = useState(() => Math.round(width.get())), { full } = useKitMotion();
-  const [grab, setGrab] = useState<{ id: number; x: number; from: number } | null>(null), sign = edge === "right" ? 1 : -1;
-  useMotionValueEvent(width, "change", value => setNow(Math.round(value)));
+  const width = useMotionValue(savedWidth(storageKey, initial, min, max)), { full } = useKitMotion();
+  const handleRef = useRef<HTMLDivElement>(null);
+  const grabRef = useRef<{ id: number; x: number; from: number } | null>(null);
+  const sign = edge === "right" ? 1 : -1;
+  useMotionValueEvent(width, "change", value => {
+    handleRef.current?.setAttribute("aria-valuenow", String(Math.round(value)));
+  });
   useEffect(() => () => { document.body.classList.remove("sidebar-resizing"); }, []);
   const save = (value: number) => { try { if (value === initial) localStorage.removeItem(storageKey); else localStorage.setItem(storageKey, String(value)); } catch { /* This visit only. */ } };
   const settle = (value: number) => { const end = Math.round(Math.min(max, Math.max(min, value))); save(end); if (full) void animate(width, end, spring.moderate); else width.set(end); };
-  const down = (event: ReactPointerEvent<HTMLDivElement>) => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); setGrab({ id: event.pointerId, x: event.clientX, from: width.get() }); document.body.classList.add("sidebar-resizing"); };
+  const down = (event: ReactPointerEvent<HTMLDivElement>) => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); grabRef.current = { id: event.pointerId, x: event.clientX, from: width.get() }; handleRef.current?.setAttribute("data-dragging", ""); document.body.classList.add("sidebar-resizing"); };
   const move = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const grab = grabRef.current;
     if (grab?.id !== event.pointerId) return;
     const wanted = grab.from + (event.clientX - grab.x) * sign, bound = Math.min(max, Math.max(min, wanted));
     width.set(bound + rubberband(wanted - bound, 200));
   };
-  const up = (event: ReactPointerEvent<HTMLDivElement>) => { if (grab?.id !== event.pointerId) return; setGrab(null); document.body.classList.remove("sidebar-resizing"); settle(width.get()); };
+  const up = (event: ReactPointerEvent<HTMLDivElement>) => { if (grabRef.current?.id !== event.pointerId) return; grabRef.current = null; handleRef.current?.removeAttribute("data-dragging"); document.body.classList.remove("sidebar-resizing"); settle(width.get()); };
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
     const value = width.get(), grow = event.key === (edge === "right" ? "ArrowRight" : "ArrowLeft"), shrink = event.key === (edge === "right" ? "ArrowLeft" : "ArrowRight");
     const next = grow ? value + STEP : shrink ? value - STEP : event.key === "Home" ? min : event.key === "End" ? max : null;
@@ -277,8 +282,8 @@ export function ResizableBox({ storageKey, initial, min, max, edge, className = 
   };
   return <motion.div className={"relative flex h-full shrink-0 " + className} style={{ width }} data-resizable>
     {children}
-    <div role="separator" aria-orientation="vertical" aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={now} tabIndex={0} title="拖动调整宽度，双击恢复默认"
-      className={"ff-resize-handle " + (edge === "right" ? "right-0" : "left-0")} data-dragging={grab ? "" : undefined}
+    <div ref={handleRef} role="separator" aria-orientation="vertical" aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={Math.round(width.get())} tabIndex={0} title="拖动调整宽度，双击恢复默认"
+      className={"ff-resize-handle " + (edge === "right" ? "right-0" : "left-0")}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key} onDoubleClick={() => settle(initial)} />
   </motion.div>;
 }

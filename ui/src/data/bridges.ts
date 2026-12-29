@@ -62,12 +62,13 @@ export interface UsageBridge {
   transcript(key: string, proof?: unknown): Promise<T.Transcript>;
   searchTranscripts(request: { query: string; range: string; agent: string; offset: number }): Promise<T.TranscriptSearch>;
   transcriptPart(key: string, request: T.TranscriptPartRequest): Promise<T.TranscriptPart>;
-  transcriptFind(key: string, request: { stamp: string; query: string }): Promise<T.TranscriptFind>;
+  transcriptFind(key: string, request: T.TranscriptFindRequest): Promise<T.TranscriptFind>;
   transcriptStamp(key: string): Promise<{ stamp: string }>;
-  transcriptCopy(key: string, request: { stamp: string; from: number; to: number }): Promise<{ copied: true }>;
+  transcriptCopy(key: string, request: { stamp: string; from: number; to: number; plain?: boolean }): Promise<{ copied: true }>;
   transcriptExport(key: string, request: { stamp: string; from: number; to: number; name: string }): Promise<T.SavedFile>;
+  exportMarkdown?(title: string, filename: string, content: string): Promise<T.SavedFile>;
   openLink(url: string): Promise<{ opened: true }>;
-  setSessionLabel(key: string, patch: { alias?: string | null; pinned?: boolean; group?: string | null }): Promise<T.SessionLabels>;
+  setSessionLabel(key: string, patch: { alias?: string | null; pinned?: boolean; group?: string | null; turn?: number | null; stars?: number[] | null }): Promise<T.SessionLabels>;
   transcriptFacts(key: string): Promise<T.TranscriptFacts>;
   transcriptFileHistory(request: { key: string; path: string; offset: number }): Promise<{ schemaVersion: "TranscriptFileHistoryV1"; results: { key: string; exact: boolean; path: string; added: number; removed: number; calls: number }[]; searched: number; total: number; next: number | null }>;
   attention(): Promise<T.Attention>;
@@ -343,6 +344,8 @@ function installTauriReader(api: TauriApi) {
       invoke<{ copied: true }>("usage_transcript_copy", { key, request }),
     transcriptExport: (key: string, request: Parameters<UsageBridge["transcriptExport"]>[1]) =>
       invoke<T.SavedFile>("usage_transcript_export", { key, request }),
+    exportMarkdown: (title: string, filename: string, content: string) =>
+      invoke<T.SavedFile>("usage_export_markdown", { title, filename, content }),
     copyText: (text: string) => invoke<{ copied: true }>("usage_copy_text", { text }),
     copyResume: (key: string) => invoke<{ copied: true }>("usage_copy_resume", { key }),
     openLink: (url: string) => invoke<{ opened: true }>("usage_open_link", { url }),
@@ -497,6 +500,9 @@ function installTauriReader(api: TauriApi) {
     boardSnapshot: scopeProjectId => invoke("project_board_snapshot", {
       scopeProjectId: scopeProjectId ?? null,
     }),
+    recapSummary: (days?: number) => invoke("project_recap_summary", {
+      days: days ?? 7,
+    }),
     githubCreatePr: (projectId, request) => invoke("project_github_create_pr", { projectId, request }),
     storageInspect: options => invoke("project_storage_inspect", {
       projectId: options?.projectId ?? null,
@@ -617,9 +623,10 @@ function installTauriReader(api: TauriApi) {
       worktreeId: worktreeId ?? null,
       paths,
     }),
-    meshSnapshot: (projectId, focusProjectId) => invoke("mesh_snapshot", {
+    meshSnapshot: (projectId, focusProjectId, includeStatic) => invoke("mesh_snapshot", {
       projectId: projectId ?? null,
       focusProjectId: focusProjectId ?? null,
+      includeStatic: includeStatic ?? true,
     }),
     meshConnectMcp: (agent, connect, projectId) => invoke("mesh_connect_mcp", {
       agent,

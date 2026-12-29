@@ -8,6 +8,11 @@ import type { SettingsSection as SectionName } from "@ui/data";
 const PageSearch = createContext<{ query: string; current: SectionName | null; report: (section: SectionName, visible: boolean) => void }>({ query: "", current: null, report: () => {} });
 const SectionSearch = createContext<{ query: string; headMatch: boolean; report: (block: string, match: boolean | null) => void }>({ query: "", headMatch: false, report: () => {} });
 
+export function useSettingsSectionActive(name: SectionName): boolean {
+  const { query, current } = useContext(PageSearch);
+  return Boolean(query) || current === name;
+}
+
 export function SearchProvider({ query, current, onVisibility, children }: { query: string; current: SectionName; onVisibility: (section: SectionName, visible: boolean) => void; children: ReactNode }) {
   return <PageSearch.Provider value={{ query: query.trim().toLowerCase(), current, report: onVisibility }}>{children}</PageSearch.Provider>;
 }

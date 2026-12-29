@@ -64,18 +64,18 @@ export function AgentsTab({ section, admin, active = true }: { section: AdminSec
 }
 function AgentsPane({ section, admin, pageActive, bridge }: { section: AdminSection; admin: ReturnType<typeof useAgentAdmin>; pageActive: boolean; bridge: UsageBridge }) {
   const { state, message, setMessage, take, check, items } = admin;
-  const [only, setOnly] = useState("all"), [query, setQuery] = useState(""), [show, setShow] = useState<"all" | "look" | "off">("all"), [opened, setOpened] = useState(() => new Set<string>()), [records, setRecords] = useState<AgentRestoreRecord[]>([]);
+  const [only, setOnly] = useState("all"), [query, setQuery] = useState(""), [show, setShow] = useState<"all" | "look" | "off">("all"), [viewMode, setViewMode] = useState<"list" | "matrix">("list"), [confirmForceId, setConfirmForceId] = useState<string | null>(null), [opened, setOpened] = useState(() => new Set<string>()), [records, setRecords] = useState<AgentRestoreRecord[]>([]);
   const [use, setUse] = useState<Map<string, AgentUseRow> | null>(null), [using, setUsing] = useState<{ searched: number; total: number } | null>(null), useRun = useRef(0);
   const [plan, setPlan] = useState<AgentRepairPlan | null>(null), [repairing, setRepairing] = useState(false), [editing, setEditing] = useState<{ id: string; name: string; text: string; revision: string } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null), [busy, setBusy] = useState(false);
   useEffect(() => () => { useRun.current++; }, []);
   const loadHistory = async () => { const value = await bridge.agents("history"); if (value.error) setMessage(failed(value.error)); else setRecords(value.records ?? []); };
-  useEffect(() => { setQuery(""); setShow("all"); setPending(null); if (section === "history") void loadHistory(); }, [section]);
+  useEffect(() => { setQuery(""); setShow("all"); setPending(null); setConfirmForceId(null); if (section === "history") void loadHistory(); }, [section]);
   const inventory = state?.inventory ?? null, found = inventory?.agents.filter(agent => agent.found) ?? [];
   const loadPlan = async () => { const value = await bridge.agents("plan"); if (!value.error) setPlan(value); };
   useEffect(() => { if (state?.checkedAt && !state.busy) void loadPlan(); }, [state?.checkedAt, state?.busy]);
   const nameOf = (id: string) => inventory?.agents.find(agent => agent.id === id)?.name ?? id;
-  const own = useMemo(() => items.filter(item => item.kind === section && (only === "all" || item.agent === only)), [items, section, only]);
+  const own = useMemo(() => items.filter(item => item.kind === section && (viewMode === "matrix" || only === "all" || item.agent === only)), [items, section, only, viewMode]);
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase(), byName = new Map<string, AgentItem[]>();
     for (const item of own) { const list = byName.get(item.name) ?? []; list.push(item); byName.set(item.name, list); }
@@ -138,8 +138,34 @@ function AgentsPane({ section, admin, pageActive, bridge }: { section: AdminSect
       <p className="max-w-96 text-body text-muted-foreground">{state?.busy ? "正在检查本机配置…" : "查看本机 Agent 已安装的 MCP、Skills、Hooks 和插件，检查是否有异常配置。"}</p>
       <Button variant="primary" loading={state?.busy} disabled={state?.busy} onClick={() => void check()}>检查本机配置</Button>
     </div> : section === "history" ? (records.length ? <div className="flex flex-col gap-3" data-agent-history>{records.map(record => <div key={record.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-card p-4 shadow-card" data-agent-record={record.id}>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="break-words text-body font-semibold text-foreground">{record.summary}</span><span className="text-caption text-muted-foreground">{when(record.at) + (record.files.length ? " · " + record.files.join("、") : "")}</span></div>
-      {record.restorable ? <Button variant="secondary" size="compact" onClick={async () => { const value = await bridge.agents("restore", record.id); if (value.error) setMessage(failed(value.error)); else { setRecords(value.records ?? []); setMessage(""); await check(); } }}>恢复到改之前</Button> : <span className="text-caption text-muted-foreground">文件之后又改过，或已恢复</span>}
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="break-words text-body font-semibold text-foreground">{record.summary}</span>
+          {record.source === "mesh" ? <Badge tone="neutral">{"MCP / Hook 快照"}</Badge> : null}
+        </div>
+        <span className="text-caption text-muted-foreground">{when(record.at) + (record.files.length ? " · " + record.files.join("、") : "")}</span>
+      </div>
+      {record.restorable ? (
+        <Button variant="secondary" size="compact" onClick={async () => { const value = await bridge.agents("restore", record.id); if (value.error) setMessage(failed(value.error)); else { setRecords(value.records ?? []); setMessage(""); await check(); } }}>恢复到改之前</Button>
+      ) : record.canForceRestore ? (
+        confirmForceId === record.id ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-caption text-warn-text">{"将先自动备份当前文件再覆盖，确认？"}</span>
+            <Button variant="tertiary" size="compact" onClick={() => setConfirmForceId(null)}>{"取消"}</Button>
+            <Button variant="primary" size="compact" onClick={async () => {
+              const value = await bridge.agents("restore", record.id, true);
+              setConfirmForceId(null);
+              if (value.error) setMessage(failed(value.error));
+              else { setRecords(value.records ?? []); setMessage(""); await check(); }
+            }}>{"确认覆盖恢复"}</Button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <span className="text-caption text-muted-foreground">{"文件之后被外部改过"}</span>
+            <Button variant="tertiary" size="compact" onClick={() => setConfirmForceId(record.id)}>{"强制回滚"}</Button>
+          </div>
+        )
+      ) : <span className="text-caption text-muted-foreground">文件之后又改过，或已恢复</span>}
     </div>)}</div> : <EmptyState message="还没有修改记录，每次修改前都会自动备份以便恢复。" />) : <>
       <div className="flex flex-col gap-3 rounded-2xl bg-card p-6 shadow-card" data-agent-summary>
         <Figure text={String(look)} size="md" unit={"项要看，共 " + tally.total + " 项"} />
@@ -156,12 +182,104 @@ function AgentsPane({ section, admin, pageActive, bridge }: { section: AdminSect
       <div className="flex flex-wrap items-center gap-3">
         <div className="w-64"><SearchField value={query} onChange={setQuery} placeholder="搜索名称、路径或问题" aria-label="搜索配置项" /></div>
         <Segmented value={show} onChange={setShow} aria-label="按状态看" items={[{ value: "all", label: "全部" }, { value: "look", label: "要看的 " + look }, { value: "off", label: "已停用 " + tally.off }]} />
-        {found.length > 1 ? <div className="min-w-0 max-w-full flex-1"><AgentFilter scrollable display="icon" allLabel="全部 Agent" value={only} onChange={setOnly} aria-label="按 Agent 看" agents={found.map(agent => ({ id: agent.id, name: agent.name, recorded: true }))} /></div> : null}
+        {found.length > 1 ? (
+          <Segmented
+            size="compact"
+            value={viewMode}
+            onChange={setViewMode}
+            aria-label="切换列表或对齐矩阵"
+            items={[{ value: "list", label: "列表" }, { value: "matrix", label: "对齐矩阵" }]}
+          />
+        ) : null}
+        {found.length > 1 && viewMode === "list" ? <div className="min-w-0 max-w-full flex-1"><AgentFilter scrollable display="icon" allLabel="全部 Agent" value={only} onChange={setOnly} aria-label="按 Agent 看" agents={found.map(agent => ({ id: agent.id, name: agent.name, recorded: true }))} /></div> : null}
       </div>
-      {groups.length ? <div className="flex flex-col rounded-2xl bg-card p-2 shadow-card" data-agent-table role="list" aria-label={TITLES[section]}>
-        <OpenTableHead cells={[<span key="name" className="pl-6">名称</span>, <span key="used" className="text-right">{use ? "用过" : ""}</span>, <span key="on" className="text-right">启用</span>]} />
-        {groups.map(group => <Row key={group.key} group={group} open={opened.has(group.key)} onToggle={() => toggleRow(group.key)} used={usedText(group)} {...rows} />)}
-      </div> : <EmptyState message={query || only !== "all" || show !== "all" ? "没有符合条件的项。" : "没有发现这一类配置。"} />}
+      {pending && viewMode === "matrix" ? <PreviewBar pending={pending} busy={busy} onCancel={() => setPending(null)} onApply={() => void apply()} /> : null}
+      {groups.length ? (
+        viewMode === "matrix" && found.length > 1 ? (
+          <div className="overflow-x-auto rounded-2xl bg-card p-4 shadow-card" data-agent-matrix>
+            <table className="w-full min-w-128 border-collapse text-left text-caption">
+              <thead>
+                <tr className="text-muted-foreground">
+                  <th className="pb-3 pr-4 font-medium">{"配置项名称"}</th>
+                  {found.map(agent => (
+                    <th key={agent.id} className="pb-3 px-2 text-center font-medium">
+                      <span className="inline-flex items-center justify-center gap-1.5">
+                        <AgentMark agent={agent.id} variant="icon" size={16} />
+                        <span>{agent.name}</span>
+                      </span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map(group => {
+                  const sigs = new Set(group.items.map(it => subtitle(it)).filter(Boolean));
+                  const hasDiff = sigs.size > 1;
+                  const sourceForCopy = section === "mcp" ? group.items.find(it => it.enabled !== false) ?? group.items[0] : null;
+                  return (
+                    <tr key={group.key} className="border-t border-border/30" data-matrix-row={group.name}>
+                      <td className="py-2.5 pr-4">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="flex items-center gap-1.5 font-medium text-foreground">
+                            <span>{group.name}</span>
+                            {hasDiff ? <Badge tone="warn">{"参数差异"}</Badge> : null}
+                          </span>
+                          {subtitle(group.items[0]) ? <span className="max-w-72 truncate text-micro text-muted-foreground">{subtitle(group.items[0])}</span> : null}
+                        </div>
+                      </td>
+                      {found.map(agent => {
+                        const matched = group.items.filter(it => it.agent === agent.id);
+                        if (matched.length > 0) {
+                          const bad = matched.some(it => it.health === "issue" || it.health === "warn");
+                          const allDisabled = matched.every(it => it.enabled === false);
+                          return (
+                            <td key={agent.id} className="py-2.5 px-2 text-center">
+                              {bad ? (
+                                <Badge tone="warn">{"有问题"}</Badge>
+                              ) : allDisabled ? (
+                                <span className="text-muted-foreground">{"已停用"}</span>
+                              ) : (
+                                <span className="font-medium text-foreground">{"已启用"}</span>
+                              )}
+                            </td>
+                          );
+                        }
+                        const canAlign = Boolean(
+                          sourceForCopy &&
+                          section === "mcp" &&
+                          (agent.id === "codex" || (agent.id === "claude" && sourceForCopy.scope !== "user")) &&
+                          agent.id !== sourceForCopy.agent,
+                        );
+                        return (
+                          <td key={agent.id} className="py-2.5 px-2 text-center">
+                            {canAlign ? (
+                              <Button
+                                variant="ghost"
+                                size="compact"
+                                disabled={busy}
+                                onClick={() => void preview(group.key, { id: sourceForCopy!.id, action: "copy", to: agent.id })}
+                              >
+                                {"对齐"}
+                              </Button>
+                            ) : (
+                              <span className="text-muted-foreground">{"—"}</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="flex flex-col rounded-2xl bg-card p-2 shadow-card" data-agent-table role="list" aria-label={TITLES[section]}>
+            <OpenTableHead cells={[<span key="name" className="pl-6">名称</span>, <span key="used" className="text-right">{use ? "用过" : ""}</span>, <span key="on" className="text-right">启用</span>]} />
+            {groups.map(group => <Row key={group.key} group={group} open={opened.has(group.key)} onToggle={() => toggleRow(group.key)} used={usedText(group)} {...rows} />)}
+          </div>
+        )
+      ) : <EmptyState message={query || only !== "all" || show !== "all" ? "没有符合条件的项。" : "没有发现这一类配置。"} />}
     </>}
     {section !== "history" ? <Disclosure summary={<span className="text-body text-muted-foreground" data-config-advanced>按目录逐项检查和编辑</span>}><ConfigSection active={pageActive} /></Disclosure> : null}
     <RepairSheet open={repairing} plan={plan} bridge={bridge} nameOf={nameOf} onClose={() => setRepairing(false)} onDone={async value => { take(value); setMessage(value.failed.length ? value.failed.map(row => row.name + "：" + failed(row.error)).join("；") : ""); setRepairing(false); await check(); }} onError={code => setMessage(failed(code))} />

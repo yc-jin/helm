@@ -10,7 +10,7 @@ use quota_engine::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::{
@@ -24,23 +24,150 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Notify;
 use usage_engine::{
     store_io::atomic,
-    time::{iso_from_ms, now_ms},
+    time::{iso_from_ms, local_minutes_of_day, now_ms},
 };
 
 pub const TRAY: &str = "quotadock";
 pub const CURRENT_ONBOARDING_VERSION: u32 = 2;
 const KEEP: usize = 40;
+const NOTICE_COOLDOWN_MS: i64 = 15 * 60 * 1000;
 
 fn default_true() -> bool {
     true
 }
 
+fn default_low() -> u8 {
+    20
+}
+
+fn default_dnd_start() -> String {
+    "23:00".to_owned()
+}
+
+fn default_dnd_end() -> String {
+    "08:00".to_owned()
+}
+
+fn default_min_severity() -> String {
+    "info".to_owned()
+}
+
+fn default_hotkey_accel() -> String {
+    "Alt+Space".to_owned()
+}
+
+fn default_hotkey_target() -> String {
+    "mini".to_owned()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchPreferences {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_low")]
+    pub low: u8,
+    #[serde(default = "default_true")]
+    pub reset: bool,
+    #[serde(default)]
+    pub dnd_enabled: bool,
+    #[serde(default = "default_dnd_start")]
+    pub dnd_start: String,
+    #[serde(default = "default_dnd_end")]
+    pub dnd_end: String,
+    #[serde(default = "default_min_severity")]
+    pub min_severity: String,
+    #[serde(default = "default_true")]
+    pub allow_critical_in_dnd: bool,
+}
+
+impl Default for WatchPreferences {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            low: 20,
+            reset: true,
+            dnd_enabled: false,
+            dnd_start: default_dnd_start(),
+            dnd_end: default_dnd_end(),
+            min_severity: default_min_severity(),
+            allow_critical_in_dnd: true,
+        }
+    }
+}
+
+impl WatchPreferences {
+    fn to_quota_watch(&self) -> Settings {
+        Settings {
+            enabled: self.enabled,
+            low: self.low,
+            reset: self.reset,
+        }
+    }
+
+    fn normalize(&mut self) {
+        if !matches!(self.low, 10 | 20 | 30) {
+            self.low = 20;
+        }
+        self.dnd_start = parse_hhmm(&self.dnd_start)
+            .map(format_hhmm)
+            .unwrap_or_else(default_dnd_start);
+        self.dnd_end = parse_hhmm(&self.dnd_end)
+            .map(format_hhmm)
+            .unwrap_or_else(default_dnd_end);
+        if !matches!(self.min_severity.as_str(), "info" | "warn" | "critical") {
+            self.min_severity = default_min_severity();
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyPreferences {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_hotkey_accel")]
+    pub accelerator: String,
+    #[serde(default = "default_hotkey_target")]
+    pub target: String,
+}
+
+impl Default for HotkeyPreferences {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            accelerator: default_hotkey_accel(),
+            target: default_hotkey_target(),
+        }
+    }
+}
+
+impl HotkeyPreferences {
+    fn normalize(&mut self) {
+        match crate::global_hotkey::parse_accelerator(&self.accelerator) {
+            Ok(parsed) => self.accelerator = parsed.canonical,
+            Err(_) => {
+                self.accelerator = default_hotkey_accel();
+                self.enabled = false;
+            }
+        }
+        if !matches!(self.target.as_str(), "mini" | "main") {
+            self.target = default_hotkey_target();
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Preferences {
+    #[serde(default = "default_true")]
     close_to_tray: bool,
+    #[serde(default)]
     guided: bool,
-    watch: Settings,
+    #[serde(default)]
+    watch: WatchPreferences,
+    #[serde(default)]
+    hotkey: HotkeyPreferences,
     #[serde(default)]
     maximized: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,6 +186,23 @@ struct Preferences {
     onboarding_version: u32,
 }
 
+impl Preferences {
+    fn normalize(&mut self) {
+        self.watch.normalize();
+        self.hotkey.normalize();
+        if self
+            .theme
+            .as_deref()
+            .is_some_and(|t| !matches!(t, "light" | "dark"))
+        {
+            self.theme = None;
+        }
+        if self.guided && self.onboarding_version == 0 {
+            self.onboarding_version = 1;
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShellPatch {
@@ -67,6 +211,7 @@ pub struct ShellPatch {
     pub onboarding_version: Option<u32>,
     pub login: Option<bool>,
     pub watch: Option<WatchPatch>,
+    pub hotkey: Option<HotkeyPatch>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +220,19 @@ pub struct WatchPatch {
     pub enabled: Option<bool>,
     pub low: Option<u8>,
     pub reset: Option<bool>,
+    pub dnd_enabled: Option<bool>,
+    pub dnd_start: Option<String>,
+    pub dnd_end: Option<String>,
+    pub min_severity: Option<String>,
+    pub allow_critical_in_dnd: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HotkeyPatch {
+    pub enabled: Option<bool>,
+    pub accelerator: Option<String>,
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -102,6 +260,7 @@ pub struct DesktopShell {
     preferences: Mutex<Preferences>,
     history: Mutex<History>,
     login_notified: Mutex<HashSet<String>>,
+    notice_cooldowns: Mutex<HashMap<String, i64>>,
     notices: bool,
     startup: Option<StartupRegistration>,
     wake: Notify,
@@ -111,20 +270,12 @@ pub struct DesktopShell {
 impl DesktopShell {
     pub fn open(root: &Path, has_accounts: bool, notices: bool) -> Self {
         let shell_file = root.join("desktop-shell.json");
-        let saved: Option<Preferences> = read_owned(&shell_file, 256 * 1024).filter(|value: &Preferences| {
-            matches!(value.watch.low, 10 | 20 | 30)
-                && value
-                    .theme
-                    .as_deref()
-                    .is_none_or(|t| matches!(t, "light" | "dark"))
-        });
+        let saved: Option<Preferences> = read_owned(&shell_file, 256 * 1024);
         let preferences = match saved {
             Some(mut prefs) => {
-                // Migrate legacy guided:true users cleanly to onboarding_version >= 1
-                // so upgrading never re-prompts them.
-                if prefs.guided && prefs.onboarding_version == 0 {
-                    prefs.onboarding_version = 1;
-                }
+                // Per-field tolerant normalization so an unexpected value in one field
+                // never discards the rest of the user's persisted shell preferences.
+                prefs.normalize();
                 prefs
             }
             None => {
@@ -134,7 +285,8 @@ impl DesktopShell {
                 Preferences {
                     close_to_tray: true,
                     guided: has_accounts,
-                    watch: Settings::default(),
+                    watch: WatchPreferences::default(),
+                    hotkey: HotkeyPreferences::default(),
                     maximized: false,
                     theme: None,
                     marks: Map::new(),
@@ -164,6 +316,7 @@ impl DesktopShell {
                 ..History::default()
             }),
             login_notified: Mutex::new(HashSet::new()),
+            notice_cooldowns: Mutex::new(HashMap::new()),
             notices,
             startup: if notices {
                 std::env::current_exe()
@@ -176,6 +329,12 @@ impl DesktopShell {
             wake: Notify::new(),
             closed: AtomicBool::new(false),
         }
+    }
+
+    pub fn hotkey(&self) -> HotkeyPreferences {
+        self.preferences
+            .lock()
+            .map_or_else(|_| HotkeyPreferences::default(), |prefs| prefs.hotkey.clone())
     }
 
     pub fn close_to_tray(&self) -> bool {
@@ -346,6 +505,7 @@ impl DesktopShell {
             "onboardingVersion":prefs.onboarding_version,
             "needsOnboarding":!prefs.guided && prefs.onboarding_version == 0,
             "notices":self.notices,"login":{"available":open.is_some(),"open":open.unwrap_or(false)},"watch":prefs.watch,
+            "hotkey":prefs.hotkey,
             "lows":[10,20,30]}),
         )
     }
@@ -353,6 +513,30 @@ impl DesktopShell {
     fn save_preferences(&self, prefs: &Preferences) -> io::Result<()> {
         let data = serde_json::to_value(prefs)?;
         atomic(&self.root.join("desktop-shell.json"), &data, false)
+    }
+
+    fn preview_hotkey_patch(&self, patch: Option<&HotkeyPatch>) -> Result<Option<HotkeyPreferences>, String> {
+        let Some(hp) = patch else {
+            return Ok(None);
+        };
+        let prefs = self
+            .preferences
+            .lock()
+            .map_err(|_| "SHELL_STATE_UNAVAILABLE")?;
+        let mut next = prefs.hotkey.clone();
+        if let Some(enabled) = hp.enabled {
+            next.enabled = enabled;
+        }
+        if let Some(ref accel) = hp.accelerator {
+            let parsed = crate::global_hotkey::parse_accelerator(accel).map_err(str::to_owned)?;
+            next.accelerator = parsed.canonical;
+        }
+        if let Some(ref target) = hp.target {
+            if matches!(target.as_str(), "mini" | "main") {
+                next.target = target.clone();
+            }
+        }
+        Ok(Some(next))
     }
 
     fn update(&self, patch: ShellPatch) -> Result<(), String> {
@@ -375,7 +559,8 @@ impl DesktopShell {
         let mut next = Preferences {
             close_to_tray: patch.close_to_tray.unwrap_or(prefs.close_to_tray),
             guided,
-            watch: prefs.watch,
+            watch: prefs.watch.clone(),
+            hotkey: prefs.hotkey.clone(),
             maximized: prefs.maximized,
             theme: prefs.theme.clone(),
             marks: std::mem::take(&mut prefs.marks),
@@ -390,6 +575,42 @@ impl DesktopShell {
             next.watch.reset = watch.reset.unwrap_or(next.watch.reset);
             if let Some(low) = watch.low.filter(|low| matches!(low, 10 | 20 | 30)) {
                 next.watch.low = low;
+            }
+            if let Some(dnd) = watch.dnd_enabled {
+                next.watch.dnd_enabled = dnd;
+            }
+            if let Some(ref start) = watch.dnd_start {
+                if let Some(mins) = parse_hhmm(start) {
+                    next.watch.dnd_start = format_hhmm(mins);
+                }
+            }
+            if let Some(ref end) = watch.dnd_end {
+                if let Some(mins) = parse_hhmm(end) {
+                    next.watch.dnd_end = format_hhmm(mins);
+                }
+            }
+            if let Some(ref sev) = watch.min_severity {
+                if matches!(sev.as_str(), "info" | "warn" | "critical") {
+                    next.watch.min_severity = sev.clone();
+                }
+            }
+            if let Some(allow_crit) = watch.allow_critical_in_dnd {
+                next.watch.allow_critical_in_dnd = allow_crit;
+            }
+        }
+        if let Some(hp) = patch.hotkey {
+            if let Some(enabled) = hp.enabled {
+                next.hotkey.enabled = enabled;
+            }
+            if let Some(ref accel) = hp.accelerator {
+                if let Ok(parsed) = crate::global_hotkey::parse_accelerator(accel) {
+                    next.hotkey.accelerator = parsed.canonical;
+                }
+            }
+            if let Some(ref target) = hp.target {
+                if matches!(target.as_str(), "mini" | "main") {
+                    next.hotkey.target = target.clone();
+                }
             }
         }
         if self.save_preferences(&next).is_err() {
@@ -480,24 +701,64 @@ impl DesktopShell {
         }
     }
 
+    fn should_deliver_notice(
+        &self,
+        watch: &WatchPreferences,
+        source_key: &str,
+        severity: &str,
+        now: i64,
+        local_minutes: u16,
+    ) -> bool {
+        if severity_rank(severity) < severity_rank(&watch.min_severity) {
+            return false;
+        }
+        if watch.dnd_enabled && is_in_dnd_window(local_minutes, &watch.dnd_start, &watch.dnd_end) {
+            if !(severity == "critical" && watch.allow_critical_in_dnd) {
+                return false;
+            }
+        }
+        if let Ok(mut map) = self.notice_cooldowns.lock() {
+            if let Some(&last_at) = map.get(source_key) {
+                if now.saturating_sub(last_at) < NOTICE_COOLDOWN_MS {
+                    return false;
+                }
+            }
+            if map.len() > 128 {
+                map.retain(|_, ts| now.saturating_sub(*ts) < NOTICE_COOLDOWN_MS);
+            }
+            map.insert(source_key.to_owned(), now);
+        }
+        true
+    }
+
     fn notices(&self, accounts: &[Value]) -> Result<Vec<quota_watch::Notice>, String> {
+        let now = now_ms();
+        let local_min = local_minutes_of_day(now);
         let mut prefs = self
             .preferences
             .lock()
             .map_err(|_| "SHELL_STATE_UNAVAILABLE")?;
-        let enabled = prefs.watch.enabled;
+        let watch = prefs.watch.clone();
         let rows = quota_watch::window_rows(accounts);
-        let evaluated = quota_watch::evaluate(&rows, &prefs.marks, prefs.watch, now_ms());
+        let evaluated = quota_watch::evaluate(&rows, &prefs.marks, watch.to_quota_watch(), now);
         if prefs.marks != evaluated.marks {
             prefs.marks = evaluated.marks;
             let _ = self.save_preferences(&prefs);
         }
         drop(prefs);
-        let mut notices = if enabled {
-            quota_watch::bundled(evaluated.notices)
-        } else {
-            Vec::new()
-        };
+        let mut raw_notices: Vec<(String, &'static str, quota_watch::Notice)> = Vec::new();
+        if watch.enabled {
+            for notice in evaluated.notices {
+                let sev = classify_quota_notice_severity(&notice);
+                let key = format!(
+                    "quota:{}:{}:{}",
+                    notice.kind,
+                    notice.agent.as_deref().unwrap_or("all"),
+                    notice.title
+                );
+                raw_notices.push((key, sev, notice));
+            }
+        }
         let mut seen = self
             .login_notified
             .lock()
@@ -509,16 +770,45 @@ impl DesktopShell {
             .filter(|id| valid_id(id))
             .map(str::to_owned)
             .collect();
-        if enabled && relogin.iter().any(|id| !seen.contains(id)) {
-            notices.push(quota_watch::Notice {
+        // Clear per-account relogin cooldowns once an account recovers so a later expiration notifies again.
+        if let Ok(mut map) = self.notice_cooldowns.lock() {
+            map.retain(|k, _| {
+                if let Some(id) = k.strip_prefix("quota:login:") {
+                    relogin.contains(id)
+                } else {
+                    true
+                }
+            });
+        }
+        let mut newly_expired: Vec<&String> = relogin.iter().filter(|id| !seen.contains(*id)).collect();
+        newly_expired.sort();
+        let mut login_notice_emit = false;
+        if watch.enabled && !newly_expired.is_empty() {
+            for id in &newly_expired {
+                let per_account_key = format!("quota:login:{id}");
+                if self.should_deliver_notice(&watch, &per_account_key, "critical", now, local_min) {
+                    login_notice_emit = true;
+                }
+            }
+        }
+        *seen = relogin;
+
+        let mut filtered: Vec<quota_watch::Notice> = raw_notices
+            .into_iter()
+            .filter(|(key, sev, _)| {
+                self.should_deliver_notice(&watch, key, sev, now, local_min)
+            })
+            .map(|(_, _, n)| n)
+            .collect();
+        if login_notice_emit {
+            filtered.push(quota_watch::Notice {
                 kind: "login",
                 title: "额度连接需要登录".to_owned(),
                 body: "打开 Helm 查看需要重新登录的连接。".to_owned(),
                 agent: None,
             });
         }
-        *seen = relogin;
-        Ok(notices)
+        Ok(quota_watch::bundled(filtered))
     }
 
     pub fn close(&self) {
@@ -526,6 +816,83 @@ impl DesktopShell {
         self.wake.notify_one();
         self.flush_history();
     }
+}
+
+fn parse_hhmm(raw: &str) -> Option<u16> {
+    let mut parts = raw.trim().split(':');
+    let h: u16 = parts.next()?.parse().ok()?;
+    let m: u16 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || h > 23 || m > 59 {
+        return None;
+    }
+    Some(h * 60 + m)
+}
+
+fn format_hhmm(mins: u16) -> String {
+    format!("{:02}:{:02}", (mins / 60).min(23), mins % 60)
+}
+
+fn is_in_dnd_window(now_minutes: u16, start: &str, end: &str) -> bool {
+    let (Some(s), Some(e)) = (parse_hhmm(start), parse_hhmm(end)) else {
+        return false;
+    };
+    if s == e {
+        return false;
+    }
+    if s < e {
+        now_minutes >= s && now_minutes < e
+    } else {
+        now_minutes >= s || now_minutes < e
+    }
+}
+
+fn severity_rank(level: &str) -> u8 {
+    match level {
+        "critical" => 2,
+        "warn" => 1,
+        _ => 0,
+    }
+}
+
+fn classify_quota_notice_severity(notice: &quota_watch::Notice) -> &'static str {
+    match notice.kind {
+        "login" => "critical",
+        "low" if notice.title.contains("只剩 0%") => "critical",
+        "low" => "warn",
+        _ => "info",
+    }
+}
+
+/// Unified desktop notification gateway enforcing DND schedule, minimum severity,
+/// and 15-minute per-source cooldown across both quota watch and governance alerts.
+pub fn send_app_notice(
+    app: &AppHandle,
+    source_key: &str,
+    severity: &str,
+    title: String,
+    body: String,
+) -> bool {
+    let Some(shell) = app.try_state::<DesktopShell>() else {
+        return false;
+    };
+    if !shell.notices || shell.closed.load(Ordering::Acquire) {
+        return false;
+    }
+    let watch = match shell.preferences.lock() {
+        Ok(prefs) => prefs.watch.clone(),
+        Err(_) => return false,
+    };
+    let now = now_ms();
+    let local_min = local_minutes_of_day(now);
+    if !shell.should_deliver_notice(&watch, source_key, severity, now, local_min) {
+        return false;
+    }
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .is_ok()
 }
 
 fn valid_id(id: &str) -> bool {
@@ -661,7 +1028,25 @@ pub async fn shell_set(window: WebviewWindow, patch: ShellPatch) -> Result<Value
     let app = require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let shell = app.state::<DesktopShell>();
-        shell.update(patch)?;
+        let prev_hotkey = shell.hotkey();
+        let applied_hotkey = if let Some(next_hotkey) = shell.preview_hotkey_patch(patch.hotkey.as_ref())? {
+            if let Some(hotkey) = app.try_state::<crate::global_hotkey::GlobalHotkey>() {
+                hotkey.apply(next_hotkey.enabled, &next_hotkey.accelerator)?;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if let Err(err) = shell.update(patch) {
+            if applied_hotkey {
+                if let Some(hotkey) = app.try_state::<crate::global_hotkey::GlobalHotkey>() {
+                    let _ = hotkey.apply(prev_hotkey.enabled, &prev_hotkey.accelerator);
+                }
+            }
+            return Err(err);
+        }
         shell.snapshot(app.tray_by_id(TRAY).is_some())
     })
     .await
@@ -801,6 +1186,62 @@ mod tests {
         assert_eq!(u0["needsOnboarding"], false);
         assert_eq!(u0["guided"], true);
         assert_eq!(u0["onboardingVersion"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn dnd_schedule_severity_cooldown_and_tolerant_load() -> Result<(), Box<dyn std::error::Error>> {
+        assert!(is_in_dnd_window(23 * 60 + 30, "23:00", "08:00"));
+        assert!(is_in_dnd_window(7 * 60 + 59, "23:00", "08:00"));
+        assert!(!is_in_dnd_window(8 * 60, "23:00", "08:00"));
+        assert!(is_in_dnd_window(12 * 60 + 15, "12:00", "14:00"));
+        assert!(!is_in_dnd_window(14 * 60, "12:00", "14:00"));
+
+        let root = tempfile::tempdir()?;
+        // Corrupt single field (watch.low=99, theme="neon") must NOT discard guided=true & hotkey.
+        std::fs::write(
+            root.path().join("desktop-shell.json"),
+            r#"{"closeToTray":false,"guided":true,"theme":"neon","watch":{"enabled":true,"low":99,"reset":true,"dndEnabled":true,"dndStart":"23:00","dndEnd":"08:00","minSeverity":"warn","allowCriticalInDnd":true},"hotkey":{"enabled":true,"accelerator":"ctrl+shift+h","target":"main"}}"#,
+        )?;
+        let shell = DesktopShell::open(root.path(), false, false);
+        assert!(!shell.close_to_tray());
+        assert_eq!(shell.theme(), None);
+        let snap = shell.snapshot(true)?;
+        assert_eq!(snap["guided"], true);
+        assert_eq!(snap["watch"]["low"], 20);
+        assert_eq!(snap["watch"]["dndEnabled"], true);
+        assert_eq!(snap["watch"]["minSeverity"], "warn");
+        assert_eq!(snap["hotkey"]["accelerator"], "Ctrl+Shift+H");
+        assert_eq!(snap["hotkey"]["target"], "main");
+
+        let watch = shell.preferences.lock().unwrap().watch.clone();
+        // During DND (23:30): warn blocked, critical allowed once then cooled down for 15 min.
+        assert!(!shell.should_deliver_notice(&watch, "k1", "warn", 1_000_000, 23 * 60 + 30));
+        assert!(shell.should_deliver_notice(&watch, "k2", "critical", 1_000_000, 23 * 60 + 30));
+        assert!(!shell.should_deliver_notice(&watch, "k2", "critical", 1_000_000 + 60_000, 23 * 60 + 30));
+        assert!(shell.should_deliver_notice(&watch, "k2", "critical", 1_000_000 + NOTICE_COOLDOWN_MS, 23 * 60 + 30));
+        // Outside DND (10:00): info blocked by minSeverity="warn", warn allowed.
+        assert!(!shell.should_deliver_notice(&watch, "k3", "info", 1_000_000, 10 * 60));
+        assert!(shell.should_deliver_notice(&watch, "k3", "warn", 1_000_000, 10 * 60));
+
+        // Unpadded HH:MM normalizes to padded "09:05", and watch.enabled=false still allows
+        // global should_deliver_notice (used by governance circuit-breaker alerts).
+        shell.update(serde_json::from_value(json!({
+            "watch": { "enabled": false, "dndStart": "9:5", "dndEnd": "7:0" }
+        }))?)?;
+        let snap2 = shell.snapshot(true)?;
+        assert_eq!(snap2["watch"]["dndStart"], "09:05");
+        assert_eq!(snap2["watch"]["dndEnd"], "07:00");
+        let watch2 = shell.preferences.lock().unwrap().watch.clone();
+        assert!(shell.should_deliver_notice(&watch2, "gov-breaker:p1", "critical", 2_000_000, 10 * 60));
+
+        // Second distinct account entering login-required shortly after first still emits alert.
+        let multi_root = tempfile::tempdir()?;
+        let multi = DesktopShell::open(multi_root.path(), true, false);
+        let acc_a = json!({"id":"11111111-1111-4111-8111-111111111111","status":"login-required"});
+        let acc_b = json!({"id":"22222222-2222-4222-8222-222222222222","status":"login-required"});
+        assert_eq!(multi.notices(std::slice::from_ref(&acc_a))?.len(), 1);
+        assert_eq!(multi.notices(&[acc_a, acc_b])?.len(), 1);
         Ok(())
     }
 }

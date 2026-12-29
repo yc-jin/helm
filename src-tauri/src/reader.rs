@@ -192,6 +192,26 @@ async fn usage_transcript_export(
 }
 
 #[tauri::command]
+async fn usage_export_markdown(
+    window: WebviewWindow,
+    title: String,
+    filename: String,
+    content: String,
+) -> Result<Value, String> {
+    let _ = main_window_app(&window)?;
+    if content.len() > 2 * 1024 * 1024 {
+        return Err("EXPORT_TOO_LARGE".to_owned());
+    }
+    let safe_title = if title.trim().is_empty() {
+        "导出复盘".to_owned()
+    } else {
+        title.trim().chars().take(48).collect()
+    };
+    let safe_name = desktop_io::transcript_name(Some(filename.as_str()));
+    desktop_io::save(window, safe_title, safe_name, "Markdown", "md", content, None).await
+}
+
+#[tauri::command]
 async fn usage_copy_text(app: AppHandle, text: String) -> Result<Value, String> {
     desktop_io::clipboard(app, text).await
 }
@@ -2254,6 +2274,7 @@ fn release_store_inner(app: &AppHandle) {
     if !reader.active.load(Ordering::Acquire) {
         if let Some(store) = owner.as_mut() {
             populate_mini_cache(app, store);
+            store.trim_memory();
         }
         owner.take();
         if let Ok(mut statistics) = reader.statistics.lock() {
@@ -2278,7 +2299,9 @@ fn release_store_inner(app: &AppHandle) {
             version.last_selected = None;
         }
         clear_ephemeral_caches();
+        usage_engine::transcript::clear_find_cache();
         reader.projects.trim_caches();
+        agent_mesh_host::trim_mesh_caches();
         crate::mini_cache::reclaim_process_memory();
     }
 }
@@ -2336,6 +2359,10 @@ pub(crate) fn prepare_shutdown(app: &AppHandle, _close_update: bool) -> Result<(
         #[cfg(windows)]
         if let Some(dock) = app.try_state::<crate::dock_bar::DockBar>() {
             dock.close();
+        }
+        #[cfg(windows)]
+        if let Some(hotkey) = app.try_state::<crate::global_hotkey::GlobalHotkey>() {
+            hotkey.close();
         }
         #[cfg(windows)]
         if tauri::async_runtime::block_on(reader.installers.close()).is_err() {
@@ -2666,6 +2693,60 @@ fn setup(app: &mut tauri::App, _quota_dir: &Path) -> Result<(), Box<dyn Error>> 
             })
         };
         app.manage(dock);
+        let hotkey = if reader.probe {
+            crate::global_hotkey::GlobalHotkey::disabled()
+        } else {
+            let hk_app = app.handle().clone();
+            let hk = crate::global_hotkey::GlobalHotkey::start(std::sync::Arc::new(move || {
+                let app = hk_app.clone();
+                let target = app.state::<crate::desktop_shell::DesktopShell>().hotkey().target;
+                if target == "main" {
+                    let gui_app = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if let Some(win) = gui_app.get_webview_window(MAIN) {
+                            let visible = win.is_visible().unwrap_or(false);
+                            let focused = win.is_focused().unwrap_or(false);
+                            if visible && focused {
+                                if gui_app.state::<crate::desktop_shell::DesktopShell>().close_to_tray() {
+                                    let _ = win.hide();
+                                } else {
+                                    let _ = win.minimize();
+                                }
+                                return;
+                            }
+                        }
+                        schedule_open(&gui_app);
+                    });
+                } else {
+                    let gui_app = app.clone();
+                    let bg_app = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if gui_app
+                            .get_webview_window(crate::app_bus::TRAY_CARD_WINDOW)
+                            .is_some()
+                        {
+                            crate::tray_card::close(&gui_app);
+                            return;
+                        }
+                        let reader = gui_app.state::<Reader>();
+                        let profile = reader.profile_dir.join("WebView2");
+                        let args = browser_arguments(reader.probe);
+                        crate::tray_card::open_at_bottom_right(&gui_app, &profile, &args);
+                        let bg = bg_app.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            ensure_mini_cache_loaded(&bg);
+                            let _ = bg.emit_to(crate::app_bus::TRAY_CARD_WINDOW, "tray:update", ());
+                        });
+                    });
+                }
+            }));
+            let saved_hk = app.state::<crate::desktop_shell::DesktopShell>().hotkey();
+            if saved_hk.enabled {
+                let _ = hk.apply(true, &saved_hk.accelerator);
+            }
+            hk
+        };
+        app.manage(hotkey);
         crate::app_bus::sync_dock_bar(app.handle());
         crate::quota_host::warm_http(app.handle());
         crate::quota_host::start_timer(app.handle());
@@ -3160,6 +3241,7 @@ pub fn run() -> Result<(), String> {
             usage_export_projects,
             usage_transcript_copy,
             usage_transcript_export,
+            usage_export_markdown,
             usage_copy_text,
             usage_copy_resume,
             usage_open_link,
@@ -3202,6 +3284,7 @@ pub fn run() -> Result<(), String> {
             project_host::project_collaboration_state,
             project_host::project_timeline,
             project_host::project_board_snapshot,
+            project_host::project_recap_summary,
             project_host::project_github_create_pr,
             project_host::project_storage_inspect,
             project_host::project_storage_clean,

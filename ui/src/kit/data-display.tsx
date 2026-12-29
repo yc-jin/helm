@@ -70,7 +70,7 @@ export function Figure({ text, unit, size, unknown = "未知", animated = true }
 /** A value that opens something: it reads exactly like the text around it (size, weight, colour, no padding), underlines on hover. */
 export function ValueButton({ onClick, children, "aria-label": label }: { onClick: () => void; children: ReactNode; "aria-label"?: string }) {
   return <button type="button" aria-label={label} onClick={onClick} data-value-button
-    className="inline-flex min-h-6 min-w-6 max-w-full cursor-pointer items-center justify-center gap-1 rounded-lg px-1 -mx-1 text-inherit underline-offset-4 outline-none hover:underline hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring">
+    className="inline-flex min-h-6 min-w-6 max-w-full cursor-pointer items-center justify-start gap-1 rounded-lg px-1 -mx-1 text-left text-inherit underline-offset-4 outline-none hover:underline hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring">
     {children}
   </button>;
 }

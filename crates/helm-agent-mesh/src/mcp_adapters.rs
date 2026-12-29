@@ -713,21 +713,313 @@ fn load_effective_adapters(usage_dir: &Path, env: &ResolveEnv) -> Vec<ResolvedAd
     out
 }
 
-fn backup_before_write(usage_dir: &Path, target: &Path) {
-    if !target.is_file() {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MeshConfigBackupMeta {
+    id: String,
+    at: String,
+    summary: String,
+    target_path: String,
+    backup_file: String,
+    before_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_sha256: Option<String>,
+    #[serde(default)]
+    existed_before: bool,
+}
+
+const MAX_MESH_BACKUPS: usize = 60;
+const MAX_BACKUP_FILE_BYTES: usize = 2 * 1024 * 1024;
+
+struct PendingMeshBackup {
+    backup_dir: PathBuf,
+    backup_dest: Option<PathBuf>,
+    committed: bool,
+    meta: MeshConfigBackupMeta,
+}
+
+impl Drop for PendingMeshBackup {
+    fn drop(&mut self) {
+        if !self.committed {
+            if let Some(ref dest) = self.backup_dest {
+                let _ = fs::remove_file(dest);
+            }
+        }
+    }
+}
+
+fn read_bounded_regular(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let meta = fs::symlink_metadata(path).map_err(|_| "FILE_UNREADABLE".to_owned())?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err("MCP_CUSTOM_PATH_SYMLINK_OR_DIR".to_owned());
+    }
+    if meta.len() > limit as u64 {
+        return Err("FILE_TOO_LARGE".to_owned());
+    }
+    let file = fs::File::open(path).map_err(|_| "FILE_UNREADABLE".to_owned())?;
+    let mut buf = Vec::with_capacity(meta.len().min(limit as u64) as usize);
+    file.take((limit as u64) + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| "FILE_UNREADABLE".to_owned())?;
+    if buf.len() > limit {
+        return Err("FILE_TOO_LARGE".to_owned());
+    }
+    Ok(buf)
+}
+
+fn validate_backup_filename(id: &str, name: &str) -> Result<(), String> {
+    let mut comps = Path::new(name).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => {}
+        _ => return Err("CONFIG_BACKUP_UNAVAILABLE".to_owned()),
+    }
+    let expected_prefix = format!("{id}-");
+    if !name.starts_with(&expected_prefix) || !name.ends_with(".bak") {
+        return Err("CONFIG_BACKUP_UNAVAILABLE".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_restore_target(raw: &str) -> Result<PathBuf, String> {
+    let target = validate_custom_config_path(raw)?;
+    if let Some(parent) = target.parent() {
+        if let Ok(meta) = fs::symlink_metadata(parent) {
+            if meta.file_type().is_symlink() {
+                return Err("MCP_CUSTOM_PATH_SYMLINK_OR_DIR".to_owned());
+            }
+        }
+    }
+    Ok(target)
+}
+
+fn prune_old_backups(backup_dir: &Path) {
+    let Ok(rd) = fs::read_dir(backup_dir) else {
+        return;
+    };
+    let mut metas: Vec<(String, PathBuf, Option<String>)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.file_name()?.to_str()?.ends_with(".meta.json") {
+                return None;
+            }
+            let bytes = read_bounded_regular(&p, 64 * 1024).ok()?;
+            let meta = serde_json::from_slice::<MeshConfigBackupMeta>(&bytes).ok()?;
+            let bak = validate_backup_filename(&meta.id, &meta.backup_file)
+                .ok()
+                .map(|()| meta.backup_file);
+            Some((meta.at, p, bak))
+        })
+        .collect();
+    if metas.len() <= MAX_MESH_BACKUPS {
         return;
     }
+    metas.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, meta_path, bak_name) in metas.into_iter().skip(MAX_MESH_BACKUPS) {
+        let _ = fs::remove_file(&meta_path);
+        if let Some(bak) = bak_name {
+            let _ = fs::remove_file(backup_dir.join(bak));
+        }
+    }
+}
+
+fn sha256_hex_bytes(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn backup_before_write(
+    usage_dir: &Path,
+    target: &Path,
+    summary: &str,
+) -> Option<PendingMeshBackup> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let backup_dir = usage_dir.join("mesh").join("config-backups");
     let _ = fs::create_dir_all(&backup_dir);
-    let ts = std::time::SystemTime::now()
+    let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0u64, |d| d.as_secs());
+        .map_or(0u128, |d| d.as_millis());
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let id = format!("mesh-{now_ms}-{seq}");
     let name = target
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("config");
-    let dest = backup_dir.join(format!("{ts}-{name}.bak"));
-    let _ = fs::copy(target, dest);
+    let backup_file = format!("{id}-{name}.bak");
+    let dest = backup_dir.join(&backup_file);
+    let (existed_before, before_sha256, backup_dest) = if target.is_file() {
+        let Ok(bytes) = read_bounded_regular(target, MAX_BACKUP_FILE_BYTES) else {
+            return None;
+        };
+        if write_bytes_atomic(&dest, &bytes).is_err() {
+            return None;
+        }
+        (true, sha256_hex_bytes(&bytes), Some(dest))
+    } else {
+        (false, String::new(), None)
+    };
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    Some(PendingMeshBackup {
+        backup_dir,
+        backup_dest,
+        committed: false,
+        meta: MeshConfigBackupMeta {
+            id,
+            at,
+            summary: summary.to_owned(),
+            target_path: target.to_string_lossy().to_string(),
+            backup_file,
+            before_sha256,
+            after_sha256: None,
+            existed_before,
+        },
+    })
+}
+
+fn finalize_backup(pending: Option<PendingMeshBackup>, target: &Path) {
+    let Some(mut p) = pending else {
+        return;
+    };
+    p.meta.after_sha256 = read_bounded_regular(target, MAX_BACKUP_FILE_BYTES)
+        .ok()
+        .map(|b| sha256_hex_bytes(&b));
+    let meta_path = p.backup_dir.join(format!("{}.meta.json", p.meta.id));
+    if let Ok(raw) = serde_json::to_vec_pretty(&p.meta) {
+        if write_bytes_atomic(&meta_path, &raw).is_ok() {
+            p.committed = true;
+            prune_old_backups(&p.backup_dir);
+        }
+    }
+}
+
+/// Lists structured MCP/Hooks configuration backups created by `helm-agent-mesh` in the same
+/// schema as `ConfigManager::history` so they appear in one unified Restore History view.
+pub fn list_mesh_config_backups(usage_dir: &Path) -> Vec<Value> {
+    let backup_dir = usage_dir.join("mesh").join("config-backups");
+    let Ok(rd) = fs::read_dir(&backup_dir) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<MeshConfigBackupMeta> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let fname = p.file_name()?.to_str()?;
+            let expected_id = fname.strip_suffix(".meta.json")?;
+            let bytes = read_bounded_regular(&p, 64 * 1024).ok()?;
+            let meta = serde_json::from_slice::<MeshConfigBackupMeta>(&bytes).ok()?;
+            if meta.id != expected_id {
+                return None;
+            }
+            validate_restore_target(&meta.target_path).ok()?;
+            validate_backup_filename(&meta.id, &meta.backup_file).ok()?;
+            Some(meta)
+        })
+        .collect();
+    entries.sort_by(|a, b| b.at.cmp(&a.at));
+    entries
+        .into_iter()
+        .take(40)
+        .map(|meta| {
+            let target = Path::new(&meta.target_path);
+            let bak_path = backup_dir.join(&meta.backup_file);
+            let backup_exists = !meta.existed_before
+                || fs::symlink_metadata(&bak_path)
+                    .map(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+                    .unwrap_or(false);
+            let current_sha = read_bounded_regular(target, MAX_BACKUP_FILE_BYTES)
+                .ok()
+                .map(|b| sha256_hex_bytes(&b));
+            let unchanged_since = current_sha == meta.after_sha256;
+            let file_name = target
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&meta.target_path)
+                .to_owned();
+            json!({
+                "id": meta.id,
+                "at": meta.at,
+                "summary": meta.summary,
+                "files": [file_name],
+                "targetPath": meta.target_path,
+                "restorable": backup_exists && unchanged_since,
+                "canForceRestore": backup_exists && !unchanged_since,
+                "externalChanged": !unchanged_since,
+                "source": "mesh",
+            })
+        })
+        .collect()
+}
+
+/// Restores a structured MCP/Hooks backup by id. Refuses with `CONFIG_CHANGED` if the target file
+/// was externally modified after Helm wrote it unless `force` is explicitly true (still backs up
+/// current state before overwriting). Validates target path containment, non-symlink invariants,
+/// and checks SHA-256 strictly inside the per-file lock to prevent TOCTOU races.
+pub fn restore_mesh_config_backup(
+    usage_dir: &Path,
+    id: &str,
+    force: bool,
+) -> Result<Value, String> {
+    if !id.starts_with("mesh-")
+        || id.len() > 80
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("CONFIG_UNDO_UNAVAILABLE".to_owned());
+    }
+    let backup_dir = usage_dir.join("mesh").join("config-backups");
+    let meta_path = backup_dir.join(format!("{id}.meta.json"));
+    let raw_meta = read_bounded_regular(&meta_path, 64 * 1024)
+        .map_err(|_| "CONFIG_UNDO_UNAVAILABLE".to_owned())?;
+    let meta: MeshConfigBackupMeta =
+        serde_json::from_slice(&raw_meta).map_err(|_| "CONFIG_UNDO_UNAVAILABLE".to_owned())?;
+    if meta.id != id {
+        return Err("CONFIG_UNDO_UNAVAILABLE".to_owned());
+    }
+    let target = validate_restore_target(&meta.target_path)?;
+    validate_backup_filename(id, &meta.backup_file)?;
+    with_file_lock(&target, || {
+        let target = validate_restore_target(&meta.target_path)?;
+        let current_sha = if target.exists() {
+            Some(sha256_hex_bytes(&read_bounded_regular(
+                &target,
+                MAX_BACKUP_FILE_BYTES,
+            )?))
+        } else {
+            None
+        };
+        if !force && current_sha != meta.after_sha256 {
+            return Err("CONFIG_CHANGED".to_owned());
+        }
+        let safety_pending = backup_before_write(
+            usage_dir,
+            &target,
+            &format!("回滚前自动保护（{}）", meta.summary),
+        );
+        if meta.existed_before {
+            let bak_path = backup_dir.join(&meta.backup_file);
+            let old_bytes = read_bounded_regular(&bak_path, MAX_BACKUP_FILE_BYTES)
+                .map_err(|_| "CONFIG_BACKUP_UNAVAILABLE".to_owned())?;
+            write_bytes_atomic(&target, &old_bytes)
+                .map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
+        } else if target.exists() {
+            let tmeta = fs::symlink_metadata(&target)
+                .map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
+            if tmeta.file_type().is_symlink() || !tmeta.file_type().is_file() {
+                return Err("MCP_CUSTOM_PATH_SYMLINK_OR_DIR".to_owned());
+            }
+            fs::remove_file(&target).map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
+        }
+        finalize_backup(safety_pending, &target);
+        Ok(json!({ "restored": true, "id": id, "targetPath": meta.target_path }))
+    })
 }
 
 fn normalize_exe_for_compare(raw: &str) -> String {
@@ -879,7 +1171,12 @@ fn update_codex_toml_mcp(
     connect: bool,
 ) -> Result<(), String> {
     with_file_lock(path, || {
-        backup_before_write(usage_dir, path);
+        let action_summary = format!(
+            "{} {} 的 Helm MCP 配置",
+            if connect { "连接" } else { "断开" },
+            agent_id
+        );
+        let pending_bak = backup_before_write(usage_dir, path, &action_summary);
         let existing = fs::read_to_string(path).unwrap_or_default();
         let mut cleaned = existing;
         if let (Some(start), Some(end)) = (cleaned.find(CODEX_TOML_BEGIN), cleaned.find(CODEX_TOML_END)) {
@@ -922,7 +1219,9 @@ fn update_codex_toml_mcp(
         } else {
             format!("{trimmed}\n")
         };
-        write_bytes_atomic(path, next.as_bytes()).map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())
+        write_bytes_atomic(path, next.as_bytes()).map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
+        finalize_backup(pending_bak, path);
+        Ok(())
     })
 }
 
@@ -934,18 +1233,26 @@ fn update_continue_yaml_mcp(
     connect: bool,
 ) -> Result<(), String> {
     with_file_lock(path, || {
-        backup_before_write(usage_dir, path);
+        let action_summary = format!(
+            "{} {} 的 Helm MCP 配置",
+            if connect { "连接" } else { "断开" },
+            agent_id
+        );
+        let pending_bak = backup_before_write(usage_dir, path, &action_summary);
         if !connect {
             if path.is_file() {
                 fs::remove_file(path).map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
             }
+            finalize_backup(pending_bak, path);
             return Ok(());
         }
         let escaped = serde_json::to_string(exe).map_err(|_| "MCP_CONFIG_ENCODE_FAILED".to_owned())?;
         let yaml = format!(
             "name: Helm MCP\nversion: 0.0.1\nschema: v1\nmcpServers:\n  - name: helm\n    command: {escaped}\n    args:\n      - \"--mcp-server\"\n      - \"--agent\"\n      - \"{agent_id}\"\n"
         );
-        write_bytes_atomic(path, yaml.as_bytes()).map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())
+        write_bytes_atomic(path, yaml.as_bytes()).map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
+        finalize_backup(pending_bak, path);
+        Ok(())
     })
 }
 
@@ -974,9 +1281,15 @@ fn update_json_or_jsonc_mcp(
             "helm",
             if connect { Some(&entry) } else { None },
         )?;
-        backup_before_write(usage_dir, path);
+        let pending_bak = backup_before_write(
+            usage_dir,
+            path,
+            &format!("{} {} 的 Helm MCP 配置", if connect { "连接" } else { "断开" }, agent_id),
+        );
         write_bytes_atomic(path, patched.as_bytes())
-            .map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())
+            .map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
+        finalize_backup(pending_bak, path);
+        Ok(())
     })
 }
 
@@ -1030,11 +1343,13 @@ fn sync_claude_mcpjson_approval(
         } else {
             return Ok(());
         }
-        backup_before_write(usage_dir, &settings_path);
+        let pending_bak = backup_before_write(usage_dir, &settings_path, "更新 Claude Code 项目 MCP 启用列表");
         let rendered = serde_json::to_string_pretty(&root)
             .map_err(|_| "MCP_CONFIG_ENCODE_FAILED".to_owned())?;
         write_bytes_atomic(&settings_path, format!("{rendered}\n").as_bytes())
-            .map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())
+            .map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
+        finalize_backup(pending_bak, &settings_path);
+        Ok(())
     })
 }
 
@@ -1179,9 +1494,15 @@ pub fn set_agent_hooks_with_env(
                 .map_err(|_| "HOOK_CONFIG_ENCODE_FAILED".to_owned())?;
             format!("{pretty}\n")
         };
-        backup_before_write(usage_dir, &path);
+        let pending_bak = backup_before_write(
+            usage_dir,
+            &path,
+            &format!("{} {} 项目 Hooks 配置", if connect { "接入" } else { "移除" }, agent),
+        );
         write_bytes_atomic(&path, rendered.as_bytes())
-            .map_err(|_| "HOOK_CONFIG_WRITE_FAILED".to_owned())
+            .map_err(|_| "HOOK_CONFIG_WRITE_FAILED".to_owned())?;
+        finalize_backup(pending_bak, &path);
+        Ok(())
     })?;
     Ok(connect)
 }
@@ -1941,5 +2262,87 @@ mod tests {
 
         let hook_cmd = hook_command_for_exe(r"C:\Helm\helm.exe", "stop", "codex");
         assert!(hook_cmd.contains("--hook stop --agent codex"));
+    }
+
+    #[test]
+    fn mesh_config_backup_restore_enforces_security_and_external_change_guard() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let usage = dir.path().join("usage");
+        let target = dir.path().join("mcp-settings.json");
+        fs::write(&target, b"{\"mcpServers\":{\"old\":{}}}\n").expect("seed target");
+
+        let pending = backup_before_write(&usage, &target, "测试写入 MCP").expect("pending");
+        let backup_id = pending.meta.id.clone();
+        fs::write(&target, b"{\"mcpServers\":{\"helm\":{}}}\n").expect("updated target");
+        finalize_backup(Some(pending), &target);
+
+        let listed = list_mesh_config_backups(&usage);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], backup_id);
+        assert_eq!(listed[0]["restorable"], true);
+
+        // External edit triggers CONFIG_CHANGED when force=false, succeeds with force=true.
+        fs::write(&target, b"{\"mcpServers\":{\"external\":{}}}\n").expect("external edit");
+        assert_eq!(
+            restore_mesh_config_backup(&usage, &backup_id, false).unwrap_err(),
+            "CONFIG_CHANGED"
+        );
+        let restored = restore_mesh_config_backup(&usage, &backup_id, true).expect("force restore");
+        assert_eq!(restored["restored"], true);
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "{\"mcpServers\":{\"old\":{}}}\n"
+        );
+
+        // Tampered meta pointing to sensitive auth file or traversal backupFile must be rejected.
+        let backup_dir = usage.join("mesh").join("config-backups");
+        let bad_id = "mesh-999999-evil";
+        let bad_meta = json!({
+            "id": bad_id,
+            "at": "2026-12-29T00:00:00Z",
+            "summary": "tampered",
+            "targetPath": dir.path().join(".claude.json").to_string_lossy(),
+            "backupFile": format!("{bad_id}-x.bak"),
+            "beforeSha256": "",
+            "afterSha256": null,
+            "existedBefore": true
+        });
+        fs::write(
+            backup_dir.join(format!("{bad_id}.meta.json")),
+            serde_json::to_vec(&bad_meta).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            restore_mesh_config_backup(&usage, bad_id, true).unwrap_err(),
+            "MCP_CUSTOM_PATH_FORBIDDEN_SENSITIVE"
+        );
+
+        let trav_id = "mesh-999999-trav";
+        let trav_meta = json!({
+            "id": trav_id,
+            "at": "2026-12-29T00:00:00Z",
+            "summary": "traversal",
+            "targetPath": target.to_string_lossy(),
+            "backupFile": "../escape.bak",
+            "beforeSha256": "",
+            "afterSha256": null,
+            "existedBefore": true
+        });
+        fs::write(
+            backup_dir.join(format!("{trav_id}.meta.json")),
+            serde_json::to_vec(&trav_meta).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            restore_mesh_config_backup(&usage, trav_id, true).unwrap_err(),
+            "CONFIG_BACKUP_UNAVAILABLE"
+        );
+
+        // Uncommitted PendingMeshBackup cleans up its orphan .bak on Drop.
+        let orphan_path = {
+            let p = backup_before_write(&usage, &target, "未提交写入").expect("pending orphan");
+            p.backup_dest.clone().expect("dest")
+        };
+        assert!(!orphan_path.exists());
     }
 }

@@ -42,10 +42,23 @@ export function ContentSearch({ phrase, range, agent, rangeLabel, sessions, onCl
     {rows.length ? <ul className="flex flex-col" aria-label={"包含“" + phrase + "”的会话"} data-content-results>
       {rows.map(({ result, session }) => {
         const name = labels[session.key]?.alias || session.title || session.project || "未知项目";
+        const firstHit = result.snippets[0];
         return <li key={result.key} data-content-result>
           <ResultRow lead={<AgentMark agent={session.agent} variant="icon" size={16} />} title={name} meta={when(session.start)} aside={result.hits + " 处"}
-            lines={result.snippets.map((snippet, index) => ({ key: String(index), label: KIND[snippet.kind], before: snippet.before, match: snippet.match, after: snippet.after }))}
-            onClick={() => host.read({ ...session, name, find: phrase })} aria-label={name + "，" + when(session.start) + "，" + result.hits + " 处"} />
+            lines={result.snippets.map((snippet, index) => ({
+              key: String(index),
+              label: (snippet.turnNumber ? `第 ${snippet.turnNumber} 轮 · ` : "") + KIND[snippet.kind],
+              before: snippet.before,
+              match: snippet.match,
+              after: snippet.after,
+            }))}
+            onClick={() => host.read({
+              ...session,
+              name,
+              find: phrase,
+              itemIndex: firstHit?.itemIndex ?? null,
+              turn: firstHit?.turnNumber ?? null,
+            })} aria-label={name + "，" + when(session.start) + "，" + result.hits + " 处"} />
         </li>;
       })}
     </ul> : run.state === "ready" ? <EmptyState message={"没有找到“" + phrase + "”。"} /> : null}

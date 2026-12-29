@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { IconArrowLeft, IconArrowsMinimize, IconBook2, IconBrain, IconChevronDown, IconChevronUp, IconLayoutSidebarRight, IconListTree, IconPaperclip, IconPhoto, IconRobot, IconSearch, IconTerminal2, IconTool, IconX } from "@tabler/icons-react";
-import { clearCodeTokenCache, clearMarkdownCache, WindowedList, WindowedItem, AgentConcentricSpinner, AgentMark, AgentShimmerText, Appear, ViewportAppear, Badge, Button, Collapse, CopyButton, Disclosure, EmptyState, Highlight, IconButton, LabelRow, Markdown, Marquee, Menu, OpenWithMenu, OutlineNav, PositionRail, ResizableBox, SearchField, Segmented, Sheet, SidePanel, SlideOver, SplitDiff, TipCard, ValueButton, firstDiffLine, useOpenWithApps, type RailMark, SideRow, TreeChevron } from "@ui/kit";
-import { getGlobals, useSessionsHost, type SessionReading, type SessionRow, type Transcript, type TranscriptFind, type TranscriptItem } from "@ui/data";
+import { IconArrowLeft, IconArrowsMinimize, IconBook2, IconBrain, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconCopy, IconDownload, IconLayoutSidebarRight, IconListTree, IconPaperclip, IconPhoto, IconRobot, IconSearch, IconStar, IconStarFilled, IconTerminal2, IconTool, IconX, IconZoomIn, IconZoomOut } from "@tabler/icons-react";
+import { clearCodeTokenCache, clearMarkdownCache, WindowedList, WindowedItem, AgentConcentricSpinner, AgentMark, AgentShimmerText, Appear, ViewportAppear, Badge, Button, Collapse, CopyButton, Disclosure, EmptyState, Highlight, IconButton, LabelRow, Markdown, Marquee, Menu, OpenWithMenu, OutlineNav, PositionRail, ResizableBox, SearchField, Segmented, Sheet, SidePanel, SlideOver, SplitDiff, TipCard, ValueButton, firstDiffLine, matchesFindTerms, toast, useOpenWithApps, type RailMark, SideRow, TreeChevron } from "@ui/kit";
+import { getGlobals, useSessionsHost, type SessionReading, type SessionRow, type Transcript, type TranscriptFind, type TranscriptFindScope, type TranscriptItem } from "@ui/data";
 import { Part } from "../cost/detail";
 import { ComparePanel, COMPARE_OTHERS, useSessionRow } from "./compare";
 import { ReaderNav, SessionNav, type NavTab } from "./reader-nav";
@@ -13,7 +13,7 @@ import { COLUMN_PANES, columnOf, movePane, paneWidthBand, paneWidthThresholds, p
 import { CommandsTab, FailuresTab, FilesTab } from "./side-tabs";
 import { SessionFacts } from "./detail";
 import { openSessionWith } from "./actions";
-import { buildTurns, changedFiles, isShell, processExpansion, processParts, segmentOf, shortTokens, turnLabel, turnMoments, turnName, turnSegments, turnWeight, type ChangedFile, type ReaderTurn, type TurnMoment, type TurnSegment } from "./turns";
+import { buildSanitizedHandoff, buildTurns, changedFiles, isShell, processExpansion, processParts, segmentOf, sessionImages, shortTokens, turnAnomalies, turnLabel, turnMoments, turnName, turnSegments, turnWeight, type ChangedFile, type ReaderTurn, type TurnAnomaly, type TurnMoment, type TurnSegment } from "./turns";
 
 // The reading view (docs/m2/SESSIONS-READER-20261101.md), after CC Switch's reader (MIT): the whole
 // conversation arrives light (long text, outputs and images as previews), grouped into turns whose process
@@ -24,10 +24,17 @@ import { buildTurns, changedFiles, isShell, processExpansion, processParts, segm
 // side by side, one pane each (UI-SESSIONS-MULTI-20261102.md). Its left column holds the outline or the other sessions
 // (UI-READER-NAV-20261104.md). Those two columns belong to the window and follow the pane in use; panes are placed by holding
 // and dragging them (UI-READER-PANES-20261104.md).
-const PAGE_TURNS = 30, SCROLL_MARGIN = 24;
+const PAGE_TURNS = 30, SCROLL_MARGIN = 24, IMAGE_LRU_MAX = 24, IMAGE_CONCURRENCY = 3;
 const NO_CHANGED_FILES: ReturnType<typeof changedFiles> = [];
-type ReaderView = "all" | "talk" | "fail";
-const views: { value: ReaderView; label: string }[] = [{ value: "all", label: "全部" }, { value: "talk", label: "只看对话" }, { value: "fail", label: "只看失败" }];
+type ReaderView = "all" | "talk" | "fail" | "starred";
+const BASE_VIEWS: { value: ReaderView; label: string }[] = [{ value: "all", label: "全部" }, { value: "talk", label: "只看对话" }, { value: "fail", label: "只看失败" }];
+const FIND_SCOPES: { value: TranscriptFindScope; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "talk", label: "对话" },
+  { value: "tool", label: "工具" },
+  { value: "thinking", label: "思考" },
+];
+const HIT_KIND_LABEL: Record<string, string> = { user: "你", assistant: "回复", thinking: "思考", tool: "工具", command: "命令", context: "上下文", compact: "压缩", image: "图片" };
 const SIDE_KEY = "agentusage.reader.side.v1", NAV_WIDTH = 248, SIDE_WIDTH = 320, SIDE_ROWS = 200, PANE_MIN = 440, PANE_FLOOR = 320, SINGLE_PANE_FLOOR = 440, PANE_MAX = 3, DOCK_MAX = 440, FOLLOW_MS = 4000, RECENT_MS = 3600000, POSITION_MS = 2000;
 const WIDTH_EDGES = [...new Set([
   ...paneWidthThresholds({ min: PANE_MIN, floor: PANE_FLOOR, nav: NAV_WIDTH, side: SIDE_WIDTH, gap: 12, max: PANE_MAX }),
@@ -54,9 +61,12 @@ interface Context {
   opened: Set<number>; toggle(index: number, open: boolean): void;
   full: Record<string, Full>; more(index: number, field: Field, through?: string): void;
   images: Record<number, string>; image(index: number): void;
-  previewImage(src: string, meta?: string): void;
+  previewImage(index: number): void;
   runs: Set<string>; toggleRun(key: string, open: boolean): void;
   link(url: string): void; copy(turn: ReaderTurn): void; copyItem(index: number): Promise<boolean>; copyCode(text: string): Promise<boolean>;
+  copyHandoff(turn: ReaderTurn): void;
+  starredTurns: Set<number>; toggleStar(turnNumber: number): void;
+  anomalies: Map<number, TurnAnomaly>;
   openWith(appId: string, filePath?: string | null, line?: number | null): Promise<void>;
 }
 
@@ -104,7 +114,7 @@ const ImageView = memo(function ImageView({ item, index, ctx, grouped = false }:
   const tile = src ? (
     <button
       type="button"
-      onClick={() => ctx.previewImage(src, meta)}
+      onClick={() => ctx.previewImage(index)}
       title="点击查看大图"
       data-reader-image-thumb
       className="ff-reader-img-thumb relative h-28 w-44 shrink-0 cursor-pointer overflow-hidden rounded-xl bg-surface-2 ring-1 ring-border/40 outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -128,7 +138,7 @@ const ToolView = memo(function ToolView({ item, index, ctx }: { item: Transcript
   // A change is read when it is opened; the window keeps only its file list until then.
   useEffect(() => { if (opened && change && !diff) ctx.more(index, "diff"); }, [opened, Boolean(change), Boolean(diff), index]);
   const added = change?.files.reduce((sum, file) => sum + file.added, 0) ?? 0, removed = change?.files.reduce((sum, file) => sum + file.removed, 0) ?? 0;
-  const showOutput = !change || tool.error || (ctx.needle && output?.toLowerCase().includes(ctx.needle));
+  const showOutput = !change || tool.error || (ctx.needle && matchesFindTerms(output, ctx.needle));
   return <div data-turn="tool" data-tool-error={tool.error || undefined} data-tool-change={change ? "" : undefined}>
     <Disclosure open={opened} onOpenChange={open => ctx.toggle(index, open)} summary={<span className="flex min-w-0 flex-1 items-center gap-2 pr-2 text-caption">
       {shell ? <IconTerminal2 size={14} className="shrink-0 text-muted-foreground" aria-hidden /> : <IconTool size={14} className="shrink-0 text-muted-foreground" aria-hidden />}
@@ -254,10 +264,32 @@ const TurnView = memo(function TurnView({ turn, items, ctx, opened, onOpen, mome
       {segments.map(segment => segment.kind === "note" ? <ItemView key={segment.index} item={items[segment.index]} index={segment.index} ctx={ctx} /> : <StepsView key={segment.key} segment={segment} turn={turn} items={items} ctx={ctx} open={opened.has(segment.key)} onOpen={onOpen} />)}
       {turn.final !== null ? <ItemView item={items[turn.final]} index={turn.final} ctx={ctx} /> : null}
       <div className="flex min-h-7 items-center justify-between gap-2">
-        {usageKnown && turn.tokens !== null ? <span className="text-caption tabular-nums text-muted-foreground" title="这一轮的 Token 用量" data-reader-usage>{"Token " + shortTokens(turn.tokens)}</span> : <span />}
-        <div className="ff-reader-tail flex gap-1" data-reader-turn-actions>
+        <div className="flex min-w-0 items-center gap-2">
+          {turn.number > 0 && ctx.starredTurns.has(turn.number) ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-caption text-warning" title="已收藏这一轮" data-reader-turn-starred>
+              <IconStarFilled size={13} aria-hidden />
+              <span>{"已收藏"}</span>
+            </span>
+          ) : null}
+          {usageKnown && turn.tokens !== null ? <span className="text-caption tabular-nums text-muted-foreground" title="这一轮的 Token 用量" data-reader-usage>{"Token " + shortTokens(turn.tokens)}</span> : null}
+          {ctx.anomalies.get(turn.index) ? (
+            <span title={ctx.anomalies.get(turn.index)!.note} data-reader-turn-anomaly={ctx.anomalies.get(turn.index)!.kind}>
+              <Badge tone="warn">{ctx.anomalies.get(turn.index)!.label}</Badge>
+            </span>
+          ) : null}
+        </div>
+        <div className="ff-reader-tail flex items-center gap-1" data-reader-turn-actions>
+          {turn.number > 0 ? (
+            <IconButton
+              icon={ctx.starredTurns.has(turn.number) ? IconStarFilled : IconStar}
+              size="compact"
+              label={ctx.starredTurns.has(turn.number) ? "取消收藏这一轮" : "收藏这一轮"}
+              onClick={() => ctx.toggleStar(turn.number)}
+            />
+          ) : null}
           {turn.final !== null ? <Button variant="tertiary" size="compact" onClick={() => { void ctx.copyItem(turn.final!); }}>{"复制回复"}</Button> : null}
           {turn.question.length ? <Button variant="tertiary" size="compact" onClick={() => ctx.copy(turn)}>{"复制这一轮"}</Button> : null}
+          {turn.question.length ? <Button variant="tertiary" size="compact" onClick={() => ctx.copyHandoff(turn)}>{"脱敏交接"}</Button> : null}
         </div>
       </div>
     </div> : null}
@@ -278,23 +310,25 @@ function SideFold({ list, title, items, mono = false, onSelect }: { list: string
 // The right column: the session's facts in the detail card's layout, and what only its record can tell: the commands
 // it ran, the files it changed, what failed, where it compacted, what the person attached and what the reply cited.
 type SideTab = "facts" | "commands" | "files" | "failures" | "compare";
-const SideColumn = memo(function SideColumn({ onGoTurn, sessionKey, items, ready, failure, turns, turnOf, onGo, files, file, onFile, onAllFiles, tab, onTab, others, onOthers, canOpen, historyAsk, slot }: { onGoTurn: (turn: number) => void; historyAsk: number; slot: number; sessionKey: string; items: TranscriptItem[]; ready: boolean; failure?: string; turns: ReaderTurn[]; turnOf: Int32Array; onGo: (index: number) => void; files: ChangedFile[]; file: string | null; onFile: (path: string) => void; onAllFiles: () => void; tab: SideTab; onTab: (tab: SideTab) => void; others: string[]; onOthers: (others: string[]) => void; canOpen: boolean }) {
+const SideColumn = memo(function SideColumn({ onGoTurn, sessionKey, items, ready, failure, turns, turnOf, onGo, files, file, onFile, onAllFiles, images, onLoadImage, onPreviewImage, tab, onTab, others, onOthers, canOpen, historyAsk, slot }: { onGoTurn: (turn: number) => void; historyAsk: number; slot: number; sessionKey: string; items: TranscriptItem[]; ready: boolean; failure?: string; turns: ReaderTurn[]; turnOf: Int32Array; onGo: (index: number) => void; files: ChangedFile[]; file: string | null; onFile: (path: string) => void; onAllFiles: () => void; images: Record<number, string>; onLoadImage: (index: number) => void; onPreviewImage: (index: number) => void; tab: SideTab; onTab: (tab: SideTab) => void; others: string[]; onOthers: (others: string[]) => void; canOpen: boolean }) {
   const host = useSessionsHost();
   const { model, found } = useSessionRow(sessionKey);
   const childSessions = useMemo(() => model.childrenOf(sessionKey), [model, sessionKey]);
   const scrollRoot = useRef<HTMLDivElement>(null);
-  const { failures, compacts, attached, cited, agents } = useMemo(() => {
+  const { failures, compacts, attached, cited, agents, imageCount } = useMemo(() => {
     const failures: number[] = [], compacts: number[] = [], attached: { index: number; name: string; path?: string }[] = [], cited: { index: number; path: string; lines: string; note: string }[] = [], agents = new Set<string>();
+    let imageCount = 0;
     items.forEach((item, index) => {
       if (item.side) agents.add(item.side);
+      if (item.kind === "image") imageCount++;
       if (item.tool?.error) failures.push(index);
       if (item.kind === "compact") compacts.push(index);
       for (const entry of item.attached ?? []) attached.push({ index, ...entry });
       for (const entry of item.cited ?? []) cited.push({ index, ...entry });
     });
-    return { failures, compacts, attached, cited, agents };
+    return { failures, compacts, attached, cited, agents, imageCount };
   }, [items]);
-  const tabs: { value: SideTab; label: string }[] = [{ value: "facts", label: "概况" }, { value: "commands", label: "命令" }, { value: "files", label: "文件" }, { value: "failures", label: failures.length ? "失败 " + failures.length : "失败" }, { value: "compare", label: "对比" }];
+  const tabs: { value: SideTab; label: string }[] = [{ value: "facts", label: "概况" }, { value: "commands", label: "命令" }, { value: "files", label: imageCount ? "文件与图" : "文件" }, { value: "failures", label: failures.length ? "失败 " + failures.length : "失败" }, { value: "compare", label: "对比" }];
   const asked = turns.filter(turn => turn.question.length).length, tools = items.filter(item => item.kind === "tool").length;
   const heavy = useMemo(() => turns.filter(turn => turn.tokens !== null).sort((a, b) => b.tokens! - a.tokens!).slice(0, 5), [turns]);
   // How long the conversation ran, from the record's own times; the saved usage span when it has none.
@@ -329,7 +363,7 @@ const SideColumn = memo(function SideColumn({ onGoTurn, sessionKey, items, ready
           tab === "facts" ? found ? <SessionFacts session={found.session} group={found.group} model={model} after={record} duration={duration} compact hideParentNav hideChildren /> : record :
           tab === "commands" ? <CommandsTab items={items} turns={turns} turnOf={turnOf} onGo={onGo} scrollRoot={scrollRoot} /> :
           tab === "compare" ? <ComparePanel sessionKey={sessionKey} others={others} onChange={onOthers} canOpen={canOpen} /> :
-          tab === "files" ? <FilesTab files={files} file={file} onFile={onFile} onAll={onAllFiles} cwd={found?.session.cwd ?? null} project={found?.group.name ?? null} sessionKey={sessionKey} slot={slot} canOpen={canOpen} historyAsk={historyAsk} scrollRoot={scrollRoot} /> :
+          tab === "files" ? <FilesTab files={files} items={items} turns={turns} turnOf={turnOf} file={file} onFile={onFile} onAll={onAllFiles} onGo={onGo} images={images} onLoadImage={onLoadImage} onPreviewImage={onPreviewImage} cwd={found?.session.cwd ?? null} project={found?.group.name ?? null} sessionKey={sessionKey} slot={slot} canOpen={canOpen} historyAsk={historyAsk} scrollRoot={scrollRoot} /> :
           <FailuresTab items={items} turns={turns} turnOf={turnOf} failures={failures} onGo={onGo} />}
       </Appear>
     </div>
@@ -388,7 +422,7 @@ const ReaderPositionRail = memo(function ReaderPositionRail({ store, marks, onPi
   return <PositionRail aria-label="对话位置" marks={marks} active={active === null ? null : String(active)} onPick={key => onPick(Number(key))} />;
 });
 const ReaderOutlinePortal = memo(function ReaderOutlinePortal({
-  store, element, picking, picked, outlineItems, onPick, onToTurn, onCancelPick, onExportPicked,
+  store, element, picking, picked, outlineItems, onPick, onToTurn, onCancelPick, onExportPicked, onHandoffPicked,
 }: {
   store: ReaderActiveStore;
   element: HTMLElement;
@@ -399,13 +433,15 @@ const ReaderOutlinePortal = memo(function ReaderOutlinePortal({
   onToTurn: (index: number) => void;
   onCancelPick: () => void;
   onExportPicked: () => void;
+  onHandoffPicked: () => void;
 }) {
   const { active } = useSyncExternalStore(store.subscribe, store.get, store.get);
   return createPortal(<>
     {picking ? <p className="px-2 text-caption text-muted-foreground" role="status" data-reader-pick-status>{picked ? "已选 " + (picked.to - picked.from + 1) + " 轮" : "点第一轮和最后一轮"}</p> : null}
     <div className="min-h-0 flex-1"><OutlineNav aria-label="对话目录" active={picking || active === null ? null : String(active)} onSelect={key => picking ? onPick(Number(key)) : onToTurn(Number(key))} items={outlineItems} /></div>
-    {picking ? <div className="flex shrink-0 justify-end gap-2" data-reader-pick>
+    {picking ? <div className="flex shrink-0 flex-wrap justify-end gap-1.5" data-reader-pick>
       <Button variant="tertiary" size="compact" onClick={onCancelPick}>{"取消"}</Button>
+      <Button variant="secondary" size="compact" disabled={!picked} onClick={onHandoffPicked}>{"脱敏交接"}</Button>
       <Button variant="primary" size="compact" disabled={!picked} onClick={onExportPicked}>{"导出"}</Button>
     </div> : null}
   </>, element);
@@ -434,9 +470,11 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
   const [load, setLoad] = useState<Load | null>(null), [reload, setReload] = useState(0), [changed, setChanged] = useState(false);
   const [shown, setShown] = useState(PAGE_TURNS), [opened, setOpened] = useState(new Set<number>()), [processes, setProcesses] = useState(new Set<number>()), [runs, setRuns] = useState(new Set<string>());
   const [full, setFull] = useState<Record<string, Full>>({}), [images, setImages] = useState<Record<number, string>>({});
-  const [lightbox, setLightbox] = useState<{ src: string; meta?: string } | null>(null);
+  const [lightbox, setLightbox] = useState<{ index: number; zoom: boolean } | null>(null);
+  const imageLruRef = useRef<number[]>([]), imageQueueRef = useRef<number[]>([]), imageInflightRef = useRef(0);
   const requestEpoch = useRef(0), pendingParts = useRef(new Set<string>()), currentNeedle = useRef("");
-  const [query, setQuery] = useState(""), [found, setFound] = useState<TranscriptFind | null>(null), [hit, setHit] = useState(0), [jump, setJump] = useState(false);
+  const [query, setQuery] = useState(""), [findScope, setFindScope] = useState<TranscriptFindScope>("all"), [findListOpen, setFindListOpen] = useState(false);
+  const [found, setFound] = useState<TranscriptFind | null>(null), [hit, setHit] = useState(0), [jump, setJump] = useState(false);
   const [activeStore] = useState(createReaderActiveStore);
   const [pinnedTurn, setPinnedTurn] = useState<number | null>(null);
   const [view, setView] = useState<ReaderView>("all"), [finding, setFinding] = useState(false);
@@ -458,21 +496,27 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null), list = useRef<HTMLDivElement>(null), page = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (leading) document.querySelector<HTMLElement>("[data-reader-back] button")?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
-    const generation = ++requestEpoch.current; pendingParts.current.clear();
+    const generation = ++requestEpoch.current; pendingParts.current.clear(); imageLruRef.current = []; imageQueueRef.current = []; imageInflightRef.current = 0;
     if (!reading) { setLoad(null); return; }
     const key = reading.key; let live = true;
-    setLoad({ key, state: "loading" }); setShown(PAGE_TURNS); setOpened(new Set()); setProcesses(new Set()); setRuns(new Set()); setFull({}); setImages({}); setChanged(false);
-    if (!reload) { setQuery(reading.find ?? ""); setFinding(Boolean(reading.find)); setJump(Boolean(reading.find)); setView("all"); setPicking(null); setFile(null); setFollow(false); activeStore.reset(); setPinnedTurn(null); arrived.current = null; if (scroller.current) scroller.current.scrollTop = 0; }
+    setLoad({ key, state: "loading" }); setShown(PAGE_TURNS); setOpened(new Set()); setProcesses(new Set()); setRuns(new Set()); setFull({}); setImages({}); setLightbox(null); setChanged(false);
+    if (!reload) { setQuery(reading.find ?? ""); setFindScope("all"); setFindListOpen(false); setFinding(Boolean(reading.find)); setJump(Boolean(reading.find)); setView("all"); setPicking(null); setFile(null); setFollow(false); activeStore.reset(); setPinnedTurn(null); arrived.current = null; if (scroller.current) scroller.current.scrollTop = 0; }
     setFound(null); setHit(0);
     host.transcript(key).then(value => { if (live) setLoad({ key, state: "ready", value }); })
       .catch((error: unknown) => { if (live) setLoad({ key, state: "error", message: ERRORS[errorCode(error)] ?? "读取对话失败，稍后再试。" }); });
-    return () => { live = false; if (requestEpoch.current === generation) { requestEpoch.current++; pendingParts.current.clear(); } };
+    return () => { live = false; if (requestEpoch.current === generation) { requestEpoch.current++; pendingParts.current.clear(); imageLruRef.current = []; imageQueueRef.current = []; imageInflightRef.current = 0; } };
   }, [reading?.key, reload]);
   useEffect(() => { setReload(0); }, [reading?.key]);
   const transcript = load?.state === "ready" && load.key === reading?.key ? load.value : null, items = transcript?.items ?? [], needle = query.trim().toLowerCase();
   currentNeedle.current = needle;
   const turns = useMemo(() => buildTurns(items), [transcript]);
   const turnOf = useMemo(() => { const map = new Int32Array(items.length); for (const turn of turns) map.fill(turn.index, turn.from, turn.to + 1); return map; }, [turns]);
+  const anomalies = useMemo(() => turnAnomalies(turns), [turns]);
+  const galleryImages = useMemo(() => sessionImages(items, turnOf), [items, turnOf]);
+  const starredList = data.labels[reading.key]?.stars ?? [];
+  const starredTurns = useMemo(() => new Set(starredList), [starredList]);
+  const views = useMemo(() => starredList.length ? [...BASE_VIEWS, { value: "starred" as ReaderView, label: `收藏 ${starredList.length}` }] : BASE_VIEWS, [starredList.length]);
+  useEffect(() => { if (view === "starred" && !starredList.length) setView("all"); }, [view, starredList.length]);
   const moments = useMemo(() => turnMoments(items, turns), [transcript]);
   const weights = useMemo(() => turns.map(turn => turnWeight(items, turn)), [transcript]);
   const needsFiles = Boolean(reading.file || file || (focused && side && sideTab === "files"));
@@ -480,18 +524,19 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
   const usageKnown = useMemo(() => turns.some(turn => turn.tokens !== null), [turns]);
   const shownTurns = useMemo(() => {
     if (file) { const touched = new Set(files.find(entry => entry.path === file)?.indices.map(index => turnOf[index])); return turns.filter(turn => touched.has(turn.index)); }
+    if (view === "starred") return turns.filter(turn => starredTurns.has(turn.number));
     return view === "fail" ? turns.filter(turn => turn.failed) : turns;
-  }, [turns, view, file, files, turnOf]);
+  }, [turns, view, file, files, turnOf, starredTurns]);
   const openNav = nav.open;
   const failed = useCallback((error: unknown) => { if (errorCode(error) === "TRANSCRIPT_CHANGED") setChanged(true); }, []);
-  // Find runs over the full text in the record, a moment after typing stops.
+  // Find runs over the full text in the record (cached in-memory for 3 sessions), a moment after typing stops.
   useEffect(() => {
     if (!transcript || !reading || !needle) { setFound(null); return; }
     let live = true; const timer = setTimeout(() => {
-      host.find(reading.key, { stamp: transcript.stamp, query: needle }).then(value => { if (live) { setFound(value); setHit(0); } }).catch(error => { if (live) failed(error); });
-    }, 300);
+      host.find(reading.key, { stamp: transcript.stamp, query: query.trim(), scope: findScope }).then(value => { if (live) { setFound(value); setHit(0); } }).catch(error => { if (live) failed(error); });
+    }, 240);
     return () => { live = false; clearTimeout(timer); };
-  }, [transcript, needle]);
+  }, [transcript, needle, findScope]);
   // More turns mount as the end of the list scrolls into view. The sentinel is a new element whenever the list is drawn
   // anew (another view, one file, a turn added), and an observer only reports a change, so one is built for each element
   // and each page: its first report says whether the end is still in view after the last page.
@@ -625,7 +670,7 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
         const next = part.next ?? null;
         const value = { text, next, total: part.total ?? 0, clipped: part.clipped };
         setFull(previous => ({ ...previous, [slot]: value }));
-        if (!through || text.toLowerCase().includes(through) || next === null) break;
+        if (!through || matchesFindTerms(text, through) || next === null) break;
         if (next <= offset) throw new Error("TRANSCRIPT_PART_INVALID");
         offset = next;
       }
@@ -642,26 +687,71 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
     return !key || !stamp ? Promise.resolve(false) : host.copyTurns(key, { stamp, from: index, to: index, plain: true }).catch(error => { failed(error); return false; });
   }, [host, failed]);
   const copyCode = useCallback((text: string) => host.copyText(text), [host]);
+  const pumpImageQueue = useCallback(() => {
+    const { key, stamp } = latest.current;
+    if (!key || !stamp) return;
+    while (imageInflightRef.current < IMAGE_CONCURRENCY && imageQueueRef.current.length > 0) {
+      const idx = imageQueueRef.current.shift()!;
+      if (latest.current.images[idx]) continue;
+      const generation = requestEpoch.current, token = generation + ":" + idx + ":image";
+      if (pendingParts.current.has(token)) continue;
+      pendingParts.current.add(token);
+      imageInflightRef.current++;
+      host.part(key, { stamp, index: idx, field: "image" }).then(page => {
+        if (requestEpoch.current === generation && page.image) {
+          const lru = imageLruRef.current.filter(k => k !== idx);
+          lru.push(idx);
+          const evicted: number[] = [];
+          while (lru.length > IMAGE_LRU_MAX) {
+            const oldest = lru.shift();
+            if (oldest !== undefined) evicted.push(oldest);
+          }
+          imageLruRef.current = lru;
+          setImages(previous => {
+            const next = { ...previous, [idx]: page.image! };
+            for (const dropIdx of evicted) delete next[dropIdx];
+            return next;
+          });
+        }
+      }).catch(error => { if (requestEpoch.current === generation) failed(error); }).finally(() => {
+        pendingParts.current.delete(token);
+        if (requestEpoch.current === generation) {
+          imageInflightRef.current = Math.max(0, imageInflightRef.current - 1);
+          pumpImageQueue();
+        }
+      });
+    }
+  }, [host, failed]);
   const image = useCallback((index: number) => {
     const { key, stamp, images: shown } = latest.current;
     if (!key || !stamp || shown[index]) return;
-    const generation = requestEpoch.current, token = generation + ":" + index + ":image";
-    if (pendingParts.current.has(token)) return;
-    pendingParts.current.add(token);
-    host.part(key, { stamp, index, field: "image" }).then(page => {
-      if (requestEpoch.current === generation && page.image) setImages(previous => ({ ...previous, [index]: page.image! }));
-    }).catch(error => { if (requestEpoch.current === generation) failed(error); }).finally(() => pendingParts.current.delete(token));
-  }, [host, failed]);
-  const previewImage = useCallback((src: string, meta?: string) => setLightbox({ src, meta }), []);
+    if (!imageQueueRef.current.includes(index)) imageQueueRef.current.push(index);
+    pumpImageQueue();
+  }, [pumpImageQueue]);
+  const previewImage = useCallback((index: number) => {
+    image(index);
+    setLightbox({ index, zoom: false });
+  }, [image]);
+  const toggleStar = useCallback((turnNumber: number) => {
+    const key = latest.current.key;
+    if (!key || turnNumber <= 0) return;
+    const prev = host.labels()[key]?.stars ?? [];
+    const next = prev.includes(turnNumber)
+      ? prev.filter(n => n !== turnNumber)
+      : [...prev, turnNumber].sort((a, b) => a - b);
+    void host.label(key, { stars: next.length ? next : null });
+  }, [host]);
   const openWith = useCallback((appId: string, filePath?: string | null, line?: number | null) => {
     const key = latest.current.key;
     if (!key) return Promise.resolve();
     return openSessionWith(key, appId, { filePath, line });
   }, []);
+  const copyHandoffRef = useRef<(turn: ReaderTurn) => void>(() => {});
+  const copyHandoff = useCallback((turn: ReaderTurn) => copyHandoffRef.current(turn), []);
   const ctx: Context = useMemo(() => ({
     agent: transcript?.agent ?? "", revision: transcript?.stamp ?? "", split, needle, current: found?.hits[hit]?.index ?? null, opened, full, images,
-    toggle, more, image, previewImage, runs, toggleRun, link, copy, copyItem, copyCode, openWith,
-  }), [transcript, split, needle, found, hit, opened, full, images, runs, toggle, more, image, previewImage, toggleRun, link, copy, copyItem, copyCode, openWith]);
+    toggle, more, image, previewImage, runs, toggleRun, link, copy, copyItem, copyCode, copyHandoff, starredTurns, toggleStar, anomalies, openWith,
+  }), [transcript, split, needle, found, hit, opened, full, images, runs, toggle, more, image, previewImage, toggleRun, link, copy, copyItem, copyCode, copyHandoff, starredTurns, toggleStar, anomalies, openWith]);
   // Opening one turn's process folds nothing else, so the handler stays the same for every turn.
   const onOpenTurn = useCallback((index: number, open: boolean) => setProcesses(previous => { const next = new Set(previous); if (open) next.add(index); else next.delete(index); return next; }), []);
   // A jump keeps correcting while the conversation moves under it: a turn not yet drawn stands at an estimated
@@ -769,20 +859,41 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
     setHit(position);
     // A match past the preview loads that item in full first.
     const field: Field = item.tool?.change ? "diff" : item.kind === "tool" ? "output" : "text";
-    const seen = [full[index + ":" + field]?.text, item.text, item.tool?.name, item.tool?.summary, item.tool?.output].filter(Boolean).join("\n").toLowerCase();
-    if (!seen.includes(needle)) ctx.more(index, field, needle);
+    const seen = [full[index + ":" + field]?.text, item.text, item.tool?.name, item.tool?.summary, item.tool?.output].filter(Boolean).join("\n");
+    if (!matchesFindTerms(seen, needle)) ctx.more(index, field, needle);
     reveal(index);
   };
   // Reopening returns to the turn last read, unless a search result named a place. Only the turn number is remembered;
   // the wait lets a jump settle, and the turn in view when the page closes is saved at once.
   const restored = useRef<string | null>(null), lastPlace = useRef<{ key: string; turn: number } | null>(null);
-  const jumpToken = reading ? `${reading.key}:${reading.itemIndex ?? ""}:${reading.turn ?? ""}:${reading.file ?? ""}` : null;
+  const jumpToken = reading ? `${reading.key}:${reading.itemIndex ?? ""}:${reading.turn ?? ""}:${reading.file ?? ""}:${reading.focusTime ?? ""}` : null;
   useEffect(() => {
     if (!transcript || !reading || !jumpToken || restored.current === jumpToken) return;
     restored.current = jumpToken;
     if (typeof reading.itemIndex === "number" && reading.itemIndex >= 0 && reading.itemIndex < items.length) {
       reveal(reading.itemIndex);
       return;
+    }
+    if (reading.focusTime) {
+      const targetMs = Date.parse(reading.focusTime);
+      if (!Number.isNaN(targetMs)) {
+        let bestIdx = -1;
+        let bestDiff = 10 * 60 * 1000;
+        items.forEach((item, idx) => {
+          if (!item.time) return;
+          const ms = Date.parse(item.time);
+          if (Number.isNaN(ms)) return;
+          const diff = Math.abs(ms - targetMs);
+          if (diff <= bestDiff) {
+            bestDiff = diff;
+            bestIdx = idx;
+          }
+        });
+        if (bestIdx >= 0) {
+          reveal(bestIdx);
+          return;
+        }
+      }
     }
     if (typeof reading.turn === "number" && reading.turn > 0) {
       const targetTurn = turns.find(t => t.number === reading.turn) ?? turns[reading.turn - 1];
@@ -834,7 +945,7 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
           const value = await host.transcript(reading.key, transcript);
           if (live && generation === requestEpoch.current) {
             arrived.current = turns.length;
-            requestEpoch.current++; pendingParts.current.clear(); setFull({}); setImages({});
+            requestEpoch.current++; pendingParts.current.clear(); imageLruRef.current = []; imageQueueRef.current = []; imageInflightRef.current = 0; setFull({}); setImages({});
             setLoad({ key: reading.key, state: "ready", value }); setChanged(false); return;
           }
         }
@@ -908,11 +1019,35 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
   const peakTokens = useMemo(() => turns.reduce((peak, turn) => Math.max(peak, turn.tokens ?? 0), 0), [turns]);
   // The rail and the outline are one entry per turn: rebuilt when a turn, a time or a hit changes, not when the page
   // merely draws again — otherwise every scroll hands the rail a new list of 300 marks to measure and place.
-  const marks: RailMark[] = useMemo(() => shownTurns.map(turn => ({ key: String(turn.index), weight: weights[turn.index], flag: turn.failed > 0, hit: hitTurns.has(turn.index),
-    ...(peakTokens > 0 ? { level: turn.tokens === null ? null : Math.sqrt(turn.tokens / peakTokens) } : {}),
-    tip: () => <TipCard title={turnLabel(items, turn)} aside={moments[turn.index]?.time ?? undefined} note={[usageKnown ? "Token " + (turn.tokens === null ? "未知" : shortTokens(turn.tokens)) : "", turn.failed ? turn.failed + " 次失败" : ""].filter(Boolean).join(" · ") || undefined} /> })), [shownTurns, weights, hitTurns, peakTokens, items, moments, usageKnown]);
-  const outlineItems = useMemo(() => shownTurns.map(turn => ({ key: String(turn.index), label: turnLabel(items, turn), time: moments[turn.index]?.time ?? undefined, before: view === "fail" ? undefined : moments[turn.index]?.gap ?? undefined,
-    flag: turn.failed ? turn.failed + " 次失败" : undefined, marked: Boolean(picked && turn.index >= picked.from && turn.index <= picked.to) })), [shownTurns, items, moments, view, picked]);
+  const marks: RailMark[] = useMemo(() => shownTurns.map(turn => {
+    const anom = anomalies.get(turn.index);
+    const starred = starredTurns.has(turn.number);
+    return {
+      key: String(turn.index),
+      weight: weights[turn.index],
+      flag: turn.failed > 0 || Boolean(anom),
+      hit: hitTurns.has(turn.index) || starred,
+      ...(peakTokens > 0 ? { level: turn.tokens === null ? null : Math.sqrt(turn.tokens / peakTokens) } : {}),
+      tip: () => <TipCard title={turnLabel(items, turn)} aside={moments[turn.index]?.time ?? undefined} note={[starred ? "已收藏" : "", anom ? anom.label : "", usageKnown ? "Token " + (turn.tokens === null ? "未知" : shortTokens(turn.tokens)) : "", turn.failed ? turn.failed + " 次失败" : ""].filter(Boolean).join(" · ") || undefined} />,
+    };
+  }), [shownTurns, weights, hitTurns, peakTokens, items, moments, usageKnown, anomalies, starredTurns]);
+  const outlineItems = useMemo(() => shownTurns.map(turn => {
+    const anom = anomalies.get(turn.index);
+    const starred = starredTurns.has(turn.number);
+    const flagParts = [starred ? "★" : "", anom ? anom.label : "", turn.failed ? turn.failed + " 次失败" : ""].filter(Boolean);
+    return {
+      key: String(turn.index),
+      label: turnLabel(items, turn),
+      time: moments[turn.index]?.time ?? undefined,
+      before: view === "fail" ? undefined : moments[turn.index]?.gap ?? undefined,
+      flag: flagParts.length ? flagParts.join(" · ") : undefined,
+      marked: Boolean(picked && turn.index >= picked.from && turn.index <= picked.to),
+    };
+  }), [shownTurns, items, moments, view, picked, anomalies, starredTurns]);
+  copyHandoffRef.current = (turn: ReaderTurn) => {
+    const md = buildSanitizedHandoff(title, items, turns, [turn.index], session?.cwd ?? null);
+    if (md) void host.copyText(md);
+  };
   const exportRange = useCallback((from: number, to: number, name: string) => { if (reading && transcript) host.exportMarkdown(reading.key, { stamp: transcript.stamp, from, to, name }).catch(failed); }, [reading, transcript, host, failed]);
   const cancelPick = useCallback(() => setPicking(null), []);
   const exportPicked = useCallback(() => {
@@ -920,14 +1055,30 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
     exportRange(turns[picked.from].from, turns[picked.to].to, title + " 第 " + (picked.from + 1) + "-" + (picked.to + 1) + " 轮");
     setPicking(null);
   }, [picked, turns, title, exportRange]);
+  const handoffPicked = useCallback(() => {
+    if (!picked) return;
+    const indices: number[] = [];
+    for (let i = picked.from; i <= picked.to; i++) indices.push(i);
+    const md = buildSanitizedHandoff(title, items, turns, indices, session?.cwd ?? null);
+    if (md) void host.copyText(md);
+    setPicking(null);
+  }, [picked, title, items, turns, session?.cwd, host]);
   // Only the pane in use fills the window's columns, so the others hold no outline or list while they wait.
-  const outline = focused && nav.shown && nav.tab === "outline" && nav.element ? <ReaderOutlinePortal store={activeStore} element={nav.element} picking={picking} picked={picked} outlineItems={outlineItems} onPick={pick} onToTurn={toTurn} onCancelPick={cancelPick} onExportPicked={exportPicked} /> : null;
-  const sideBody = focused && side && sideColumn.element ? createPortal(<SideColumn sessionKey={reading.key} items={items} ready={Boolean(transcript)} failure={load?.state === "error" ? load.message : undefined} turns={turns} turnOf={turnOf} onGo={reveal} files={files} file={file} onFile={chooseFile} onAllFiles={clearFile} tab={sideTab} onTab={setSideTab} others={others} onOthers={setChosen} canOpen={canAdd} onGoTurn={toTurn} historyAsk={historyAsk} slot={reading.slot} />, sideColumn.element) : null;
+  const outline = focused && nav.shown && nav.tab === "outline" && nav.element ? <ReaderOutlinePortal store={activeStore} element={nav.element} picking={picking} picked={picked} outlineItems={outlineItems} onPick={pick} onToTurn={toTurn} onCancelPick={cancelPick} onExportPicked={exportPicked} onHandoffPicked={handoffPicked} /> : null;
+  const sideBody = focused && side && sideColumn.element ? createPortal(<SideColumn sessionKey={reading.key} items={items} ready={Boolean(transcript)} failure={load?.state === "error" ? load.message : undefined} turns={turns} turnOf={turnOf} onGo={reveal} files={files} file={file} onFile={chooseFile} onAllFiles={clearFile} images={images} onLoadImage={image} onPreviewImage={previewImage} tab={sideTab} onTab={setSideTab} others={others} onOthers={setChosen} canOpen={canAdd} onGoTurn={toTurn} historyAsk={historyAsk} slot={reading.slot} />, sideColumn.element) : null;
   const { bind, layer } = useHoverCard();
   const contentKey = (load?.state ?? "none") + ":" + (load?.key ?? "") + ":" + view + ":" + (file ?? "");
   const exports = [
     { label: "导出全部", onSelect: () => exportRange(0, items.length - 1, title) },
-    { label: "选择几轮导出", onSelect: () => { setView("all"); openNav("outline"); setPicking({ from: null, to: null }); } },
+    { label: "选择几轮导出 / 交接", onSelect: () => { setView("all"); openNav("outline"); setPicking({ from: null, to: null }); } },
+    ...(starredList.length ? [{
+      label: `复制收藏轮脱敏交接（${starredList.length} 轮）`,
+      onSelect: () => {
+        const indices = turns.filter(t => starredTurns.has(t.number)).map(t => t.index);
+        const md = buildSanitizedHandoff(title, items, turns, indices, session?.cwd ?? null);
+        if (md) void host.copyText(md);
+      },
+    }] : []),
   ];
   const canFollow = follow || lastMoved;
   const { apps: dirOpenApps, primary: dirPrimaryApp } = useOpenWithApps("dir");
@@ -965,6 +1116,17 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
     ...(split && session?.resumable ? [{ label: "复制恢复命令", onSelect: () => { void host.copyResume(session.key); } }] : []),
     ...moves,
   ];
+  const stepLightboxRef = useRef<(delta: number) => void>(() => {});
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); stepLightboxRef.current(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); stepLightboxRef.current(1); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [Boolean(lightbox)]);
   return <section ref={page} aria-label={"阅读对话：" + title} className="ff-reader-page flex min-h-0 flex-col overflow-hidden rounded-2xl bg-card shadow-card" data-reader-page data-focused={split ? focused : undefined}>
     <header className={"ff-pane-head shrink-0 " + (split ? "px-3 py-2" : "px-4 py-3")} data-reader-header onPointerDown={split ? onPress : undefined}>
       <div className={split ? "flex min-h-9 min-w-0 items-center gap-2" : "flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2"} data-reader-header-row>
@@ -1040,11 +1202,39 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
     </header>
     {/* These lie over the paper rather than pushing one pane's paper below the others. */}
     <div className="relative z-30 h-0"><div className="absolute inset-x-3 top-1 flex flex-col gap-2 rounded-xl bg-popover px-3 py-2 shadow-card empty:hidden" data-reader-bars>
-    <Collapse open={Boolean(transcript && finding)} id={"reader-find-" + reading.slot} aria-label="查找"><div className="flex shrink-0 items-center justify-end gap-2 p-0.5" data-reader-find onKeyDown={keyDown}>
-      <div className="w-72 min-w-0 shrink"><SearchField value={query} onChange={value => setQuery(value.slice(0, 120))} maxLength={120} placeholder="在对话中查找" aria-label="在对话中查找" /></div>
-      <span className="shrink-0 text-caption tabular-nums text-muted-foreground" role="status" data-reader-hits>{needle ? found ? hits.length ? (hit + 1) + " / " + hits.length + (found.total > hits.length ? " · " + found.total + " 处" : "") : "无结果" : "" : ""}</span>
-      <IconButton icon={IconChevronUp} size="compact" label="上一处" disabled={!hits.length} onClick={() => go(hit - 1)} />
-      <IconButton icon={IconChevronDown} size="compact" label="下一处" disabled={!hits.length} onClick={() => go(hit + 1)} />
+    <Collapse open={Boolean(transcript && finding)} id={"reader-find-" + reading.slot} aria-label="查找"><div className="flex flex-col gap-2 p-0.5" data-reader-find onKeyDown={keyDown}>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Segmented size="compact" value={findScope} onChange={setFindScope} items={FIND_SCOPES} aria-label="查找范围" />
+        <div className="w-72 min-w-0 shrink"><SearchField value={query} onChange={value => setQuery(value.slice(0, 120))} maxLength={120} placeholder="多词空格 AND，引号短语，-排除" aria-label="在对话中查找" /></div>
+        <span className="shrink-0 text-caption tabular-nums text-muted-foreground" role="status" data-reader-hits>{needle ? found ? hits.length ? (hit + 1) + " / " + hits.length + (found.total > hits.length ? " · " + found.total + " 处" : "") : "无结果" : "" : ""}</span>
+        {hits.length ? <Button variant="tertiary" size="compact" onClick={() => setFindListOpen(open => !open)}>{findListOpen ? "收起摘要" : "命中摘要"}</Button> : null}
+        <IconButton icon={IconChevronUp} size="compact" label="上一处" disabled={!hits.length} onClick={() => go(hit - 1)} />
+        <IconButton icon={IconChevronDown} size="compact" label="下一处" disabled={!hits.length} onClick={() => go(hit + 1)} />
+      </div>
+      {findListOpen && hits.length ? (
+        <div className="flex max-h-56 flex-col gap-1 overflow-y-auto rounded-lg bg-surface-2 p-1.5" data-reader-find-list>
+          {hits.slice(0, 40).map((entry, idx) => (
+            <button
+              key={entry.index}
+              type="button"
+              onClick={() => { go(idx); setFindListOpen(false); }}
+              className={"flex w-full cursor-pointer items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-left text-caption outline-none focus-visible:ring-1 focus-visible:ring-ring " + (idx === hit ? "bg-card text-foreground shadow-card" : "text-muted-foreground")}
+              data-reader-find-row={idx}
+            >
+              <span className="shrink-0 font-medium text-foreground tabular-nums">
+                {entry.turn ? `第 ${entry.turn} 轮` : "开头"}
+              </span>
+              {entry.kind ? <span className="shrink-0 text-micro text-muted-foreground">{HIT_KIND_LABEL[entry.kind] ?? entry.kind}</span> : null}
+              <span className="min-w-0 flex-1 truncate">
+                {entry.before ?? ""}
+                {entry.match ? <mark className="rounded-lg bg-warn/20 px-0.5 text-foreground">{entry.match}</mark> : null}
+                {entry.after ?? ""}
+              </span>
+              <span className="shrink-0 text-micro tabular-nums text-muted-foreground">{entry.count + " 处"}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div></Collapse>
     <Collapse open={Boolean(file)} id={"reader-file-" + reading.slot} aria-label="只看一个文件"><div className="flex shrink-0 items-center gap-2 text-caption text-muted-foreground" role="status" data-reader-file>
       <span className="min-w-0 truncate" title={file ?? undefined}>{"只看 " + (file ?? "").split(/[\\/]/).pop() + " · " + shownTurns.length + " 轮"}</span>
@@ -1059,7 +1249,14 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
       <div className="relative flex min-w-0 flex-1 overflow-hidden pb-2" data-reader-paper>
         {transcript ? <ReaderStickyStrip store={activeStore} items={items} turns={turns} onGo={toTurn} /> : null}
         <ViewportAppear replay={contentKey} from={load?.state === "ready" ? entering.current : undefined}>
-        <div ref={scroller} className="ff-reader-scroll min-w-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8" data-reader-scroll tabIndex={-1}>
+        <div
+          ref={scroller}
+          className="ff-reader-scroll min-w-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8"
+          data-reader-scroll
+          data-find-open={Boolean(transcript && finding) || undefined}
+          data-find-list-open={Boolean(transcript && finding && findListOpen && hits.length) || undefined}
+          tabIndex={-1}
+        >
           <div key={contentKey}>
           {!load || load.state === "loading" ? <EmptyState message="正在读取对话…" /> :
             load.state === "error" ? <EmptyState message={load.message} /> :
@@ -1077,9 +1274,101 @@ function ReaderPane({ reading, siblings, split, leading, focused, otherPanes, ca
       </div>
     </div>
     {outline}{sideBody}{layer}
-    <Sheet open={Boolean(lightbox)} onOpenChange={open => { if (!open) setLightbox(null); }} title="图片预览" description={lightbox?.meta} size="xl">
-      {lightbox ? <div className="flex items-center justify-center"><img src={lightbox.src} alt={lightbox.meta ?? "图片预览"} className="ff-reader-img-full w-auto max-w-full rounded-xl object-contain" /></div> : null}
-    </Sheet>
+    {(() => {
+      const lbPos = lightbox ? galleryImages.findIndex(g => g.index === lightbox.index) : -1;
+      const lbItem = lbPos >= 0 ? galleryImages[lbPos] : null;
+      const lbSrc = lightbox ? images[lightbox.index] : undefined;
+      const lbTurn = lbItem && turns[lbItem.turnIndex] ? turnName(turns[lbItem.turnIndex]) : "开头";
+      const lbMeta = lbItem ? [lbTurn, lbItem.from === "user" ? "你" : "回复", lbItem.bytes ? kb(lbItem.bytes) : "", galleryImages.length > 1 ? `${lbPos + 1} / ${galleryImages.length}` : ""].filter(Boolean).join(" · ") : undefined;
+      const stepLightbox = (delta: number) => {
+        if (!galleryImages.length || lbPos < 0) return;
+        const nextEntry = galleryImages[(lbPos + delta + galleryImages.length) % galleryImages.length];
+        image(nextEntry.index);
+        setLightbox({ index: nextEntry.index, zoom: false });
+      };
+      stepLightboxRef.current = stepLightbox;
+      const copyImage = async () => {
+        if (!lbSrc) return;
+        try {
+          if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
+            toast.show("当前环境不支持直接复制图片，请点击「另存图片」");
+            return;
+          }
+          const imgEl = new Image();
+          imgEl.src = lbSrc;
+          await new Promise<void>((resolve, reject) => {
+            imgEl.onload = () => resolve();
+            imgEl.onerror = () => reject(new Error("IMG_LOAD_FAILED"));
+          });
+          const canvas = document.createElement("canvas");
+          canvas.width = imgEl.naturalWidth || 640;
+          canvas.height = imgEl.naturalHeight || 360;
+          const ctx2d = canvas.getContext("2d");
+          if (!ctx2d) throw new Error("CANVAS_UNAVAILABLE");
+          ctx2d.drawImage(imgEl, 0, 0);
+          const pngBlob = await new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob(b => (b ? resolve(b) : reject(new Error("BLOB_FAILED"))), "image/png");
+          });
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+          toast.show("图片已复制到剪贴板");
+        } catch {
+          toast.show("复制图片失败，请点击「另存图片」");
+        }
+      };
+      const downloadImage = () => {
+        if (!lbSrc || !lbItem) return;
+        const a = document.createElement("a");
+        a.href = lbSrc;
+        const ext = lbItem.mime.includes("png") ? "png" : lbItem.mime.includes("jpeg") || lbItem.mime.includes("jpg") ? "jpg" : lbItem.mime.includes("svg") ? "svg" : "webp";
+        a.download = `helm-session-turn-${lbItem.turnIndex + 1}-img-${lbItem.index}.${ext}`;
+        a.click();
+      };
+      return (
+        <Sheet
+          open={Boolean(lightbox)}
+          onOpenChange={open => { if (!open) setLightbox(null); }}
+          title="图片预览"
+          description={lbMeta}
+          size="xl"
+          footer={lightbox ? (
+            <div className="flex w-full flex-wrap items-center justify-between gap-2" data-reader-lightbox-bar>
+              <div className="flex items-center gap-1">
+                {galleryImages.length > 1 ? <>
+                  <IconButton icon={IconChevronLeft} size="compact" label="上一张" onClick={() => stepLightbox(-1)} />
+                  <IconButton icon={IconChevronRight} size="compact" label="下一张" onClick={() => stepLightbox(1)} />
+                </> : null}
+                <Button variant="tertiary" size="compact" leadingIcon={lightbox.zoom ? IconZoomOut : IconZoomIn} onClick={() => setLightbox(cur => cur ? { ...cur, zoom: !cur.zoom } : null)}>
+                  {lightbox.zoom ? "1× 适配" : "2× 放大"}
+                </Button>
+              </div>
+              <div className="flex items-center gap-2">
+                {lbItem ? <Button variant="secondary" size="compact" onClick={() => { setLightbox(null); reveal(lbItem.index); }}>{`跳至${lbTurn}`}</Button> : null}
+                {lbSrc ? <Button variant="tertiary" size="compact" leadingIcon={IconCopy} onClick={() => { void copyImage(); }}>{"复制图片"}</Button> : null}
+                {lbSrc ? <Button variant="tertiary" size="compact" leadingIcon={IconDownload} onClick={downloadImage}>{"另存图片"}</Button> : null}
+              </div>
+            </div>
+          ) : undefined}
+        >
+          {lightbox ? (
+            <div
+              className="flex min-h-64 overflow-auto"
+              tabIndex={0}
+              data-reader-lightbox-body
+            >
+              {lbSrc ? (
+                <img
+                  src={lbSrc}
+                  alt={lbMeta ?? "图片预览"}
+                  className={lightbox.zoom ? "ff-reader-img-zoom m-auto rounded-xl object-contain" : "ff-reader-img-full m-auto w-auto max-w-full rounded-xl object-contain"}
+                />
+              ) : (
+                <span className="m-auto text-caption text-muted-foreground">{"正在加载高清图片…"}</span>
+              )}
+            </div>
+          ) : null}
+        </Sheet>
+      );
+    })()}
   </section>;
 }
 // The body takes the page while conversations are open AND the sessions view is visible:

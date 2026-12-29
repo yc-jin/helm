@@ -58,6 +58,8 @@ pub mod store_io;
 pub mod time;
 pub mod transcript;
 pub mod transcript_changes;
+pub mod transcript_index;
+pub mod transcript_query;
 mod transcript_events;
 pub mod transcript_continuation;
 mod transcript_database;

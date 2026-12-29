@@ -57,7 +57,7 @@ export interface SessionDay {
 }
 export interface Session { key: string; agent: string; entries: string[]; models: string[]; start: Timestamp; end: Timestamp; id: string | null; cwd: string | null; title?: string | null; project: string | null; resumable: boolean; days: SessionDay[]; perf?: PerfCounters; modelStats?: SessionModelStat[]; isSubagent?: boolean; parentKey?: string | null; parentId?: string | null; subagentRole?: string | null }
 /** Names and pins the person gives sessions, keyed by the hashed session key (SESSIONS-NEXT-20261101.md). */
-export type SessionLabels = Record<string, { alias?: string; pinned?: boolean; turn?: number; group?: string }>;
+export type SessionLabels = Record<string, { alias?: string; pinned?: boolean; turn?: number; group?: string; stars?: number[] }>;
 /** One session's conversation for the reading view (SESSIONS-READER-20261101.md); never stored. */
 /** A tool call; output is a preview when outputLength says there is more. */
 export interface TranscriptFile { path: string; kind: "edit" | "write" | "add" | "delete"; added: number; removed: number; to?: string }
@@ -70,8 +70,11 @@ export interface Transcript { continuation?: { count: number; digests: string[] 
 export interface TranscriptPartRequest { stamp: string; index: number; field: "text" | "output" | "image" | "diff"; offset?: number }
 /** A page of one item's full text or output (offset/total/next in characters), or its image as a data URL. */
 export interface TranscriptPart { text?: string; offset?: number; total?: number; next?: number | null; clipped?: boolean; image?: string }
-export interface TranscriptFind { hits: { index: number; count: number }[]; total: number }
-export interface TranscriptSnippet { kind: TranscriptItem["kind"]; before: string; match: string; after: string }
+export type TranscriptFindScope = "all" | "talk" | "tool" | "thinking";
+export interface TranscriptFindRequest { stamp: string; query: string; scope?: TranscriptFindScope; caseSensitive?: boolean }
+export interface TranscriptFindHit { index: number; count: number; turn?: number; kind?: TranscriptItem["kind"]; before?: string; match?: string; after?: string }
+export interface TranscriptFind { hits: TranscriptFindHit[]; total: number }
+export interface TranscriptSnippet { kind: TranscriptItem["kind"]; before: string; match: string; after: string; itemIndex?: number; turnNumber?: number }
 /** One batch of a cross-session search: sessions with matches, how far the list was searched, where to go on. */
 export interface TranscriptSearch { schemaVersion: "TranscriptSearchV1"; results: { key: string; hits: number; snippets: TranscriptSnippet[] }[]; searched: number; total: number; next: number | null }
 export interface SessionList { schemaVersion: "SessionListV1"; sequence: number; timezone: string; today: string | null; sessions: Session[]; unattributed: Record<string, Record<string, number>> }
@@ -83,7 +86,7 @@ export interface AgentItem { id: string; agent: string; kind: AgentItemKind; nam
 export interface AgentInventory { schemaVersion: string; agents: { id: string; name: string; found: boolean; writable: boolean }[]; items: AgentItem[]; notes: { agent: string; text: string }[]; truncated: boolean }
 export interface AgentsState { busy: boolean; error: string | null; checkedAt: string | null; inventory: AgentInventory | null; repaired: number; projects: { id: number; name: string }[] }
 export interface AgentRepairPlan { rows: { id: string; name: string; agent: string; kind: string; file: string; text: string; chosen: boolean }[]; manual: { id: string; name: string; agent: string; kind: string; file: string; text: string; fix: string; why: string | null }[] }
-export interface AgentRestoreRecord { id: string; at: string; summary: string; files: string[]; restorable: boolean }
+export interface AgentRestoreRecord { id: string; at: string; summary: string; files: string[]; restorable: boolean; canForceRestore?: boolean; externalChanged?: boolean; source?: string; targetPath?: string }
 export interface AgentUseRow { agent: string; kind: string; name: string; calls: number; sessions: number; last: string | null }
 export interface PriceCoverage { records: number; tokens: number; counted: number; lower: NullableNumber; upper: NullableNumber; fallbackTokens: number; fallbackUsd: number; floorTokens: number; floorUsd: number; left: { reason: string; cause: string | null; tokens: number; records: number }[] }
 export interface PriceTry { key: string; manual: boolean; current: PriceCoverage; results: { target: string; coverage: PriceCoverage }[] }
@@ -112,14 +115,27 @@ export interface Workbench {
   issues: WorkbenchIssue[]; omittedIssues: number; budget: Budget; budgetOverview: BudgetOverview; priceBasis: PriceBasis; historyStarts: string | null; scope: "observed-api-equivalent"; factRevision: number;
 }
 export type WorkbenchSave = ({ kind: "budget"; limitUsd: NullableNumber } | { kind: "acknowledge"; id?: string; fingerprint?: string; items?: { id: string; fingerprint: string }[]; acknowledged: boolean }) & WorkbenchSelection;
+export type RequestLogSortBy = "time" | "cost" | "duration" | "ttft" | "tokens" | "cacheHit";
+export type RequestLogSortDir = "desc" | "asc";
+export type RequestLogAnomaly = "all" | "slow" | "lowCache" | "highTokens" | "unpriced" | "conflict";
+
 export interface RequestLogQuery {
   agent?: string;
   model?: string;
   search?: string;
   period?: string;
   day?: string | null;
+  sortBy?: RequestLogSortBy;
+  sortDir?: RequestLogSortDir;
+  anomaly?: RequestLogAnomaly;
   page?: number;
   pageSize?: number;
+}
+export interface RequestCostParts {
+  inputUncached: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
 }
 export interface RequestLogRow {
   id: string;
@@ -130,16 +146,29 @@ export interface RequestLogRow {
   entry: string | null;
   sessionKey: string | null;
   sessionTitle?: string | null;
+  cwd?: string | null;
   project?: string | null;
+  quality?: string | null;
+  measurementQuality?: string | null;
+  accountingKind?: string | null;
+  usageConflict?: boolean;
+  serviceTier?: string | null;
   inputUncached: NullableNumber;
   output: NullableNumber;
   reasoning: NullableNumber;
   cacheRead: NullableNumber;
   cacheWrite: NullableNumber;
+  cacheWrite1h?: NullableNumber;
+  requestInputTokens?: NullableNumber;
   totalTokens: number;
   cacheHitPct: NullableNumber;
   costLower: NullableNumber;
   costUpper: NullableNumber;
+  costParts?: RequestCostParts | null;
+  costSavings?: NullableNumber;
+  pricingReason?: string | null;
+  pricingLowerBound?: boolean;
+  pricingFallback?: boolean;
   firstTokenMs: NullableNumber;
   durationMs: NullableNumber;
   decodeTps: NullableNumber;

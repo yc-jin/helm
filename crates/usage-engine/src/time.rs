@@ -176,6 +176,16 @@ fn parse_iso_body(text: &str, timezone: &str) -> Option<i64> {
     Some(ms)
 }
 
+pub fn local_minutes_of_day(ms: i64) -> u16 {
+    use chrono::Timelike;
+    let tz: chrono_tz::Tz = system_timezone().parse().unwrap_or(chrono_tz::UTC);
+    let Some(utc) = chrono::DateTime::from_timestamp_millis(ms) else {
+        return 0;
+    };
+    let local = utc.with_timezone(&tz);
+    (local.hour() * 60 + local.minute()) as u16
+}
+
 fn local_wall_to_ms(wall_ms: i64, timezone: &str) -> Option<i64> {
     use chrono::{Offset, TimeZone};
     let tz: chrono_tz::Tz = timezone.parse().unwrap_or(chrono_tz::UTC);

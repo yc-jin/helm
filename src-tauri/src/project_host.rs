@@ -136,9 +136,32 @@ pub(super) struct ProjectHost {
     workspace_db: Mutex<Option<WorkspaceStateDb>>,
 }
 
+const GIT_CACHE_MAX: usize = 16;
+
+fn insert_git_cache(
+    guard: &mut HashMap<String, CachedGitSummary>,
+    project_id: String,
+    summary: CachedGitSummary,
+) {
+    if !guard.contains_key(&project_id) && guard.len() >= GIT_CACHE_MAX {
+        if let Some(oldest_key) = guard
+            .iter()
+            .min_by_key(|(_, v)| v.cached_at)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        }
+    }
+    guard.insert(project_id, summary);
+}
+
 impl ProjectHost {
-    /// Release heavy serialized Git/overview payloads when parking or trimming process memory.
+    /// Release heavy serialized Git/overview payloads and idle SQLite handles when parking or trimming process memory.
     pub(super) fn trim_caches(&self) {
+        if let Ok(mut guard) = self.git_cache.lock() {
+            guard.clear();
+            guard.shrink_to_fit();
+        }
         if let Ok(mut guard) = self.overview_cache.lock() {
             guard.clear();
             guard.shrink_to_fit();
@@ -152,6 +175,9 @@ impl ProjectHost {
             guard.shrink_to_fit();
         }
         if let Ok(mut guard) = self.shared_caches.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.workspace_db.lock() {
             *guard = None;
         }
     }
@@ -422,7 +448,7 @@ fn discover_projects(reader: &Reader) -> Result<Vec<Value>, String> {
 
     if let Ok(mut cache_guard) = reader.projects.git_cache.lock() {
         for (id, built) in next_cache_updates {
-            cache_guard.insert(id, built);
+            insert_git_cache(&mut cache_guard, id, built);
         }
     }
     if let Ok(mut guard) = reader.projects.registry.lock() {
@@ -969,7 +995,8 @@ pub(super) async fn project_git_state(
                 .and_then(|cd| project_workspace::fast_git_summary(&cd, &entry.root, &entry.id))
                 .map_or(0, |f| f.state_stamp);
             if let Ok(mut cache_guard) = reader.projects.git_cache.lock() {
-                cache_guard.insert(
+                insert_git_cache(
+                    &mut cache_guard,
                     entry.id.clone(),
                     CachedGitSummary::from_git_state(&git, &entry.root, summary_stamp),
                 );
@@ -1990,14 +2017,14 @@ pub(super) fn record_governance_action_event(
 fn collect_all_sessions(reader: &Reader) -> Vec<SessionAttributionInput> {
     reader
         .with_store(|store| {
-            let rows = store.session_attribution_summaries()?;
+            let rows = store.session_attribution_summaries_arc()?;
             Ok(rows
-                .into_iter()
+                .iter()
                 .map(|row| SessionAttributionInput {
-                    session_key: row.session_key,
-                    agent: row.agent,
-                    model: row.model,
-                    cwd: row.cwd,
+                    session_key: row.session_key.clone(),
+                    agent: row.agent.clone(),
+                    model: row.model.clone(),
+                    cwd: row.cwd.clone(),
                     start_ms: row.start_ms,
                     end_ms: row.end_ms,
                     tokens: row.tokens,
@@ -2199,7 +2226,8 @@ fn build_project_collaboration(reader: &Reader, entry: &RegisteredProject) -> Re
     if git.is_git {
         let summary_stamp = project_fast_stamp(&entry.root, &entry.id);
         if let Ok(mut guard) = reader.projects.git_cache.lock() {
-            guard.insert(
+            insert_git_cache(
+                &mut guard,
                 entry.id.clone(),
                 CachedGitSummary::from_git_state(&git, &entry.root, summary_stamp),
             );
@@ -2468,4 +2496,113 @@ fn build_fast_project_seats(
         }));
     }
     seats
+}
+
+/// Lightweight read-only cross-project Git commit summary for the local Daily/Weekly Recap Card.
+/// Uses bounded subprocess `git log --since` without populating or exceeding `parsed_git_cache`.
+#[tauri::command]
+pub(super) async fn project_recap_summary(window: WebviewWindow, days: Option<u32>) -> Value {
+    let app = match main_window_app(&window) {
+        Ok(app) => app,
+        Err(_) => return json!({ "ok": false, "error": "IPC_SENDER_REJECTED" }),
+    };
+    let window_days = days.unwrap_or(7).clamp(1, 30);
+    tauri::async_runtime::spawn_blocking(move || {
+        let reader = app.state::<Reader>();
+        let entries: Vec<RegisteredProject> = {
+            if reader
+                .projects
+                .registry
+                .lock()
+                .map_or(true, |g| g.is_empty())
+            {
+                let _ = discover_projects(&reader);
+            }
+            reader
+                .projects
+                .registry
+                .lock()
+                .map(|g| g.values().cloned().collect())
+                .unwrap_or_default()
+        };
+        let tz = usage_engine::time::system_timezone();
+        let since_ms = usage_engine::time::now_ms()
+            .saturating_sub((window_days.saturating_sub(1) as i64) * 86_400_000);
+        let since_day = usage_engine::usage_math::local_day(&tz, since_ms);
+        let since_arg = format!("--since={since_day} 00:00:00");
+        let mut total_commits = 0usize;
+        let mut projects_out: Vec<Value> = Vec::new();
+        for entry in entries.into_iter().take(16) {
+            if !entry.root.is_dir() {
+                continue;
+            }
+            let Some(common_dir) = project_workspace::git_common_dir(&entry.root) else {
+                continue;
+            };
+            let branch = project_workspace::fast_git_summary(&common_dir, &entry.root, &entry.id)
+                .and_then(|s| s.branch);
+            let output = project_workspace::run_git_safe_bounded(
+                &[
+                    "log",
+                    &since_arg,
+                    "--no-merges",
+                    "-n",
+                    "500",
+                    "--pretty=format:%h\x1f%aI\x1f%s",
+                ],
+                Some(&entry.root),
+                2_500,
+                128 * 1024,
+            );
+            if !output.ok {
+                continue;
+            }
+            let text = &output.stdout;
+            let mut subjects: Vec<Value> = Vec::new();
+            let mut commit_count = 0usize;
+            for line in text.lines() {
+                let mut parts = line.splitn(3, '\x1f');
+                let Some(hash) = parts.next() else { continue };
+                let Some(at) = parts.next() else { continue };
+                let subject = parts.next().unwrap_or("").trim();
+                if hash.is_empty() || subject.is_empty() {
+                    continue;
+                }
+                commit_count += 1;
+                if subjects.len() < 6 {
+                    subjects.push(json!({ "hash": hash, "at": at, "subject": subject }));
+                }
+            }
+            if commit_count > 0 {
+                total_commits += commit_count;
+                let project_name = entry
+                    .root
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&entry.id)
+                    .to_owned();
+                projects_out.push(json!({
+                    "id": entry.id,
+                    "name": project_name,
+                    "branch": branch,
+                    "commits": commit_count,
+                    "recent": subjects,
+                }));
+            }
+        }
+        projects_out.sort_by(|a, b| {
+            let ca = a["commits"].as_u64().unwrap_or(0);
+            let cb = b["commits"].as_u64().unwrap_or(0);
+            cb.cmp(&ca)
+        });
+        json!({
+            "ok": true,
+            "days": window_days,
+            "totalCommits": total_commits,
+            "activeProjects": projects_out,
+        })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false, "error": "RECAP_FAILED" }))
 }

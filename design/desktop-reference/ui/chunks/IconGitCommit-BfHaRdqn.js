@@ -1,0 +1,1 @@
+import{c as t}from"../agent-ui.js";const o=[["path",{d:"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",key:"svg-0"}],["path",{d:"M12 3l0 6",key:"svg-1"}],["path",{d:"M12 15l0 6",key:"svg-2"}]],a=t("outline","git-commit","GitCommit",o);export{a as I};

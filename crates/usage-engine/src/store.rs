@@ -224,11 +224,16 @@ pub struct Store {
     db: LedgerDb,
     next_seq_order: i64,
     metrics: OperationMetrics,
-    snapshot_cache: Option<Value>,
+    snapshot_cache: Option<Arc<Value>>,
     selected_snapshot_cache: Option<(String, Arc<Value>, [u8; 32])>,
     projection_basis: Option<(i64, String, String, String)>,
     projection_calendar: Option<Calendar>,
     pricing_core: Option<(String, Pricing)>,
+    pub(crate) attribution_cache: Option<(
+        (i64, String),
+        Arc<Vec<crate::session_list::SessionAttributionSummary>>,
+    )>,
+    request_log_facet_cache: Option<(String, crate::ledger_db::RequestLogFacetSummary)>,
 }
 
 #[derive(Clone)]
@@ -394,6 +399,8 @@ impl Store {
             projection_basis: None,
             projection_calendar: None,
             pricing_core: None,
+            attribution_cache: None,
+            request_log_facet_cache: None,
         })
     }
 
@@ -402,6 +409,16 @@ impl Store {
         self.selected_snapshot_cache = None;
         self.projection_basis = None;
         self.workbench_cache = None;
+        self.attribution_cache = None;
+        self.request_log_facet_cache = None;
+    }
+
+    /// Release ephemeral in-memory caches and reclaim idle SQLite page-cache memory.
+    pub fn trim_memory(&mut self) {
+        self.workbench_cache = None;
+        self.request_log_facet_cache = None;
+        self.attribution_cache = None;
+        self.db.shrink_memory();
     }
 
     pub fn db(&self) -> &LedgerDb {
@@ -468,7 +485,7 @@ impl Store {
         Self::check_roots_for_dir(&self.dir, selected)
     }
 
-    fn price_basis_key(&self) -> String {
+    pub(crate) fn price_basis_key(&self) -> String {
         let remote_at = self
             .remote_catalog
             .as_ref()
@@ -667,98 +684,200 @@ impl Store {
             .and_then(|v| v.as_u64())
             .unwrap_or(50)
             .clamp(10, 200) as usize;
+        let sort_by = query
+            .get("sortBy")
+            .and_then(|v| v.as_str())
+            .filter(|s| matches!(*s, "time" | "cost" | "duration" | "ttft" | "tokens" | "cacheHit"))
+            .unwrap_or("time");
+        let sort_dir = query
+            .get("sortDir")
+            .and_then(|v| v.as_str())
+            .filter(|s| matches!(*s, "asc" | "desc"))
+            .unwrap_or("desc");
+        let anomaly = query
+            .get("anomaly")
+            .and_then(|v| v.as_str())
+            .filter(|s| matches!(*s, "slow" | "lowCache" | "highTokens" | "unpriced" | "conflict"));
 
-        let sql_res = self.db.query_request_logs(
-            &timezone,
-            &today,
-            day_filter.as_deref(),
-            min_day.as_deref(),
-            agent_filter.as_deref(),
-            model_filter.as_deref(),
-            search.as_deref(),
-            page,
-            page_size,
-        )?;
-        let total = sql_res.total;
-        let total_pages = total.div_ceil(page_size).max(1);
-        let safe_page = page.min(total_pages);
+        let sequence = self.state["sequence"].as_i64().unwrap_or(0);
+        let needs_pricing_pass = sort_by == "cost" || anomaly == Some("unpriced");
 
-        let mut estimator = self.current_pricing();
-        let mut rows: Vec<Value> = Vec::with_capacity(sql_res.rows.len());
-        for item in &sql_res.rows {
-            let rec = &item.record;
-            let est = estimator.estimate_compact(rec);
-            let input_uncached = rec.input_uncached.map(|v| v as i64);
-            let output = rec.output.map(|v| v as i64);
-            let reasoning = rec.reasoning.map(|v| v as i64);
-            let cache_read = rec.cache_read.map(|v| v as i64);
-            let cache_write = rec.cache_write.map(|v| v as i64);
-            let total_tokens = rec.total_tokens as i64;
-            let cacheable =
-                input_uncached.unwrap_or(0) + cache_read.unwrap_or(0) + cache_write.unwrap_or(0);
-            let cache_hit_pct = match cache_read {
-                Some(cr) if cacheable > 0 => {
-                    Some(((cr as f64 / cacheable as f64) * 1000.0).round() / 10.0)
+        let (total, total_pages, safe_page, providers_count, models_count, agent_counts, rows) =
+            if needs_pricing_pass {
+                let (agent_counts, window_rows) = self.db.query_request_logs_window_for_pricing(
+                    &timezone,
+                    &today,
+                    day_filter.as_deref(),
+                    min_day.as_deref(),
+                    agent_filter.as_deref(),
+                    model_filter.as_deref(),
+                    search.as_deref(),
+                    anomaly,
+                    20_000,
+                )?;
+                let mut estimator = self.current_pricing();
+                let mut scored: Vec<(
+                    Option<f64>,
+                    usize,
+                    crate::ledger_db::RequestLogQueryRow,
+                    crate::usage_projection::FullEstimate,
+                    bool,
+                )> = Vec::with_capacity(window_rows.len());
+                let mut provider_set: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                let mut model_set: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                for (idx, item) in window_rows.into_iter().enumerate() {
+                    let (est, is_fallback) = estimator.estimate_compact_with_fallback(&item.record);
+                    if anomaly == Some("unpriced") && est.eval.lower.is_some() {
+                        continue;
+                    }
+                    provider_set.insert(if item.record.provider.is_empty() {
+                        "unknown".to_owned()
+                    } else {
+                        item.record.provider.clone()
+                    });
+                    model_set.insert(if item.record.model.is_empty() {
+                        "unknown".to_owned()
+                    } else {
+                        item.record.model.clone()
+                    });
+                    let cost = est.eval.lower.filter(|v| v.is_finite());
+                    scored.push((cost, idx, item, est, is_fallback));
                 }
-                _ => None,
-            };
-            let output_f = rec.output.filter(|n| n.is_finite());
-            let dur = rec
-                .duration_ms
-                .filter(|n| n.is_finite() && *n >= 1.0 && *n <= 3_600_000.0 && n.fract() == 0.0);
-            let ft = rec
-                .first_token_ms
-                .filter(|n| n.is_finite() && *n >= 1.0 && dur.is_some_and(|d| *n <= d) && n.fract() == 0.0);
-            let (decode_tps, e2e_tps) = compute_request_tps(output_f, dur, ft, rec.usage_conflict);
-            let session_title = item
-                .session_title
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| json!(s))
-                .unwrap_or(Value::Null);
-            let session_project = item
-                .session_cwd
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .and_then(|cwd| Path::new(cwd).file_name().and_then(|n| n.to_str()))
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| json!(s))
-                .unwrap_or(Value::Null);
-            let str_or_null = |s: &str| {
-                if s.is_empty() {
-                    Value::Null
-                } else {
-                    json!(s)
+                let asc = sort_dir == "asc";
+                let cmp_opt_f64 = |a: Option<f64>, b: Option<f64>, tie_a: usize, tie_b: usize| {
+                    match (a, b) {
+                        (Some(x), Some(y)) => {
+                            let ord = if asc { x.total_cmp(&y) } else { y.total_cmp(&x) };
+                            ord.then_with(|| tie_a.cmp(&tie_b))
+                        }
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => tie_a.cmp(&tie_b),
+                    }
+                };
+                match sort_by {
+                    "cost" => scored.sort_by(|a, b| cmp_opt_f64(a.0, b.0, a.1, b.1)),
+                    "duration" => scored.sort_by(|a, b| {
+                        cmp_opt_f64(a.2.record.duration_ms, b.2.record.duration_ms, a.1, b.1)
+                    }),
+                    "ttft" => scored.sort_by(|a, b| {
+                        cmp_opt_f64(
+                            a.2.record.first_token_ms,
+                            b.2.record.first_token_ms,
+                            a.1,
+                            b.1,
+                        )
+                    }),
+                    "tokens" => scored.sort_by(|a, b| {
+                        cmp_opt_f64(
+                            Some(a.2.record.total_tokens),
+                            Some(b.2.record.total_tokens),
+                            a.1,
+                            b.1,
+                        )
+                    }),
+                    "cacheHit" => {
+                        let ratio = |rec: &CompactRecord| -> Option<f64> {
+                            let cr = rec.cache_read?;
+                            let den = rec.input_uncached.unwrap_or(0.0)
+                                + cr
+                                + rec.cache_write.unwrap_or(0.0);
+                            (den > 0.0).then_some(cr / den)
+                        };
+                        scored.sort_by(|a, b| {
+                            cmp_opt_f64(ratio(&a.2.record), ratio(&b.2.record), a.1, b.1)
+                        });
+                    }
+                    _ if asc => scored.reverse(),
+                    _ => {}
                 }
+                let total = scored.len();
+                let total_pages = total.div_ceil(page_size).max(1);
+                let safe_page = page.min(total_pages);
+                let start = (safe_page - 1) * page_size;
+                let mut rows = Vec::with_capacity(page_size);
+                for (_, _, item, est, is_fallback) in scored.into_iter().skip(start).take(page_size) {
+                    rows.push(Self::serialize_request_log_row(&item, &est, is_fallback));
+                }
+                self.db.shrink_memory();
+                (
+                    total,
+                    total_pages,
+                    safe_page,
+                    provider_set.len(),
+                    model_set.len(),
+                    agent_counts,
+                    rows,
+                )
+            } else {
+                let facet_key = format!(
+                    "{sequence}\0{timezone}\0{today}\0{}\0{}\0{}\0{}\0{}\0{}",
+                    day_filter.as_deref().unwrap_or(""),
+                    min_day.as_deref().unwrap_or(""),
+                    agent_filter.as_deref().unwrap_or(""),
+                    model_filter.as_deref().unwrap_or(""),
+                    search.as_deref().unwrap_or(""),
+                    anomaly.unwrap_or("")
+                );
+                let cached_facets = self
+                    .request_log_facet_cache
+                    .as_ref()
+                    .filter(|(k, _)| k == &facet_key)
+                    .map(|(_, f)| f);
+                let opts = crate::ledger_db::RequestLogQueryOpts {
+                    sort_by,
+                    sort_dir,
+                    anomaly,
+                };
+                let sql_res = self.db.query_request_logs_ext(
+                    &timezone,
+                    &today,
+                    day_filter.as_deref(),
+                    min_day.as_deref(),
+                    agent_filter.as_deref(),
+                    model_filter.as_deref(),
+                    search.as_deref(),
+                    opts,
+                    cached_facets,
+                    page,
+                    page_size,
+                )?;
+                let missed_facets = cached_facets.is_none();
+                if missed_facets {
+                    self.request_log_facet_cache = Some((
+                        facet_key,
+                        crate::ledger_db::RequestLogFacetSummary {
+                            total: sql_res.total,
+                            providers: sql_res.providers,
+                            models: sql_res.models,
+                            agent_counts: sql_res.agent_counts.clone(),
+                        },
+                    ));
+                    self.db.shrink_memory();
+                }
+                let total = sql_res.total;
+                let total_pages = total.div_ceil(page_size).max(1);
+                let safe_page = page.min(total_pages);
+                let mut estimator = self.current_pricing();
+                let mut rows: Vec<Value> = Vec::with_capacity(sql_res.rows.len());
+                for item in &sql_res.rows {
+                    let (est, is_fallback) = estimator.estimate_compact_with_fallback(&item.record);
+                    rows.push(Self::serialize_request_log_row(item, &est, is_fallback));
+                }
+                (
+                    total,
+                    total_pages,
+                    safe_page,
+                    sql_res.providers,
+                    sql_res.models,
+                    sql_res.agent_counts,
+                    rows,
+                )
             };
-            rows.push(json!({
-                "id": str_or_null(&rec.id),
-                "timestamp": str_or_null(&rec.timestamp),
-                "agent": str_or_null(&rec.agent),
-                "provider": str_or_null(&rec.provider),
-                "model": str_or_null(&rec.model),
-                "entry": str_or_null(&rec.entry),
-                "sessionKey": rec.session_key.as_deref().map(|s| json!(s)).unwrap_or(Value::Null),
-                "sessionTitle": session_title,
-                "project": session_project,
-                "inputUncached": input_uncached,
-                "output": output,
-                "reasoning": reasoning,
-                "cacheRead": cache_read,
-                "cacheWrite": cache_write,
-                "totalTokens": total_tokens,
-                "cacheHitPct": cache_hit_pct,
-                "costLower": est.eval.lower,
-                "costUpper": est.eval.upper,
-                "firstTokenMs": ft.map(|v| v.round() as i64),
-                "durationMs": dur.map(|v| v.round() as i64),
-                "decodeTps": decode_tps,
-                "e2eTps": e2e_tps,
-            }));
-        }
 
-        let agent_facets: Vec<Value> = sql_res
-            .agent_counts
+        let agent_facets: Vec<Value> = agent_counts
             .into_iter()
             .map(|(id, count)| json!({"id": id, "count": count}))
             .collect();
@@ -768,11 +887,120 @@ impl Store {
             "page": safe_page,
             "pageSize": page_size,
             "totalPages": total_pages,
-            "providers": sql_res.providers,
-            "models": sql_res.models,
+            "providers": providers_count,
+            "models": models_count,
             "agents": agent_facets,
             "rows": rows,
         }))
+    }
+
+    fn serialize_request_log_row(
+        item: &crate::ledger_db::RequestLogQueryRow,
+        est: &crate::usage_projection::FullEstimate,
+        is_fallback: bool,
+    ) -> Value {
+        let rec = &item.record;
+        let input_uncached = rec.input_uncached.map(|v| v as i64);
+        let output = rec.output.map(|v| v as i64);
+        let reasoning = rec.reasoning.map(|v| v as i64);
+        let cache_read = rec.cache_read.map(|v| v as i64);
+        let cache_write = rec.cache_write.map(|v| v as i64);
+        let total_tokens = rec.total_tokens as i64;
+        let cacheable =
+            input_uncached.unwrap_or(0) + cache_read.unwrap_or(0) + cache_write.unwrap_or(0);
+        let cache_hit_pct = match cache_read {
+            Some(cr) if cacheable > 0 => {
+                Some(((cr as f64 / cacheable as f64) * 1000.0).round() / 10.0)
+            }
+            _ => None,
+        };
+        let output_f = rec.output.filter(|n| n.is_finite());
+        let dur = rec
+            .duration_ms
+            .filter(|n| n.is_finite() && *n >= 1.0 && *n <= 3_600_000.0 && n.fract() == 0.0);
+        let ft = rec
+            .first_token_ms
+            .filter(|n| n.is_finite() && *n >= 1.0 && dur.is_some_and(|d| *n <= d) && n.fract() == 0.0);
+        let (decode_tps, e2e_tps) = compute_request_tps(output_f, dur, ft, rec.usage_conflict);
+        let session_title = item
+            .session_title
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| json!(s))
+            .unwrap_or(Value::Null);
+        let session_cwd = item
+            .session_cwd
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| json!(s))
+            .unwrap_or(Value::Null);
+        let session_project = item
+            .session_cwd
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .and_then(|cwd| Path::new(cwd).file_name().and_then(|n| n.to_str()))
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| json!(s))
+            .unwrap_or(Value::Null);
+        let str_or_null = |s: &str| {
+            if s.is_empty() {
+                Value::Null
+            } else {
+                json!(s)
+            }
+        };
+        let cost_parts = if est.eval.lower.is_some() {
+            json!({
+                "inputUncached": est.parts[0],
+                "output": est.parts[1],
+                "cacheRead": est.parts[2],
+                "cacheWrite": est.parts[3],
+            })
+        } else {
+            Value::Null
+        };
+        let cost_savings = if est.eval.lower.is_some() && est.savings.is_finite() {
+            json!(est.savings)
+        } else {
+            Value::Null
+        };
+        json!({
+            "id": str_or_null(&rec.id),
+            "timestamp": str_or_null(&rec.timestamp),
+            "agent": str_or_null(&rec.agent),
+            "provider": str_or_null(&rec.provider),
+            "model": str_or_null(&rec.model),
+            "entry": str_or_null(&rec.entry),
+            "sessionKey": rec.session_key.as_deref().map(|s| json!(s)).unwrap_or(Value::Null),
+            "sessionTitle": session_title,
+            "cwd": session_cwd,
+            "project": session_project,
+            "quality": str_or_null(&rec.quality),
+            "measurementQuality": rec.measurement_quality.as_deref().map(|s| json!(s)).unwrap_or(Value::Null),
+            "accountingKind": rec.accounting_kind.as_deref().map(|s| json!(s)).unwrap_or(Value::Null),
+            "usageConflict": rec.usage_conflict,
+            "serviceTier": rec.service_tier.as_deref().map(|s| json!(s)).unwrap_or(Value::Null),
+            "inputUncached": input_uncached,
+            "output": output,
+            "reasoning": reasoning,
+            "cacheRead": cache_read,
+            "cacheWrite": cache_write,
+            "cacheWrite1h": rec.cache_write_1h,
+            "requestInputTokens": rec.request_input_tokens.map(|v| v as i64),
+            "totalTokens": total_tokens,
+            "cacheHitPct": cache_hit_pct,
+            "costLower": est.eval.lower,
+            "costUpper": est.eval.upper,
+            "costParts": cost_parts,
+            "costSavings": cost_savings,
+            "pricingReason": str_or_null(&est.eval.reason),
+            "pricingLowerBound": est.lower_bound,
+            "pricingFallback": is_fallback,
+            "firstTokenMs": ft.map(|v| v.round() as i64),
+            "durationMs": dur.map(|v| v.round() as i64),
+            "decodeTps": decode_tps,
+            "e2eTps": e2e_tps,
+        })
     }
 
     pub fn diagnostics(&self) -> Value {
@@ -1280,7 +1508,7 @@ impl Store {
         )))
     }
 
-    pub fn snapshot(&mut self) -> Result<Value, String> {
+    pub fn snapshot_arc(&mut self) -> Result<Arc<Value>, String> {
         let now = now_ms();
         let timezone = crate::time::normalize_timezone_name(
             iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_string()),
@@ -1294,7 +1522,7 @@ impl Store {
                 *seq == sequence && tz == &timezone && day == &today && pk == &price_key
             }) {
                 let _ = self.metrics.count("snapshotHit");
-                return Ok(cache.clone());
+                return Ok(Arc::clone(cache));
             }
         }
 
@@ -1306,10 +1534,11 @@ impl Store {
             // Keep `recovered` and `sources` synced with the live Store instance.
             self.sync_live_snapshot_fields(&mut persisted);
             let _ = self.metrics.count("snapshotHit");
+            let arc = Arc::new(persisted);
             self.projection_basis = Some((sequence, timezone, today, price_key));
-            self.snapshot_cache = Some(persisted.clone());
+            self.snapshot_cache = Some(Arc::clone(&arc));
             self.selected_snapshot_cache = None;
-            return Ok(persisted);
+            return Ok(arc);
         }
 
         let reason = match &self.projection_basis {
@@ -1338,11 +1567,18 @@ impl Store {
         let snapshot = build_res?;
         self.db
             .put_cached_snapshot(sequence, &timezone, &today, &price_key, &snapshot);
+        self.db.shrink_memory();
+        let arc = Arc::new(snapshot);
         self.projection_basis = Some((sequence, timezone, today, price_key));
-        self.snapshot_cache = Some(snapshot.clone());
+        self.snapshot_cache = Some(Arc::clone(&arc));
         self.selected_snapshot_cache = None;
         self.workbench_cache = None;
-        Ok(snapshot)
+        Ok(arc)
+    }
+
+    pub fn snapshot(&mut self) -> Result<Value, String> {
+        let arc = self.snapshot_arc()?;
+        Ok((*arc).clone())
     }
 
     pub fn snapshot_with_fingerprint_arc(&mut self) -> Result<(Arc<Value>, [u8; 32]), String> {
@@ -1359,7 +1595,7 @@ impl Store {
                 return Ok((Arc::clone(selected), *digest));
             }
         }
-        let raw = self.snapshot()?;
+        let raw = self.snapshot_arc()?;
         let selected = Arc::new(crate::local_snapshot::select_snapshot(
             &raw,
             Some(&self.catalog()),
@@ -1446,7 +1682,7 @@ impl Store {
         let prior_snapshot = if self.projection_basis.as_ref().is_some_and(|(s, tz, d, pk)| {
             *s == prev_seq && tz == &timezone && d == &today && pk == &price_key
         }) {
-            self.snapshot_cache.take()
+            self.snapshot_cache.take().map(Arc::unwrap_or_clone)
         } else {
             None
         }
@@ -1489,11 +1725,14 @@ impl Store {
                 if let Some(snap) = updated {
                     self.db
                         .put_cached_snapshot(new_seq, &timezone, &today, &price_key, &snap);
+                    let arc = Arc::new(snap);
                     self.projection_basis = Some((new_seq, timezone, today, price_key));
-                    self.snapshot_cache = Some(snap.clone());
+                    self.snapshot_cache = Some(Arc::clone(&arc));
                     self.selected_snapshot_cache = None;
                     self.workbench_cache = None;
-                    return Ok(snap);
+                    self.attribution_cache = None;
+                    self.request_log_facet_cache = None;
+                    return Ok((*arc).clone());
                 }
             }
         } else if can_incremental && new_seq == prev_seq {
@@ -1502,17 +1741,16 @@ impl Store {
             if let Some(mut prev) = prior_snapshot {
                 self.sync_live_snapshot_fields(&mut prev);
                 prev["generatedAt"] = json!(iso_from_ms(now_ms()));
+                let arc = Arc::new(prev);
                 self.projection_basis = Some((new_seq, timezone, today, price_key));
-                self.snapshot_cache = Some(prev.clone());
+                self.snapshot_cache = Some(Arc::clone(&arc));
                 self.selected_snapshot_cache = None;
                 self.workbench_cache = None;
-                return Ok(prev);
+                return Ok((*arc).clone());
             }
         }
 
-        self.snapshot_cache = None;
-        self.selected_snapshot_cache = None;
-        self.workbench_cache = None;
+        self.invalidate_snapshot_caches();
         self.snapshot()
     }
 
@@ -1669,8 +1907,14 @@ impl Store {
         };
 
         // Pre-compute per-agent incoming adjusted results & check if copilot CLI needs backup.
+        let pruned_agents = delta.map(|d| &d.pruned_agents);
         let mut agent_results: Vec<(String, crate::sources::AgentResult, Vec<String>)> = Vec::new();
         for agent in sources() {
+            if pruned_agents.is_some_and(|set| set.contains(&agent))
+                && self.state["statuses"].get(&agent).is_some()
+            {
+                continue;
+            }
             let mut result = scan.get(&agent).cloned().unwrap_or_default();
             let mut copilot_remove_ids = Vec::new();
             if agent == "copilot" && !result.records.is_empty() {
@@ -2416,11 +2660,15 @@ impl Store {
                         .and_then(Value::as_str)
                         == Some("m1-projection/2");
                 let real_sample_verified = validation_verified && parser_ok;
+                let has_read_error = result
+                    .errors
+                    .iter()
+                    .any(|code| crate::collection_diagnostic::is_source_read_error(code));
                 let status = if !result.detected {
                     "not-detected"
-                } else if !result.errors.is_empty() && observed_records == 0 {
+                } else if has_read_error && observed_records == 0 {
                     "error"
-                } else if result.partial || has_non_measured {
+                } else if result.partial || has_non_measured || !result.errors.is_empty() {
                     "partial"
                 } else if real_sample_verified {
                     "verified"
@@ -3993,5 +4241,129 @@ mod request_speed_tests {
         assert_eq!(by_id("fractional")["e2eTps"], json!(null));
         assert_eq!(by_id("normal")["decodeTps"], json!(200.0));
         assert_eq!(by_id("normal")["e2eTps"], json!(100.0));
+        assert_eq!(by_id("normal")["quality"], json!("measured"));
+        assert_eq!(by_id("normal")["usageConflict"], json!(false));
+        assert!(by_id("normal").get("costParts").is_some());
+        assert!(by_id("normal").get("pricingReason").is_some());
+    }
+
+    #[test]
+    fn pruned_dirty_agent_ingest_preserves_statuses_and_data_notices_do_not_flag_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store =
+            Store::new(dir.path().to_str().expect("utf8 path"), &json!({})).expect("store");
+
+        let mut initial_scan = crate::sources::Scan::new();
+        initial_scan.insert(
+            "codex".to_owned(),
+            crate::sources::AgentResult {
+                records: vec![json!({
+                    "id": "rec-codex-1",
+                    "timestamp": "2026-12-28T10:00:00Z",
+                    "agent": "codex",
+                    "provider": "openai",
+                    "model": "gpt-5",
+                    "entry": "cli",
+                    "totalTokens": 1200,
+                    "inputUncached": 1000,
+                    "output": 200,
+                    "quality": "measured"
+                })],
+                sessions: vec![],
+                detected: true,
+                file_count: 3,
+                skipped: 0,
+                partial: false,
+                errors: vec![],
+                duration_ms: 4.0,
+            },
+        );
+        initial_scan.insert(
+            "qoder".to_owned(),
+            crate::sources::AgentResult {
+                records: vec![],
+                sessions: vec![],
+                detected: true,
+                file_count: 52,
+                skipped: 0,
+                partial: true,
+                errors: vec!["USAGE_UNREPORTED".to_owned()],
+                duration_ms: 8.0,
+            },
+        );
+        initial_scan.insert(
+            "claude".to_owned(),
+            crate::sources::AgentResult {
+                records: vec![],
+                sessions: vec![],
+                detected: true,
+                file_count: 1,
+                skipped: 0,
+                partial: true,
+                errors: vec!["SOURCE_UNREADABLE".to_owned()],
+                duration_ms: 2.0,
+            },
+        );
+        store
+            .ingest_collection_with_delta(Some(&initial_scan), None, &json!({}), None)
+            .expect("initial ingest");
+
+        // Data-only notice (`USAGE_UNREPORTED`) with 0 records must be `partial`, NOT `error`;
+        // genuine read error (`SOURCE_UNREADABLE`) with 0 records must remain `error`.
+        assert_eq!(store.state["statuses"]["qoder"]["status"], json!("partial"));
+        assert_eq!(store.state["statuses"]["qoder"]["fileCount"], json!(52));
+        assert_eq!(store.state["statuses"]["claude"]["status"], json!("error"));
+        assert_ne!(store.state["statuses"]["codex"]["status"], json!("not-detected"));
+        assert_eq!(store.state["statuses"]["codex"]["fileCount"], json!(3));
+
+        // Now simulate a dirty-agent watcher refresh where ONLY `antigravity` ran and
+        // all other agents were pruned into `delta.pruned_agents`.
+        let mut dirty_scan = crate::sources::Scan::new();
+        dirty_scan.insert(
+            "antigravity".to_owned(),
+            crate::sources::AgentResult {
+                records: vec![json!({
+                    "id": "rec-ag-1",
+                    "timestamp": "2026-12-28T10:05:00Z",
+                    "agent": "antigravity",
+                    "provider": "google",
+                    "model": "gemini-4-neon-xhigh",
+                    "entry": "desktop",
+                    "totalTokens": 2500,
+                    "inputUncached": 2000,
+                    "output": 500,
+                    "quality": "measured"
+                })],
+                sessions: vec![],
+                detected: true,
+                file_count: 10,
+                skipped: 0,
+                partial: false,
+                errors: vec![],
+                duration_ms: 3.0,
+            },
+        );
+        let mut delta = crate::sources::ScanDeltaInfo::default();
+        for ag in crate::policy::sources() {
+            if ag != "antigravity" {
+                delta.pruned_agents.insert(ag);
+            }
+        }
+        store
+            .ingest_collection_with_delta(Some(&dirty_scan), Some(&delta), &json!({}), None)
+            .expect("dirty ingest");
+
+        // Untouched pruned agents MUST retain their previous detected statuses and fileCounts.
+        assert_eq!(store.state["statuses"]["codex"]["fileCount"], json!(3));
+        assert_ne!(store.state["statuses"]["codex"]["status"], json!("not-detected"));
+        assert_eq!(store.state["statuses"]["qoder"]["status"], json!("partial"));
+        assert_eq!(store.state["statuses"]["qoder"]["fileCount"], json!(52));
+        assert_eq!(store.state["statuses"]["claude"]["status"], json!("error"));
+        assert_eq!(store.state["statuses"]["antigravity"]["fileCount"], json!(10));
+
+        // Read-only health check must flag only `claude` (real read error), never `qoder`.
+        let health = crate::ledger_db::LedgerDb::query_sources_health_readonly(dir.path());
+        assert_eq!(health["errorCount"], json!(1));
+        assert_eq!(health["errors"][0]["agent"], json!("claude"));
     }
 }

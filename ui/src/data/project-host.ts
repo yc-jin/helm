@@ -744,7 +744,13 @@ export interface ProjectBridge {
   governanceCustomRuleDelete?(projectId: string, ruleId: string, worktreeId?: string | null): Promise<{ ok: true; removed: boolean; state: ProjectGovernanceState } | { ok: false; error: string }>;
   governanceAgentReportResolve?(projectId: string, reportId: string, resolved: boolean, worktreeId?: string | null): Promise<{ ok: true; report: import("./governance-host").AgentCheckReport | null; state: ProjectGovernanceState } | { ok: false; error: string }>;
   governanceTraceFiles?(projectId: string, paths: string[], worktreeId?: string | null): Promise<GovernanceTraceFilesReply | { ok: false; error: string }>;
-  meshSnapshot?(projectId?: string | null, focusProjectId?: string | null): Promise<MeshSnapshot | { ok: false; error: string }>;
+  recapSummary?(days?: number): Promise<{
+    ok: true;
+    days: number;
+    totalCommits: number;
+    activeProjects: { id: string; name: string; branch: string | null; commits: number; recent: { hash: string; at: string; subject: string }[] }[];
+  } | { ok: false; error: string }>;
+  meshSnapshot?(projectId?: string | null, focusProjectId?: string | null, includeStatic?: boolean): Promise<MeshSnapshot | { ok: false; error: string }>;
   meshConnectMcp?(agent: string, connect: boolean, projectId?: string | null): Promise<{ ok: true; configPath: string; agents: AgentMcpStatus[] } | { ok: false; error: string }>;
   meshConnectHooks?(agent: string, projectId: string, connect: boolean): Promise<{ ok: true; connected: boolean; agents: AgentMcpStatus[] } | { ok: false; error: string }>;
   meshPickMcpConfig?(agent: string, projectId?: string | null): Promise<{ ok: true; configPath: string; agents: AgentMcpStatus[] } | { ok: false; error?: string; canceled?: boolean }>;
@@ -818,6 +824,7 @@ declare global {
   interface Window {
     projectBridge?: ProjectBridge;
     __helmPendingOpenBoard?: boolean;
+    __helmPendingRecapRange?: "today" | "7" | null;
   }
 }
 

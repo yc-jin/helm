@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconArrowRight, IconDatabase, IconFolder, IconGitBranch, IconTrash } from "@tabler/icons-react";
+import { IconArrowRight, IconDatabase, IconFolder, IconGitBranch, IconGitFork, IconTrash } from "@tabler/icons-react";
 import {
   AgentAvatarStack,
   AgentMark,
@@ -30,7 +30,6 @@ import {
   matchWorktreeSessions,
   normalizePathKey,
   projectErrorMessage,
-  statusPillClass,
   useSessionsHost,
   type GitCommitDetail,
   type GitFileDiff,
@@ -43,7 +42,6 @@ import {
   type ProjectOverview,
   type SessionRow,
 } from "@ui/data";
-import { formatWorktreeGatePill } from "./governance-copy";
 import {
   buildGitCommitHandoff,
   buildGitConflictsHandoff,
@@ -56,7 +54,7 @@ import {
 import { AgentHandoffButton, AgentHandoffIconButton } from "./agent-handoff-ui";
 import type { TimelineSheetTarget } from "./timeline-sheet";
 
-export type GitSubView = "graph" | "changes" | "worktrees";
+export type GitSubView = "graph" | "changes";
 
 interface MatrixWorktreeCell {
   wt: GitWorktreeInfo;
@@ -108,6 +106,7 @@ export function GitTab({
   onScanStorage,
   onOpenStorage,
   onWorktreeRemoved,
+  openWorktreeSignal = 0,
   active = true,
 }: {
   project: ProjectEntry;
@@ -136,6 +135,7 @@ export function GitTab({
   onScanStorage?: () => void;
   onOpenStorage?: (wtId: string | null) => void;
   onWorktreeRemoved?: () => void;
+  openWorktreeSignal?: number;
   active?: boolean;
 }) {
   const bridge = getProjectBridge();
@@ -149,11 +149,12 @@ export function GitTab({
   const [commitFileDiff, setCommitFileDiff] = useState<GitFileDiff | null>(null);
   const [commitSessionsOpen, setCommitSessionsOpen] = useState(false);
 
-  const [changesPaneMode, setChangesPaneMode] = useState<"changes" | "stash">("changes");
+  const [changesPaneMode, setChangesPaneMode] = useState<"changes" | "conflicts" | "stash">("changes");
   const [selectedFile, setSelectedFile] = useState<{ path: string; staged: boolean } | null>(null);
   const [fileDiff, setFileDiff] = useState<GitFileDiff | null>(null);
   const [fileDiffLoading, setFileDiffLoading] = useState(false);
 
+  const [worktreeSheetOpen, setWorktreeSheetOpen] = useState(false);
   const [wtFilterMode, setWtFilterMode] = useState<"all" | "dirty" | "conflict">("all");
   const [wtQuery, setWtQuery] = useState("");
   const [selectedPairKey, setSelectedPairKey] = useState<string>("all");
@@ -186,9 +187,14 @@ export function GitTab({
   }, [selectedHash, project.id]);
 
   useEffect(() => {
-    if (!active || (subView !== "graph" && subView !== "worktrees")) return;
+    if (!openWorktreeSignal) return;
+    setWorktreeSheetOpen(true);
+  }, [openWorktreeSignal]);
+
+  useEffect(() => {
+    if (!active || (subView !== "graph" && changesPaneMode !== "conflicts" && !worktreeSheetOpen)) return;
     void sessionsHost.ensure("all");
-  }, [active, subView, sessionsHost]);
+  }, [active, subView, changesPaneMode, worktreeSheetOpen, sessionsHost]);
 
   const loadedCommitRef = useRef<{ git: typeof git; key: string } | null>(null);
   const loadedDiffRef = useRef<{ git: typeof git; key: string } | null>(null);
@@ -545,10 +551,10 @@ export function GitTab({
     return conflictMatrix.fileRows.filter(r => r.pairKeys.has(selectedPairKey));
   }, [conflictMatrix.fileRows, selectedPairKey]);
 
-  const jumpToWorktreeFileDiff = (wtId: string, filePath: string) => {
+  const jumpToWorktreeFileDiff = (wtId: string, filePath: string, stayInConflicts = false) => {
     onWorktreeChange(wtId);
     setSelectedFile({ path: filePath, staged: false });
-    setChangesPaneMode("changes");
+    if (!stayInConflicts) setChangesPaneMode("changes");
     onSubViewChange("changes");
     void onReloadGit({ wtId });
   };
@@ -595,6 +601,10 @@ export function GitTab({
   const conflictCount = git.conflicts.length;
   const totalOverlapAlerts = conflictCount + scopeOverlaps.length;
   const activeSeat = activeWorktree ? seatByWorktreeId.get(activeWorktree.id) ?? null : null;
+  const hasWorktreeAlert =
+    totalOverlapAlerts > 0 ||
+    git.worktrees.some(w => w.unmergedFiles.length > 0) ||
+    Boolean(governance?.liveViolations?.length);
 
   return (
     <div className="pj-subpage" data-project-git={project.id}>
@@ -606,37 +616,52 @@ export function GitTab({
           aria-label="Git 功能视图"
           items={[
             { value: "graph", label: "提交图谱", count: git.commits.length },
-            { value: "changes", label: "工作区改动", count: totalDirty },
             {
-              value: "worktrees",
-              label: "工作树与冲突",
-              count: totalOverlapAlerts > 0 ? `${totalOverlapAlerts} 冲突` : git.worktrees.length,
+              value: "changes",
+              label: "工作区改动",
+              count: totalOverlapAlerts > 0 ? `${totalDirty} · ${totalOverlapAlerts} 冲突` : totalDirty,
               countTone: totalOverlapAlerts > 0 ? "danger" : undefined,
             },
           ]}
         />
-        {onOpenTimeline ? (
-          <button
-            type="button"
-            className="pj-inline-link pj-inline-link-muted"
-            data-git-open-timeline
-            onClick={() =>
-              onOpenTimeline({
-                projectId: project.id,
-                projectName: project.name,
-                title: activeSeat?.taskTitle || activeWorktree?.branch || project.name,
-                worktreeId: activeWorktree?.id ?? null,
-                branch: activeWorktree?.branch ?? branchFilter ?? null,
-                prNumber: activeSeat?.prNumber ?? null,
-                prUrl: activeSeat?.prUrl ?? null,
-                primaryAgent: activeSeat?.primaryAgent ?? null,
-              })
-            }
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="compact"
+            leadingIcon={IconGitFork}
+            data-git-open-worktrees
+            onClick={() => setWorktreeSheetOpen(true)}
           >
-            <span>{"动态与费用"}</span>
-            <IconArrowRight size={12} aria-hidden="true" />
-          </button>
-        ) : null}
+            <span className="inline-flex items-center gap-1.5 tabular-nums">
+              {hasWorktreeAlert ? (
+                <span className="pj-status-dot" data-tone="error" aria-hidden="true" />
+              ) : null}
+              <span>{`工作树 ${git.worktrees.length}`}</span>
+            </span>
+          </Button>
+          {onOpenTimeline ? (
+            <button
+              type="button"
+              className="pj-inline-link pj-inline-link-muted"
+              data-git-open-timeline
+              onClick={() =>
+                onOpenTimeline({
+                  projectId: project.id,
+                  projectName: project.name,
+                  title: activeSeat?.taskTitle || activeWorktree?.branch || project.name,
+                  worktreeId: activeWorktree?.id ?? null,
+                  branch: activeWorktree?.branch ?? branchFilter ?? null,
+                  prNumber: activeSeat?.prNumber ?? null,
+                  prUrl: activeSeat?.prUrl ?? null,
+                  primaryAgent: activeSeat?.primaryAgent ?? null,
+                })
+              }
+            >
+              <span>{"动态与费用"}</span>
+              <IconArrowRight size={12} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
       </div>
       {subView === "graph" ? (
         <SplitPane
@@ -686,6 +711,50 @@ export function GitTab({
                   </Button>
                 </div>
               </div>
+              {git.worktrees.length > 1 ? (
+                <div className="pj-wt-strip" data-git-graph-worktrees>
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                    {git.worktrees.map(wt => {
+                      const wtConflict =
+                        wt.unmergedFiles.length > 0 ||
+                        git.conflicts.some(c => c.worktreeIds.includes(wt.id) && c.severity === "error");
+                      const isActive = activeWorktree?.id === wt.id;
+                      const dotTone = wtConflict ? "error" : wt.dirtyFiles.length > 0 ? "warn" : "ok";
+                      return (
+                        <button
+                          key={wt.id}
+                          type="button"
+                          className="pj-wt-chip"
+                          data-active={isActive || undefined}
+                          title={`${wt.branch || wt.name} · ${wt.path}`}
+                          onClick={() => {
+                            onWorktreeChange(wt.id);
+                            onBranchFilterChange(wt.branch);
+                            void onReloadGit({ wtId: wt.id, br: wt.branch });
+                          }}
+                        >
+                          <span className="pj-status-dot" data-tone={dotTone} aria-hidden="true" />
+                          <span className="max-w-32 truncate font-mono">{wt.branch || wt.name}</span>
+                          {wt.isMain ? <span className="text-muted-foreground">{"主"}</span> : null}
+                          {wt.unmergedFiles.length > 0 ? (
+                            <span className="text-destructive tabular-nums">{`${wt.unmergedFiles.length} 冲突`}</span>
+                          ) : wt.dirtyFiles.length > 0 ? (
+                            <span className="text-muted-foreground tabular-nums">{`${wt.dirtyFiles.length} 改`}</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    className="pj-inline-link pj-inline-link-muted shrink-0"
+                    onClick={() => setWorktreeSheetOpen(true)}
+                  >
+                    <span>{"管理"}</span>
+                    <IconArrowRight size={12} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
               <div className="min-h-0 flex-1 overflow-hidden">
                 <GitGraph
                   commits={git.commits}
@@ -917,11 +986,17 @@ export function GitTab({
                 <Segmented
                   size="compact"
                   value={changesPaneMode}
-                  onChange={setChangesPaneMode}
-                  aria-label="变更与暂存视图"
+                  onChange={next => setChangesPaneMode(next as "changes" | "conflicts" | "stash")}
+                  aria-label="变更、冲突与暂存视图"
                   items={[
-                    { value: "changes", label: `改动 (${totalDirty})` },
-                    { value: "stash", label: `Stash (${git.stashes.length})` },
+                    { value: "changes", label: "改动", count: totalDirty },
+                    {
+                      value: "conflicts",
+                      label: "冲突",
+                      count: totalOverlapAlerts,
+                      countTone: totalOverlapAlerts > 0 ? "danger" : undefined,
+                    },
+                    { value: "stash", label: "Stash", count: git.stashes.length },
                   ]}
                 />
                 {changesPaneMode === "changes" && totalDirty > 0 ? (
@@ -931,35 +1006,87 @@ export function GitTab({
                     handoffTag="git-changes-all"
                     getPack={() => buildGitWorkingChangesHandoff(handoffCtx, git.changes, fileDiff)}
                   />
+                ) : changesPaneMode === "conflicts" && (visibleMatrixRows.length > 0 || conflictMatrix.anomalies.length > 0) ? (
+                  <AgentHandoffIconButton
+                    label="复制跨工作树冲突报告给 Agent"
+                    mode="preview"
+                    handoffTag="git-conflicts-all"
+                    getPack={() =>
+                      buildGitConflictsHandoff(handoffCtx, {
+                        rows: toConflictRows(visibleMatrixRows),
+                        anomalies: conflictMatrix.anomalies,
+                      })
+                    }
+                  />
                 ) : null}
               </div>
               <div className="pj-pane-scroll p-2">
                 {changesPaneMode === "changes" && governance?.liveViolations?.length ? (
-                  <div className="pj-narrow-violation-card mb-2" data-git-changes-violation>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-caption font-semibold text-foreground">
-                        {`改动越界提醒 (${governance.liveViolations.length})`}
+                  <div className="pj-narrow-violation-strip mb-2.5" data-git-changes-violation>
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-1.5 text-caption font-medium text-foreground">
+                        <span className="pj-status-dot shrink-0" data-tone="error" aria-hidden="true" />
+                        <span className="truncate">{`路径护栏越界 · ${governance.liveViolations.length}`}</span>
                       </span>
-                      <span className="pj-pill pj-pill-error shrink-0">{"已拦截"}</span>
+                      <span className="shrink-0 text-micro text-destructive">{"已拦截"}</span>
                     </div>
-                    <p className="truncate font-mono text-micro text-muted-foreground" title={governance.liveViolations.map(v => v.path).join("、")}>
-                      {governance.liveViolations.slice(0, 3).map(v => v.path).join("、")}
-                    </p>
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                    <div className="flex flex-wrap items-center gap-1 pl-3">
+                      {governance.liveViolations.slice(0, 3).map(v => {
+                        const matched = git.changes.find(c => c.path === v.path);
+                        return matched ? (
+                          <button
+                            key={v.path}
+                            type="button"
+                            className="pj-narrow-violation-path"
+                            title={`查看 ${v.path} 改动 Diff`}
+                            onClick={() => setSelectedFile({ path: matched.path, staged: matched.staged && !matched.unstaged })}
+                          >
+                            {v.path}
+                          </button>
+                        ) : (
+                          <code key={v.path} className="pj-narrow-violation-path">{v.path}</code>
+                        );
+                      })}
+                      {governance.liveViolations.length > 3 ? (
+                        <span className="text-micro text-muted-foreground tabular-nums">{`+${governance.liveViolations.length - 3}`}</span>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 pl-2 pt-0.5">
                       <AgentHandoffButton
                         variant="ghost"
-                        label="复制越界报告"
+                        label="复制报告"
                         copiedLabel="已复制"
                         handoffTag="git-changes-violations"
                         getPack={() => buildGovernanceViolationHandoff(handoffCtx)}
                       />
-                      {onOpenGovernance ? (
-                        <Button variant="secondary" size="compact" onClick={onOpenGovernance}>
+                      {onOpenBoard ? (
+                        <Button variant="ghost" size="compact" trailingIcon={IconArrowRight} onClick={onOpenBoard}>
+                          {"护栏规则"}
+                        </Button>
+                      ) : onOpenGovernance ? (
+                        <Button variant="ghost" size="compact" trailingIcon={IconArrowRight} onClick={onOpenGovernance}>
                           {"处理越界"}
                         </Button>
                       ) : null}
                     </div>
                   </div>
+                ) : null}
+                {changesPaneMode === "changes" && totalOverlapAlerts > 0 ? (
+                  <button
+                    type="button"
+                    className="pj-narrow-conflict-hint mb-2"
+                    data-git-changes-conflict-hint
+                    onClick={() => setChangesPaneMode("conflicts")}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="pj-status-dot shrink-0" data-tone="error" aria-hidden="true" />
+                      <span className="truncate">{`检测到 ${totalOverlapAlerts} 项跨工作树冲突`}</span>
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
+                      <span>{"查看"}</span>
+                      <IconArrowRight size={12} aria-hidden="true" />
+                    </span>
+                  </button>
                 ) : null}
                 {changesPaneMode === "changes" ? (
                   groupedChangeTrees.length ? (
@@ -991,6 +1118,170 @@ export function GitTab({
                   ) : (
                     <EmptyState message="当前工作树暂无未提交改动。" />
                   )
+                ) : changesPaneMode === "conflicts" ? (
+                  <div className="flex min-w-0 flex-col gap-2.5" data-git-conflicts-pane>
+                    <div className="flex flex-wrap items-center gap-1.5 px-1 text-micro text-muted-foreground tabular-nums" aria-label="冲突检测汇总指标">
+                      <span>{`重叠文件 ${conflictMatrix.fileRows.length}`}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={conflictMatrix.directCount > 0 ? "font-medium text-destructive" : ""}>
+                        {`工作区 ${conflictMatrix.directCount}`}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className={conflictMatrix.branchCount > 0 ? "font-medium pj-tone-warn" : ""}>
+                        {`分支 ${conflictMatrix.branchCount}`}
+                      </span>
+                    </div>
+
+                    {conflictMatrix.pairs.length > 1 ? (
+                      <div className="overflow-x-auto" data-matrix-pairs>
+                        <Segmented
+                          size="compact"
+                          value={selectedPairKey}
+                          onChange={setSelectedPairKey}
+                          aria-label="按工作树组合筛选冲突文件"
+                          items={[
+                            { value: "all", label: "全部", count: conflictMatrix.fileRows.length },
+                            ...conflictMatrix.pairs.map(pair => ({
+                              value: pair.key,
+                              label: pair.label,
+                              count: pair.fileCount,
+                              countTone: (pair.severity === "error" ? "danger" : "warn") as "danger" | "warn",
+                            })),
+                          ]}
+                        />
+                      </div>
+                    ) : null}
+
+                    {scopeOverlaps.length > 0 ? (
+                      <div className="flex flex-col gap-1.5" data-scope-overlap-section>
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-micro font-semibold text-muted-foreground">
+                            {`目录范围重叠 (${scopeOverlaps.length})`}
+                          </span>
+                          <AgentHandoffButton
+                            variant="ghost"
+                            label="复制"
+                            copiedLabel="已复制"
+                            handoffTag="git-scope-overlaps"
+                            getPack={() => buildScopeOverlapHandoff(handoffCtx, scopeOverlaps)}
+                          />
+                        </div>
+                        {scopeOverlaps.map((ov, idx) => (
+                          <div key={ov.worktreeIds.join("-") + idx} className="pj-conflict-compact-row" data-scope-overlap-row>
+                            <div className="flex min-w-0 items-center justify-between gap-1.5">
+                              <span className="flex min-w-0 items-center gap-1.5 text-caption font-medium text-foreground">
+                                <span className="pj-seat-dot shrink-0" data-tone="warn" aria-hidden="true" />
+                                <span className="truncate font-mono">{ov.branches.join(" ↔ ")}</span>
+                              </span>
+                              <span className="shrink-0 text-micro pj-tone-warn">{"重叠"}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1 pt-1">
+                              {ov.overlappingPatterns.map(pat => (
+                                <code key={pat} className="pj-pill pj-pill-neutral font-mono">{pat}</code>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {visibleMatrixRows.length || conflictMatrix.anomalies.length ? (
+                      <div className="flex flex-col gap-1.5">
+                        {visibleMatrixRows.map(row => {
+                          const isSelected = selectedFile?.path === row.file;
+                          return (
+                            <div
+                              key={row.file}
+                              className="pj-conflict-compact-row"
+                              data-active={isSelected || undefined}
+                              data-worktree-conflict={row.primaryKind}
+                            >
+                              <div className="flex min-w-0 items-center justify-between gap-1.5">
+                                <button
+                                  type="button"
+                                  className="flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent p-0 text-left cursor-pointer"
+                                  onClick={() => {
+                                    const targetWtId = row.cells[0]?.wt.id ?? activeWorktree?.id ?? null;
+                                    if (targetWtId) jumpToWorktreeFileDiff(targetWtId, row.file, true);
+                                  }}
+                                >
+                                  <FileMark path={row.file} size={14} />
+                                  <span className="min-w-0 flex-1 truncate font-mono text-caption font-medium text-foreground" title={row.file}>
+                                    {row.file}
+                                  </span>
+                                </button>
+                                <span className={"shrink-0 text-micro " + (row.severity === "error" ? "text-destructive" : "pj-tone-warn")}>
+                                  {row.primaryKind === "unmerged"
+                                    ? "合并冲突"
+                                    : row.severity === "error"
+                                      ? "工作区重叠"
+                                      : "分支交叉"}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1 pt-1">
+                                {row.cells.map(cell => (
+                                  <button
+                                    key={cell.wt.id}
+                                    type="button"
+                                    className="pj-wt-chip"
+                                    onClick={() => jumpToWorktreeFileDiff(cell.wt.id, row.file, true)}
+                                    title={`切至 ${cell.wt.name} 查看 ${row.file} Diff`}
+                                  >
+                                    <span
+                                      className="pj-status-dot"
+                                      data-tone={cell.isUnmerged || cell.isDirty ? "error" : "warn"}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="max-w-24 truncate font-mono">{cell.wt.branch || cell.wt.name}</span>
+                                    <span className="text-muted-foreground">
+                                      {cell.isUnmerged ? "未合并" : cell.isDirty ? "未提交" : "已提交"}
+                                    </span>
+                                  </button>
+                                ))}
+                                <AgentHandoffIconButton
+                                  label={`复制「${row.file}」冲突报告给 Agent`}
+                                  handoffTag="git-conflict-file"
+                                  getPack={() =>
+                                    buildGitConflictsHandoff(handoffCtx, {
+                                      rows: toConflictRows([row]),
+                                      targetFile: row.file,
+                                    })
+                                  }
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {conflictMatrix.anomalies.map((anomaly, idx) => (
+                          <div
+                            key={"anomaly-" + idx}
+                            className="pj-conflict-compact-row"
+                            data-worktree-conflict={anomaly.kind}
+                          >
+                            <div className="flex min-w-0 items-center justify-between gap-1.5">
+                              <span className="flex min-w-0 flex-1 items-center gap-1.5 text-caption text-foreground">
+                                <span className="pj-status-dot shrink-0" data-tone={anomaly.severity === "error" ? "error" : "warn"} aria-hidden="true" />
+                                <Marquee text={anomaly.summary} className="min-w-0 flex-1" />
+                              </span>
+                              <span className={"shrink-0 text-micro " + (anomaly.severity === "error" ? "text-destructive" : "pj-tone-warn")}>
+                                {anomaly.kind === "detached" ? "游离修改" : "目录异常"}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : scopeOverlaps.length === 0 ? (
+                      <div className="flex flex-col items-start gap-2.5 px-1.5 py-4" data-git-conflicts-empty>
+                        <p className="text-caption leading-relaxed text-muted-foreground">
+                          {"各工作树文件互不重叠，暂无冲突。"}
+                        </p>
+                        <Button variant="ghost" size="compact" leadingIcon={IconGitFork} onClick={() => setWorktreeSheetOpen(true)}>
+                          {`管理工作树 (${git.worktrees.length})`}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
                 ) : git.stashes.length ? (
                   <div className="flex min-w-0 flex-col gap-1.5">
                     {git.stashes.map(st => (
@@ -1056,549 +1347,353 @@ export function GitTab({
         />
       ) : null}
 
-      {subView === "worktrees" ? (
-        <SplitPane
-          direction="horizontal"
-          initialSize={0.48}
-          minFirst={300}
-          minSecond={320}
-          storageKey="qd.projects.wt.v1"
-          ariaLabel="调整并行工作树与冲突检测宽度"
-          first={
-            <div className="pj-pane">
-              <div className="pj-subbar">
-                <Segmented
+      <Sheet
+        open={worktreeSheetOpen}
+        onOpenChange={setWorktreeSheetOpen}
+        placement="right"
+        floating
+        dismissDrag
+        scrollable
+        size="lg"
+        title={`工作树管理 (${git.worktrees.length})`}
+        subtitle={activeWorktree ? `当前活动：${activeWorktree.branch || activeWorktree.name}` : undefined}
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            {onScanStorage ? (
+              <Button
+                variant="ghost"
+                size="compact"
+                leadingIcon={IconDatabase}
+                loading={Boolean(storageScanning)}
+                onClick={onScanStorage}
+              >
+                {"扫描产物占用"}
+              </Button>
+            ) : <span />}
+            <div className="flex items-center gap-2">
+              {totalOverlapAlerts > 0 ? (
+                <Button
+                  variant="secondary"
                   size="compact"
-                  value={wtFilterMode}
-                  onChange={setWtFilterMode}
-                  aria-label="筛选工作树状态"
-                  items={[
-                    { value: "all", label: `全部 (${git.worktrees.length})` },
-                    { value: "dirty", label: "有改动" },
-                    { value: "conflict", label: "有冲突" },
-                  ]}
-                />
-                <div className="flex min-w-56 flex-1 items-center justify-end gap-1.5">
-                  <div className="min-w-0 flex-1">
-                    <SearchField
-                      value={wtQuery}
-                      onChange={setWtQuery}
-                      placeholder="筛选分支…"
-                      variant="filled"
-                      aria-label="搜索工作树"
-                    />
-                  </div>
-                  {onScanStorage ? (
+                  onClick={() => {
+                    setWorktreeSheetOpen(false);
+                    setChangesPaneMode("conflicts");
+                    onSubViewChange("changes");
+                  }}
+                >
+                  {`查看 ${totalOverlapAlerts} 项冲突`}
+                </Button>
+              ) : null}
+              <Button variant="ghost" size="compact" onClick={() => setWorktreeSheetOpen(false)}>
+                {"关闭"}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-3" data-git-worktrees-sheet>
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented
+              size="compact"
+              value={wtFilterMode}
+              onChange={setWtFilterMode}
+              aria-label="筛选工作树状态"
+              items={[
+                { value: "all", label: "全部", count: git.worktrees.length },
+                { value: "dirty", label: "有改动" },
+                { value: "conflict", label: "有冲突" },
+              ]}
+            />
+            <div className="min-w-40 flex-1">
+              <SearchField
+                value={wtQuery}
+                onChange={setWtQuery}
+                placeholder="筛选分支或路径…"
+                variant="filled"
+                aria-label="搜索工作树"
+              />
+            </div>
+          </div>
+
+          {removedWtHint ? (
+            <Banner
+              tone="info"
+              title={`已移除并行工作树「${removedWtHint.name}」`}
+              action={
+                <div className="flex items-center gap-1">
+                  {onOpenStorage ? (
                     <Button
-                      variant="ghost"
+                      variant="secondary"
                       size="compact"
                       leadingIcon={IconDatabase}
-                      loading={Boolean(storageScanning)}
-                      onClick={onScanStorage}
+                      onClick={() => {
+                        setRemovedWtHint(null);
+                        setWorktreeSheetOpen(false);
+                        onOpenStorage(null);
+                      }}
                     >
-                      {"产物占用"}
+                      {"去空间与产物核查"}
                     </Button>
                   ) : null}
+                  <Button variant="ghost" size="compact" onClick={() => setRemovedWtHint(null)}>
+                    {"关闭"}
+                  </Button>
                 </div>
-              </div>
-              <div className="pj-pane-scroll p-2.5">
-                {removedWtHint ? (
-                  <div className="mb-2">
-                    <Banner
-                      tone="info"
-                      title={`已移除并行工作树「${removedWtHint.name}」`}
-                      action={
-                        <div className="flex items-center gap-1">
-                          {onOpenStorage ? (
-                            <Button
-                              variant="secondary"
-                              size="compact"
-                              leadingIcon={IconDatabase}
-                              onClick={() => {
-                                setRemovedWtHint(null);
-                                onOpenStorage(null);
-                              }}
-                            >
-                              {"去空间与产物核查"}
-                            </Button>
-                          ) : null}
-                          <Button variant="ghost" size="compact" onClick={() => setRemovedWtHint(null)}>
-                            {"关闭"}
-                          </Button>
-                        </div>
-                      }
-                    >
-                      {removedWtHint.bytes > 0
-                        ? `移除前该工作树含约 ${formatBytes(removedWtHint.bytes)} 构建或依赖产物，可前往「空间与产物」检查清理。`
-                        : "可前往「空间与产物」确认是否有残留的构建产物。"}
-                    </Banner>
-                  </div>
-                ) : null}
-                {filteredWorktrees.length ? (
-                  <div className="pj-wt-list">
-                    {filteredWorktrees.map(wt => {
-                      const wtSessions = matchWorktreeSessions(wt.path, allSessions).slice(0, 3);
-                      const dirtyTotal = wt.dirtyFiles.length;
-                      const seat = seatByWorktreeId.get(wt.id) ?? null;
-                      const contract = contractByWorktreeId.get(wt.id) ?? null;
-                      const hasConflict =
-                        wt.unmergedFiles.length > 0 ||
-                        git.conflicts.some(c => c.worktreeIds.includes(wt.id) && c.severity === "error");
-                      const seatTone = seat
-                        ? seat.status === "needs_you"
-                          ? "err"
-                          : seat.status === "in_review"
-                            ? "warn"
-                            : seat.status === "ready" || seat.status === "merged_cleanup"
-                              ? "ok"
-                              : "work"
-                        : hasConflict
-                          ? "err"
-                          : dirtyTotal > 0
-                            ? "warn"
-                            : "ok";
-                      const shortPath = wt.path.replace(/\\/g, "/");
-                      const uniqueSessionAgents = [...new Set(wtSessions.map(s => s.agent))];
+              }
+            >
+              {removedWtHint.bytes > 0
+                ? `移除前该工作树含约 ${formatBytes(removedWtHint.bytes)} 构建或依赖产物，可前往「空间与产物」检查清理。`
+                : "可前往「空间与产物」确认是否有残留的构建产物。"}
+            </Banner>
+          ) : null}
 
-                      return (
-                        <div
-                          key={wt.id}
-                          className="pj-wt-row"
-                          data-active={activeWorktree?.id === wt.id || undefined}
-                          data-worktree-card={wt.id}
-                          onClick={event => {
-                            if ((event.target as Element).closest("button, a, [role='menuitem']")) return;
-                            if (activeWorktree?.id !== wt.id) {
-                              onWorktreeChange(wt.id);
-                              void onReloadGit({ wtId: wt.id });
-                            }
+          {filteredWorktrees.length ? (
+            <div className="pj-wt-list">
+              {filteredWorktrees.map(wt => {
+                const wtSessions = matchWorktreeSessions(wt.path, allSessions).slice(0, 3);
+                const dirtyTotal = wt.dirtyFiles.length;
+                const seat = seatByWorktreeId.get(wt.id) ?? null;
+                const contract = contractByWorktreeId.get(wt.id) ?? null;
+                const hasConflict =
+                  wt.unmergedFiles.length > 0 ||
+                  git.conflicts.some(c => c.worktreeIds.includes(wt.id) && c.severity === "error");
+                const seatTone = seat
+                  ? seat.status === "needs_you"
+                    ? "err"
+                    : seat.status === "in_review"
+                      ? "warn"
+                      : seat.status === "ready" || seat.status === "merged_cleanup"
+                        ? "ok"
+                        : "work"
+                  : hasConflict
+                    ? "err"
+                    : dirtyTotal > 0
+                      ? "warn"
+                      : "ok";
+                const shortPath = wt.path.replace(/\\/g, "/");
+                const uniqueSessionAgents = [...new Set(wtSessions.map(s => s.agent))];
+
+                return (
+                  <div
+                    key={wt.id}
+                    className="pj-wt-row"
+                    data-active={activeWorktree?.id === wt.id || undefined}
+                    data-worktree-card={wt.id}
+                    onClick={event => {
+                      if ((event.target as Element).closest("button, a, [role='menuitem']")) return;
+                      if (activeWorktree?.id !== wt.id) {
+                        onWorktreeChange(wt.id);
+                        void onReloadGit({ wtId: wt.id });
+                      }
+                    }}
+                  >
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span className="pj-seat-dot" data-tone={seatTone} aria-hidden="true" />
+                        <Marquee
+                          text={seat?.taskTitle || contract?.title || wt.branch || wt.name}
+                          className="min-w-0 flex-1 text-caption font-semibold text-foreground"
+                        />
+                        {wt.isMain ? (
+                          <span className="pj-pill pj-pill-neutral shrink-0">{"主"}</span>
+                        ) : null}
+                        {seat?.prNumber ? (
+                          <span className="pj-pill pj-pill-neutral shrink-0 tabular-nums">{`#${seat.prNumber}`}</span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {governance && wt.id === governance.worktreeId && governance.liveViolations.length > 0 ? (
+                          onOpenBoard ? (
+                            <button
+                              type="button"
+                              className="pj-pill pj-pill-error shrink-0 cursor-pointer tabular-nums"
+                              onClick={() => {
+                                setWorktreeSheetOpen(false);
+                                onOpenBoard();
+                              }}
+                              title="前往互联看板查看路径护栏"
+                            >
+                              {`越界 ${governance.liveViolations.length}`}
+                            </button>
+                          ) : (
+                            <span className="pj-pill pj-pill-error shrink-0 tabular-nums">
+                              {`越界 ${governance.liveViolations.length}`}
+                            </span>
+                          )
+                        ) : null}
+
+                        {wt.unmergedFiles.length ? (
+                          <span className="pj-pill pj-pill-error shrink-0 tabular-nums">{`${wt.unmergedFiles.length} 冲突`}</span>
+                        ) : dirtyTotal ? (
+                          <span className="pj-pill pj-pill-warn shrink-0 tabular-nums">{`${dirtyTotal} 改`}</span>
+                        ) : seat?.cleanupReady ? (
+                          <span className="pj-pill pj-pill-ok shrink-0">{"可清理"}</span>
+                        ) : (
+                          <span className="shrink-0 text-micro text-muted-foreground">{"干净"}</span>
+                        )}
+
+                        {seat && seat.estimatedCostUsd > 0 ? (
+                          <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
+                            {`$${seat.estimatedCostUsd.toFixed(2)}`}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="flex min-w-0 items-center gap-2 pl-4 text-micro text-muted-foreground">
+                      <span className="inline-flex max-w-36 min-w-0 shrink-0 items-center gap-1 font-mono text-foreground">
+                        <IconGitBranch size={11} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="truncate">{wt.detached ? "detached" : wt.branch || "unknown"}</span>
+                      </span>
+                      <code className="shrink-0 font-mono tabular-nums">{wt.head ? wt.head.slice(0, 7) : "HEAD"}</code>
+                      {wt.ahead || wt.behind ? (
+                        <span className="shrink-0 font-mono tabular-nums">{`↑${wt.ahead} ↓${wt.behind}`}</span>
+                      ) : null}
+                      <span className="min-w-0 flex-1 truncate font-mono" title={wt.path}>
+                        {shortPath}
+                      </span>
+                      {storageByWorktreeId && typeof storageByWorktreeId[wt.id] === "number" ? (
+                        <button
+                          type="button"
+                          data-worktree-storage-pill={wt.id}
+                          className="pj-pill pj-pill-neutral shrink-0 cursor-pointer tabular-nums"
+                          onClick={() => {
+                            setWorktreeSheetOpen(false);
+                            onOpenStorage?.(wt.id);
+                          }}
+                          title="查看并清理该工作树的构建产物"
+                        >
+                          <IconDatabase size={11} className="shrink-0" aria-hidden="true" />
+                          <span>{formatBytes(storageByWorktreeId[wt.id])}</span>
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {contract?.allowedPaths.length ? (
+                      <div className="flex flex-wrap items-center gap-1 pl-4" data-worktree-scope-chips={wt.id}>
+                        {contract.allowedPaths.slice(0, 3).map(pattern => (
+                          <span key={pattern} className="pj-pill pj-pill-neutral font-mono">
+                            {pattern}
+                          </span>
+                        ))}
+                        {contract.allowedPaths.length > 3 ? (
+                          <span className="text-micro text-muted-foreground tabular-nums">{`+${contract.allowedPaths.length - 3}`}</span>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <div className="flex min-w-0 items-center justify-between gap-2 pl-4 pt-0.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <button
+                          type="button"
+                          className="pj-inline-link"
+                          onClick={() => {
+                            setWorktreeSheetOpen(false);
+                            onWorktreeChange(wt.id);
+                            setChangesPaneMode("changes");
+                            onSubViewChange("changes");
+                            void onReloadGit({ wtId: wt.id });
                           }}
                         >
-                          {/* Row 1: Status + Title + concise state badges + cost */}
-                          <div className="flex min-w-0 items-center justify-between gap-2">
-                            <div className="flex min-w-0 flex-1 items-center gap-2">
-                              <span className="pj-seat-dot" data-tone={seatTone} aria-hidden="true" />
-                              <Marquee
-                                text={seat?.taskTitle || contract?.title || wt.branch || wt.name}
-                                className="min-w-0 flex-1 text-caption font-semibold text-foreground"
-                              />
-                              {wt.isMain ? (
-                                <span className="pj-pill pj-pill-neutral shrink-0">{"主"}</span>
-                              ) : null}
-                              {seat?.prNumber ? (
-                                <span className="pj-pill pj-pill-neutral shrink-0 tabular-nums">{`#${seat.prNumber}`}</span>
-                              ) : null}
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {governance && wt.id === governance.worktreeId && governance.liveViolations.length > 0 ? (
-                                onOpenBoard ? (
-                                  <button
-                                    type="button"
-                                    className="pj-pill pj-pill-error shrink-0 cursor-pointer tabular-nums"
-                                    onClick={onOpenBoard}
-                                    title="前往互联看板查看路径护栏"
-                                  >
-                                    {`越界 ${governance.liveViolations.length}`}
-                                  </button>
-                                ) : (
-                                  <span className="pj-pill pj-pill-error shrink-0 tabular-nums">
-                                    {`越界 ${governance.liveViolations.length}`}
-                                  </span>
-                                )
-                              ) : null}
-
-                              {wt.unmergedFiles.length ? (
-                                <span className="pj-pill pj-pill-error shrink-0 tabular-nums">{`${wt.unmergedFiles.length} 冲突`}</span>
-                              ) : dirtyTotal ? (
-                                <span className="pj-pill pj-pill-warn shrink-0 tabular-nums">{`${dirtyTotal} 改`}</span>
-                              ) : seat?.cleanupReady ? (
-                                <span className="pj-pill pj-pill-ok shrink-0">{"可清理"}</span>
-                              ) : (
-                                <span className="shrink-0 text-micro text-muted-foreground">{"干净"}</span>
-                              )}
-
-                              {seat && seat.estimatedCostUsd > 0 ? (
-                                <span className="shrink-0 text-micro text-muted-foreground tabular-nums">
-                                  {`$${seat.estimatedCostUsd.toFixed(2)}`}
-                                </span>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          {/* Row 2: Branch / SHA / Path / Scope */}
-                          <div className="flex min-w-0 items-center gap-2 pl-4 text-micro text-muted-foreground">
-                            <span className="inline-flex max-w-36 min-w-0 shrink-0 items-center gap-1 font-mono text-foreground">
-                              <IconGitBranch size={11} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                              <span className="truncate">{wt.detached ? "detached" : wt.branch || "unknown"}</span>
-                            </span>
-                            <code className="shrink-0 font-mono tabular-nums">{wt.head ? wt.head.slice(0, 7) : "HEAD"}</code>
-                            {wt.ahead || wt.behind ? (
-                              <span className="shrink-0 font-mono tabular-nums">{`↑${wt.ahead} ↓${wt.behind}`}</span>
-                            ) : null}
-                            <span className="min-w-0 flex-1 truncate font-mono" title={wt.path}>
-                              {shortPath}
-                            </span>
-                            {storageByWorktreeId && typeof storageByWorktreeId[wt.id] === "number" ? (
-                              <button
-                                type="button"
-                                data-worktree-storage-pill={wt.id}
-                                className="pj-pill pj-pill-neutral shrink-0 cursor-pointer tabular-nums"
-                                onClick={() => onOpenStorage?.(wt.id)}
-                                title="查看并清理该工作树的构建产物"
-                              >
-                                <IconDatabase size={11} className="shrink-0" aria-hidden="true" />
-                                <span>{formatBytes(storageByWorktreeId[wt.id])}</span>
-                              </button>
-                            ) : null}
-                          </div>
-
-                          {contract?.allowedPaths.length ? (
-                            <div className="flex flex-wrap items-center gap-1 pl-4" data-worktree-scope-chips={wt.id}>
-                              {contract.allowedPaths.slice(0, 3).map(pattern => (
-                                <span key={pattern} className="pj-pill pj-pill-neutral font-mono">
-                                  {pattern}
-                                </span>
-                              ))}
-                              {contract.allowedPaths.length > 3 ? (
-                                <span className="text-micro text-muted-foreground tabular-nums">{`+${contract.allowedPaths.length - 3}`}</span>
-                              ) : null}
-                            </div>
-                          ) : null}
-
-                          {/* Row 3: Quiet inline actions + compact session stack (zero clutter) */}
-                          <div className="flex min-w-0 items-center justify-between gap-2 pl-4 pt-0.5">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <button
-                                type="button"
-                                className="pj-inline-link"
-                                onClick={() => {
-                                  onWorktreeChange(wt.id);
-                                  onSubViewChange("changes");
-                                  void onReloadGit({ wtId: wt.id });
-                                }}
-                              >
-                                {"看变更"}
-                              </button>
-                              <button
-                                type="button"
-                                className="pj-inline-link pj-inline-link-muted"
-                                onClick={() => {
-                                  onWorktreeChange(wt.id);
-                                  onBranchFilterChange(wt.branch);
-                                  onSubViewChange("graph");
-                                  void onReloadGit({ wtId: wt.id, br: wt.branch });
-                                }}
-                              >
-                                {"提交树"}
-                              </button>
-                              {onOpenTimeline ? (
-                                <button
-                                  type="button"
-                                  className="pj-inline-link pj-inline-link-muted"
-                                  onClick={() =>
-                                    onOpenTimeline({
-                                      projectId: project.id,
-                                      projectName: project.name,
-                                      title: contract?.title || wt.branch || wt.name,
-                                      worktreeId: wt.id,
-                                      branch: wt.branch,
-                                      prNumber: seat?.prNumber ?? null,
-                                      prUrl: seat?.prUrl ?? null,
-                                      primaryAgent: seat?.primaryAgent ?? null,
-                                    })
-                                  }
-                                >
-                                  {"时间线"}
-                                </button>
-                              ) : null}
-                              {seat?.cleanupReady && !wt.isMain ? (
-                                <button
-                                  type="button"
-                                  className="pj-inline-link pj-st-ok"
-                                  data-worktree-cleanup-trigger={wt.id}
-                                  onClick={() => setConfirmRemoveWt(wt)}
-                                >
-                                  {"清理"}
-                                </button>
-                              ) : null}
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {wtSessions.length ? (
-                                <button
-                                  type="button"
-                                  className="pj-wt-session-btn"
-                                  onClick={() => openSessionInReader(wtSessions[0])}
-                                  title={`打开最近会话：${wtSessions[0].title || wtSessions[0].id || ""}`}
-                                >
-                                  <AgentAvatarStack
-                                    items={uniqueSessionAgents.map(ag => ({ id: ag, agent: ag, label: ag }))}
-                                    size={16}
-                                    max={3}
-                                  />
-                                  <span className="tabular-nums">{`${wtSessions.length} 会话`}</span>
-                                </button>
-                              ) : null}
-                              <OpenWithMenu
-                                iconOnly
-                                targetKind="dir"
-                                title={"打开方式：" + wt.name}
-                                onOpen={appId => openFileInApp(appId, null, { wtId: wt.id })}
-                              />
-                              <IconButton
-                                icon={IconFolder}
-                                label={"打开 " + wt.name + " 目录"}
-                                size="compact"
-                                onClick={() => onOpenFolder(wt.id)}
-                              />
-                              {!wt.isMain ? (
-                                <IconButton
-                                  icon={IconTrash}
-                                  label={"移除工作树 " + wt.name}
-                                  size="compact"
-                                  onClick={() => setConfirmRemoveWt(wt)}
-                                />
-                              ) : null}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <EmptyState message="没有匹配的工作树。" />
-                )}
-              </div>
-            </div>
-          }
-          second={
-            <div className="pj-pane">
-              <div className="pj-subbar">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="text-caption font-semibold text-foreground">{"冲突检测"}</span>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-micro text-muted-foreground tabular-nums">
-                    {conflictMatrix.fileRows.length
-                      ? `${conflictMatrix.fileRows.length} 个冲突文件`
-                      : git.conflicts.length
-                        ? `${git.conflicts.length} 项提醒`
-                        : "暂无冲突"}
-                  </span>
-                  {visibleMatrixRows.length > 0 || conflictMatrix.anomalies.length > 0 ? (
-                    <AgentHandoffButton
-                      variant="secondary"
-                      label="复制冲突报告"
-                      copiedLabel="已复制"
-                      withPreview
-                      previewIconOnly
-                      handoffTag="git-conflicts-all"
-                      getPack={() =>
-                        buildGitConflictsHandoff(handoffCtx, {
-                          rows: toConflictRows(visibleMatrixRows),
-                          anomalies: conflictMatrix.anomalies,
-                        })
-                      }
-                    />
-                  ) : null}
-                </div>
-              </div>
-
-              <div className="pj-matrix-inline-bar" aria-label="冲突检测汇总指标">
-                <span className="tabular-nums">{`同时改动 ${conflictMatrix.fileRows.length}`}</span>
-                <span aria-hidden="true">·</span>
-                <span className={"tabular-nums " + (conflictMatrix.directCount > 0 ? "font-medium text-destructive" : "")}>
-                  {`工作区重叠 ${conflictMatrix.directCount}`}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className={"tabular-nums " + (conflictMatrix.branchCount > 0 ? "font-medium pj-tone-warn" : "")}>
-                  {`分支交叉 ${conflictMatrix.branchCount}`}
-                </span>
-              </div>
-
-              {conflictMatrix.pairs.length > 1 ? (
-                <div className="px-3 pt-2 overflow-x-auto" data-matrix-pairs>
-                  <Segmented
-                    size="compact"
-                    value={selectedPairKey}
-                    onChange={setSelectedPairKey}
-                    aria-label="按工作树组合筛选冲突文件"
-                    items={[
-                      { value: "all", label: "全部冲突文件", count: conflictMatrix.fileRows.length },
-                      ...conflictMatrix.pairs.map(pair => ({
-                        value: pair.key,
-                        label: pair.label,
-                        count: pair.fileCount,
-                        countTone: (pair.severity === "error" ? "danger" : "warn") as "danger" | "warn",
-                      })),
-                    ]}
-                  />
-                </div>
-              ) : null}
-
-              <div className="pj-pane-scroll">
-                {scopeOverlaps.length > 0 ? (
-                  <div className="flex flex-col gap-2 px-3 pt-3" data-scope-overlap-section>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-caption font-semibold text-foreground">
-                        {`目录范围重叠 (${scopeOverlaps.length})`}
-                      </span>
-                      <AgentHandoffButton
-                        variant="ghost"
-                        label="复制重叠事实"
-                        copiedLabel="已复制"
-                        withPreview
-                        previewIconOnly
-                        handoffTag="git-scope-overlaps"
-                        getPack={() => buildScopeOverlapHandoff(handoffCtx, scopeOverlaps)}
-                      />
-                    </div>
-                    {scopeOverlaps.map((ov, idx) => (
-                      <div key={ov.worktreeIds.join("-") + idx} className="pj-overlap-card" data-scope-overlap-row>
-                        <div className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="flex min-w-0 items-center gap-2 text-caption font-medium text-foreground">
-                            <span className="pj-seat-dot" data-tone="warn" aria-hidden="true" />
-                            <span className="truncate font-mono">{ov.branches.join(" ↔ ")}</span>
-                          </span>
-                          <span className="pj-pill pj-pill-warn shrink-0">{"范围重叠"}</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {ov.overlappingPatterns.map(pat => (
-                            <code key={pat} className="pj-pill pj-pill-neutral font-mono">{pat}</code>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-
-                {visibleMatrixRows.length || conflictMatrix.anomalies.length ? (
-                  <div className="pj-matrix-list">
-                    {visibleMatrixRows.map(row => (
-                      <div
-                        key={row.file}
-                        className="pj-matrix-row"
-                        data-worktree-conflict={row.primaryKind}
-                      >
-                        <div className="pj-matrix-row-head">
+                          {"看变更"}
+                        </button>
+                        <button
+                          type="button"
+                          className="pj-inline-link pj-inline-link-muted"
+                          onClick={() => {
+                            setWorktreeSheetOpen(false);
+                            onWorktreeChange(wt.id);
+                            onBranchFilterChange(wt.branch);
+                            onSubViewChange("graph");
+                            void onReloadGit({ wtId: wt.id, br: wt.branch });
+                          }}
+                        >
+                          {"提交树"}
+                        </button>
+                        {onOpenTimeline ? (
                           <button
                             type="button"
-                            className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent p-0 text-left cursor-pointer"
+                            className="pj-inline-link pj-inline-link-muted"
                             onClick={() => {
-                              const targetWtId = row.cells[0]?.wt.id ?? activeWorktree?.id ?? null;
-                              if (targetWtId) jumpToWorktreeFileDiff(targetWtId, row.file);
+                              setWorktreeSheetOpen(false);
+                              onOpenTimeline({
+                                projectId: project.id,
+                                projectName: project.name,
+                                title: contract?.title || wt.branch || wt.name,
+                                worktreeId: wt.id,
+                                branch: wt.branch,
+                                prNumber: seat?.prNumber ?? null,
+                                prUrl: seat?.prUrl ?? null,
+                                primaryAgent: seat?.primaryAgent ?? null,
+                              });
                             }}
                           >
-                            <FileMark path={row.file} size={14} />
-                            <span className="min-w-0 flex-1 truncate font-mono text-caption font-semibold text-foreground" title={row.file}>
-                              {row.file}
-                            </span>
+                            {"时间线"}
                           </button>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span className={"pj-pill " + (row.severity === "error" ? "pj-pill-error" : "pj-pill-warn")}>
-                              {row.primaryKind === "unmerged"
-                                ? "合并冲突"
-                                : row.severity === "error"
-                                  ? "工作区重叠"
-                                  : "分支交叉"}
-                            </span>
-                            <Button
-                              variant="secondary"
-                              size="compact"
-                              onClick={() => {
-                                const targetWtId = row.cells[0]?.wt.id ?? activeWorktree?.id ?? null;
-                                if (targetWtId) jumpToWorktreeFileDiff(targetWtId, row.file);
-                              }}
-                            >
-                              {"对比 Diff"}
-                            </Button>
-                            <AgentHandoffIconButton
-                              label={`复制「${row.file}」冲突报告给 Agent`}
-                              handoffTag="git-conflict-file"
-                              getPack={() =>
-                                buildGitConflictsHandoff(handoffCtx, {
-                                  rows: toConflictRows([row]),
-                                  targetFile: row.file,
-                                })
-                              }
+                        ) : null}
+                        {seat?.cleanupReady && !wt.isMain ? (
+                          <button
+                            type="button"
+                            className="pj-inline-link pj-st-ok"
+                            data-worktree-cleanup-trigger={wt.id}
+                            onClick={() => setConfirmRemoveWt(wt)}
+                          >
+                            {"清理"}
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {wtSessions.length ? (
+                          <button
+                            type="button"
+                            className="pj-wt-session-btn"
+                            onClick={() => {
+                              setWorktreeSheetOpen(false);
+                              openSessionInReader(wtSessions[0]);
+                            }}
+                            title={`打开最近会话：${wtSessions[0].title || wtSessions[0].id || ""}`}
+                          >
+                            <AgentAvatarStack
+                              items={uniqueSessionAgents.map(ag => ({ id: ag, agent: ag, label: ag }))}
+                              size={16}
+                              max={3}
                             />
-                          </div>
-                        </div>
-
-                        <div className="pj-matrix-wt-grid" aria-label={row.file + " 涉及的并行工作树"}>
-                          {row.cells.map(cell => (
-                            <button
-                              key={cell.wt.id}
-                              type="button"
-                              className="pj-matrix-wt-cell"
-                              onClick={() => jumpToWorktreeFileDiff(cell.wt.id, row.file)}
-                              title={`在 ${cell.wt.name} (${cell.wt.branch ?? "detached"}) 中查看 ${row.file} 改动`}
-                            >
-                              <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                <span
-                                  className="pj-status-dot"
-                                  data-tone={cell.isUnmerged || cell.isDirty ? "error" : "warn"}
-                                  aria-hidden="true"
-                                />
-                                <span
-                                  className="min-w-0 flex-1 truncate text-micro font-medium text-foreground"
-                                  title={cell.wt.name + (cell.wt.branch ? ` · ${cell.wt.branch}` : "")}
-                                >
-                                  {cell.wt.name + (cell.wt.branch ? ` · ${cell.wt.branch}` : "")}
-                                </span>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1">
-                                {cell.agents.map(ag => (
-                                  <AgentMark key={ag} agent={ag} variant="icon" size={16} />
-                                ))}
-                                <span className="text-micro text-muted-foreground">
-                                  {cell.isUnmerged ? "未合并" : cell.isDirty ? "未提交" : "已提交"}
-                                </span>
-                              </div>
-                            </button>
-                          ))}
-                        </div>
+                            <span className="tabular-nums">{`${wtSessions.length} 会话`}</span>
+                          </button>
+                        ) : null}
+                        <OpenWithMenu
+                          iconOnly
+                          targetKind="dir"
+                          title={"打开方式：" + wt.name}
+                          onOpen={appId => openFileInApp(appId, null, { wtId: wt.id })}
+                        />
+                        <IconButton
+                          icon={IconFolder}
+                          label={"打开 " + wt.name + " 目录"}
+                          size="compact"
+                          onClick={() => onOpenFolder(wt.id)}
+                        />
+                        {!wt.isMain ? (
+                          <IconButton
+                            icon={IconTrash}
+                            label={"移除工作树 " + wt.name}
+                            size="compact"
+                            onClick={() => setConfirmRemoveWt(wt)}
+                          />
+                        ) : null}
                       </div>
-                    ))}
-
-                    {conflictMatrix.anomalies.map((anomaly, idx) => (
-                      <div
-                        key={"anomaly-" + idx}
-                        className="pj-matrix-row"
-                        data-worktree-conflict={anomaly.kind}
-                      >
-                        <div className="pj-matrix-row-head">
-                          <span className="flex min-w-0 flex-1 items-center gap-2 text-caption font-medium text-foreground">
-                            <span className="pj-status-dot" data-tone={anomaly.severity === "error" ? "error" : "warn"} aria-hidden="true" />
-                            <Marquee text={anomaly.summary} className="min-w-0 flex-1" />
-                          </span>
-                          <span className={"pj-pill shrink-0 " + (anomaly.severity === "error" ? "pj-pill-error" : "pj-pill-warn")}>
-                            {anomaly.kind === "detached" ? "游离修改" : "目录异常"}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                    </div>
                   </div>
-                ) : scopeOverlaps.length === 0 ? (
-                  <div className="flex flex-col items-start gap-2.5 p-5">
-                    <EmptyState
-                      message="各并行工作树文件互不重叠，暂无冲突。"
-                      action={
-                        onOpenBoard ? (
-                          <Button variant="ghost" size="compact" trailingIcon={IconArrowRight} onClick={onOpenBoard}>
-                            {"去互联看板查看 Agent 动态"}
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                  </div>
-                ) : null}
-              </div>
+                );
+              })}
             </div>
-          }
-        />
-      ) : null}
+          ) : (
+            <EmptyState message="没有匹配的工作树。" />
+          )}
+        </div>
+      </Sheet>
 
       <Sheet
         open={Boolean(confirmRemoveWt)}

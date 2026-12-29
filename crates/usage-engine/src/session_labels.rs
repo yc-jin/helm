@@ -11,6 +11,7 @@ const SCHEMA: &str = "SessionLabelsV1";
 const MAX_LABELS: usize = 10_000;
 const MAX_TURN: u32 = 100_000;
 const MAX_GROUP: usize = 40;
+const MAX_STARS: usize = 200;
 
 #[derive(Debug)]
 pub enum LabelError {
@@ -51,6 +52,20 @@ pub struct SessionLabel {
     pub turn: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stars: Option<Vec<u32>>,
+}
+
+fn stars(value: Option<&Value>) -> Option<Vec<u32>> {
+    let arr = value?.as_array()?;
+    let mut out: Vec<u32> = arr
+        .iter()
+        .filter_map(turn)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out.truncate(MAX_STARS);
+    (!out.is_empty()).then_some(out)
 }
 
 fn turn(value: &Value) -> Option<u32> {
@@ -77,11 +92,13 @@ fn entry(value: &Value) -> Option<Value> {
         pinned: value["pinned"].as_bool().filter(|pinned| *pinned),
         turn: turn(&value["turn"]),
         group: group(value.get("group")),
+        stars: stars(value.get("stars")),
     };
     if label.alias.is_none()
         && label.pinned.is_none()
         && label.turn.is_none()
         && label.group.is_none()
+        && label.stars.is_none()
     {
         return None;
     }
@@ -168,6 +185,12 @@ impl SessionLabels {
                 }
                 "pinned" => value.is_boolean(),
                 "turn" => value.is_null() || turn(value).is_some(),
+                "stars" => {
+                    value.is_null()
+                        || value.as_array().is_some_and(|arr| {
+                            arr.len() <= MAX_STARS && arr.iter().all(|v| turn(v).is_some())
+                        })
+                }
                 _ => false,
             };
             if !valid {

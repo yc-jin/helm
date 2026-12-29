@@ -11,8 +11,10 @@ import {
   forwardRef,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentPropsWithoutRef,
   type ComponentRef,
 } from "react";
@@ -27,12 +29,37 @@ import { useTouchPrimary } from "@/hooks/use-touch-primary";
 // the context lets the exported ScrollBar no-op in that branch.
 const ScrollAreaContext = createContext<boolean>(false);
 
-// Whether the scrollbar should currently be shown (hovering the area or
-// actively scrolling). Owned by ScrollArea rather than Radix's type="hover"
-// machinery: Radix only reveals on hover (never on scroll) and stacks
-// conditional Presence layers that fight
-// the CSS fade. Default true so a standalone ScrollBar stays visible.
-const ScrollbarVisibleContext = createContext<boolean>(true);
+// External visibility store so hover/scroll toggles update ONLY the lightweight
+// <ScrollBar> leaf without re-rendering ScrollArea's entire {children} subtree.
+interface VisibilityStore {
+  get: () => boolean;
+  subscribe: (fn: () => void) => () => void;
+  setHover: (next: boolean) => void;
+  setScroll: (next: boolean) => void;
+}
+function createVisibilityStore(initial: boolean): VisibilityStore {
+  let hovering = initial;
+  let scrolling = false;
+  let visible = initial;
+  const listeners = new Set<() => void>();
+  const sync = () => {
+    const next = hovering || scrolling;
+    if (next === visible) return;
+    visible = next;
+    for (const fn of listeners) fn();
+  };
+  return {
+    get: () => visible,
+    subscribe: fn => {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+    setHover: next => { hovering = next; sync(); },
+    setScroll: next => { scrolling = next; sync(); },
+  };
+}
+const DEFAULT_VISIBILITY_STORE = createVisibilityStore(true);
+const ScrollbarVisibleContext = createContext<VisibilityStore>(DEFAULT_VISIBILITY_STORE);
 
 // How long the scrollbar lingers after the last scroll event before fading.
 // Hover hide is
@@ -68,10 +95,9 @@ const ScrollArea = forwardRef<
     const props = omit(rest, ["scrollHideDelay"]);
     const isTouch = useTouchPrimary();
 
-    // Hover + scroll visibility, driving the scrollbar fade below. Scroll
-    // reveals linger SCROLL_LINGER_MS after the last scroll event.
-    const [hovering, setHovering] = useState(false);
-    const [scrolling, setScrolling] = useState(false);
+    // Hover + scroll visibility lives in an isolated ref store so scrolling
+    // triggers 0 React re-renders of {children}; only <ScrollBar> subscribes.
+    const visibilityStore = useMemo(() => createVisibilityStore(false), []);
     const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(
       () => () => {
@@ -80,9 +106,9 @@ const ScrollArea = forwardRef<
       []
     );
     const handleScroll = () => {
-      setScrolling(true);
+      visibilityStore.setScroll(true);
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-      scrollTimerRef.current = setTimeout(() => setScrolling(false), SCROLL_LINGER_MS);
+      scrollTimerRef.current = setTimeout(() => visibilityStore.setScroll(false), SCROLL_LINGER_MS);
     };
 
     return (
@@ -111,7 +137,7 @@ const ScrollArea = forwardRef<
             </div>
           </div>
         ) : (
-          <ScrollbarVisibleContext.Provider value={hovering || scrolling}>
+          <ScrollbarVisibleContext.Provider value={visibilityStore}>
             <ScrollAreaPrimitive.Root
               ref={ref}
               data-slot="scroll-area"
@@ -120,8 +146,8 @@ const ScrollArea = forwardRef<
               // Radix's hover Presence — which never reveals on scroll and
               // unmounts through layers that a CSS transition can't outlive.
               type="always"
-              onPointerEnter={() => setHovering(true)}
-              onPointerLeave={() => setHovering(false)}
+              onPointerEnter={() => visibilityStore.setHover(true)}
+              onPointerLeave={() => visibilityStore.setHover(false)}
               className={cn("relative overflow-hidden", className)}
               {...props}
             >
@@ -150,7 +176,8 @@ const ScrollBar = forwardRef<
   ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.ScrollAreaScrollbar>
 >(({ className, orientation = "vertical", ...props }, ref) => {
   const isTouch = useContext(ScrollAreaContext);
-  const visible = useContext(ScrollbarVisibleContext);
+  const visibilityStore = useContext(ScrollbarVisibleContext);
+  const visible = useSyncExternalStore(visibilityStore.subscribe, visibilityStore.get, visibilityStore.get);
   const shape = useShape();
   const [revealed, setRevealed] = useState(visible);
   if (visible && !revealed) setRevealed(true);

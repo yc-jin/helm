@@ -318,6 +318,18 @@ fn repair(
     Ok(json!({"done":done,"failed":failed,"state":session.state(&reader.usage_dir)}))
 }
 
+fn combined_history(usage_dir: &Path, backups: &Path) -> Vec<Value> {
+    let mut all = ConfigManager::history(backups);
+    all.extend(helm_agent_mesh::list_mesh_config_backups(usage_dir));
+    all.sort_by(|a, b| {
+        let ta = a.get("at").and_then(Value::as_str).unwrap_or("");
+        let tb = b.get("at").and_then(Value::as_str).unwrap_or("");
+        tb.cmp(ta)
+    });
+    all.truncate(60);
+    all
+}
+
 fn request(reader: &Reader, window: &WebviewWindow, action: &str, args: &[Value]) -> Reply {
     let host = &reader.inventory;
     if action == "state" {
@@ -342,7 +354,7 @@ fn request(reader: &Reader, window: &WebviewWindow, action: &str, args: &[Value]
     match (action, args) {
         ("instruction", [id]) => ConfigManager::read_instruction(session.item(id)?),
         ("locate", [request]) => locate(window, session.item(&request["id"])?, &request["action"]),
-        ("history", []) => Ok(json!({"records":ConfigManager::history(&backups)})),
+        ("history", []) => Ok(json!({"records": combined_history(&reader.usage_dir, &backups)})),
         _ => {
             let (_lease, mut manager) = reader.config.inventory_manager()?;
             match (action, args) {
@@ -353,10 +365,15 @@ fn request(reader: &Reader, window: &WebviewWindow, action: &str, args: &[Value]
                     let (root, result) =
                         manager.apply_item(id.as_str().ok_or("CONFIG_PREVIEW_STALE")?, &backups)?;
                     reader.config.invalidate(&root);
+                    super::agent_mesh_host::invalidate_mcp_status_cache();
                     Ok(result)
                 }
                 ("plan", []) => Ok(plan(&session, &mut manager)),
-                ("repair", [ids]) => repair(reader, &mut session, &mut manager, &backups, ids),
+                ("repair", [ids]) => {
+                    let out = repair(reader, &mut session, &mut manager, &backups, ids);
+                    super::agent_mesh_host::invalidate_mcp_status_cache();
+                    out
+                }
                 ("undoRepair", []) => {
                     let size = session.repaired.len();
                     let mut restored = 0;
@@ -366,16 +383,46 @@ fn request(reader: &Reader, window: &WebviewWindow, action: &str, args: &[Value]
                             restored += 1;
                         }
                     }
+                    super::agent_mesh_host::invalidate_mcp_status_cache();
                     Ok(
                         json!({"restored":restored,"left":size-restored,"state":session.state(&reader.usage_dir)}),
                     )
                 }
-                ("restore", [id]) => {
-                    let (root, mut result) = manager
-                        .restore_record(&backups, id.as_str().ok_or("CONFIG_UNDO_UNAVAILABLE")?)?;
-                    reader.config.invalidate(&root);
-                    result["records"] = json!(ConfigManager::history(&backups));
-                    Ok(result)
+                ("restore", [id]) | ("restore", [id, _]) => {
+                    let id_str = id.as_str().ok_or("CONFIG_UNDO_UNAVAILABLE")?;
+                    let force = args.get(1).and_then(Value::as_bool).unwrap_or(false);
+                    if id_str.starts_with("mesh-") {
+                        let mut result = helm_agent_mesh::restore_mesh_config_backup(
+                            &reader.usage_dir,
+                            id_str,
+                            force,
+                        )
+                        .map_err(|code| match code.as_str() {
+                            "CONFIG_CHANGED" => "CONFIG_CHANGED",
+                            "CONFIG_BACKUP_UNAVAILABLE" => "CONFIG_BACKUP_UNAVAILABLE",
+                            "MCP_CONFIG_WRITE_FAILED" => "MCP_CONFIG_WRITE_FAILED",
+                            "MCP_CUSTOM_PATH_FORBIDDEN_SENSITIVE" => {
+                                "MCP_CUSTOM_PATH_FORBIDDEN_SENSITIVE"
+                            }
+                            "MCP_CUSTOM_PATH_SYMLINK_OR_DIR" => "MCP_CUSTOM_PATH_SYMLINK_OR_DIR",
+                            _ => "CONFIG_UNDO_UNAVAILABLE",
+                        })?;
+                        if let Some(parent) = result["targetPath"]
+                            .as_str()
+                            .and_then(|s| Path::new(s).parent())
+                        {
+                            reader.config.invalidate(parent);
+                        }
+                        super::agent_mesh_host::invalidate_mcp_status_cache();
+                        result["records"] = json!(combined_history(&reader.usage_dir, &backups));
+                        Ok(result)
+                    } else {
+                        let (root, mut result) = manager.restore_record(&backups, id_str)?;
+                        reader.config.invalidate(&root);
+                        super::agent_mesh_host::invalidate_mcp_status_cache();
+                        result["records"] = json!(combined_history(&reader.usage_dir, &backups));
+                        Ok(result)
+                    }
                 }
                 _ => Err("INVENTORY_ACTION_REJECTED"),
             }

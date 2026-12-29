@@ -1,5 +1,5 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { IconDownload, IconRefresh, IconX } from "@tabler/icons-react";
+import { Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { IconDownload, IconFileAnalytics, IconRefresh, IconX } from "@tabler/icons-react";
 import { AgentMark, Button, IconButton, PageHeader, Segmented, SubTabs, playSurfaceReveal } from "@ui/kit";
 import { useViewActive } from "@ui/data";
 import { useCostHost } from "@ui/data/cost-host";
@@ -8,9 +8,18 @@ import { appShell, useShellSelector, type StatsTab } from "../../app-store";
 import { UsagePage } from "../usage";
 import { monthRange } from "./sync-model";
 import { openDayInCost, openDayInUsage, useStatsSync } from "./sync";
+import { RecapSheet } from "./recap-sheet";
 
 const CostPage = lazy(() => import("../cost").then(m => ({ default: m.CostPage })));
 const RequestLogsPane = lazy(() => import("./request-logs").then(m => ({ default: m.RequestLogsPane })));
+
+/** Freezes hidden Stats sub-tabs so background usage/quota ticks never cascade-rerender inactive panes. */
+const FrozenTabPane = memo(
+  function FrozenTabPane({ children }: { active: boolean; children: ReactNode }) {
+    return <>{children}</>;
+  },
+  (prev, next) => !next.active && prev.active === next.active,
+);
 
 const PERIODS = [
   { value: "all", label: "累计" },
@@ -29,6 +38,25 @@ export function StatsPage() {
   useStatsSync(usageHost, costHost);
 
   const [visitedTabs, setVisitedTabs] = useState<Partial<Record<StatsTab, boolean>>>(() => ({ [statsTab]: true }));
+  const [recapOpen, setRecapOpen] = useState(false);
+  const [recapRange, setRecapRange] = useState<"today" | "7">("today");
+  useEffect(() => {
+    const consumePending = (preferred?: "today" | "7" | null) => {
+      const pending = preferred ?? (typeof window !== "undefined" ? window.__helmPendingRecapRange : null);
+      if (typeof window !== "undefined") window.__helmPendingRecapRange = null;
+      if (pending === "today" || pending === "7") setRecapRange(pending);
+      if (pending) setRecapOpen(true);
+    };
+    const onOpenRecap = (event: Event) => {
+      const detail = (event as CustomEvent<{ range?: "today" | "7" }>).detail;
+      consumePending(detail?.range ?? "today");
+    };
+    window.addEventListener("open-recap-sheet", onOpenRecap);
+    if (typeof window !== "undefined" && window.__helmPendingRecapRange) {
+      consumePending();
+    }
+    return () => window.removeEventListener("open-recap-sheet", onOpenRecap);
+  }, []);
   if (!visitedTabs[statsTab]) {
     setVisitedTabs(prev => (prev[statsTab] ? prev : { ...prev, [statsTab]: true }));
   }
@@ -231,6 +259,19 @@ export function StatsPage() {
                 aria-label="统计时间范围"
               />
             </div>
+            <div data-stats-recap title="生成今日 / 近 7 天本地工作复盘卡">
+              <Button
+                variant="secondary"
+                size="compact"
+                leadingIcon={IconFileAnalytics}
+                onClick={() => {
+                  setRecapRange(uState.period === "7" ? "7" : "today");
+                  setRecapOpen(true);
+                }}
+              >
+                {"复盘"}
+              </Button>
+            </div>
             <div data-usage-refresh title={usageSnap.busy ? "正在采集…" : "刷新统计"}>
               <IconButton
                 icon={IconRefresh}
@@ -311,7 +352,7 @@ export function StatsPage() {
         hidden={statsTab !== "usage"}
         data-stats-pane="usage"
       >
-        {usageMounted ? <UsagePage embedded /> : null}
+        {usageMounted ? <FrozenTabPane active={active && statsTab === "usage"}><UsagePage embedded /></FrozenTabPane> : null}
       </div>
       <div
         ref={node => { paneRefs.current.cost = node; }}
@@ -319,7 +360,7 @@ export function StatsPage() {
         hidden={statsTab !== "cost"}
         data-stats-pane="cost"
       >
-        {costMounted ? <Suspense fallback={null}><CostPage embedded /></Suspense> : null}
+        {costMounted ? <FrozenTabPane active={active && statsTab === "cost"}><Suspense fallback={null}><CostPage embedded /></Suspense></FrozenTabPane> : null}
       </div>
       <div
         ref={node => { paneRefs.current.logs = node; }}
@@ -327,8 +368,9 @@ export function StatsPage() {
         hidden={statsTab !== "logs"}
         data-stats-pane="logs"
       >
-        {logsMounted ? <Suspense fallback={null}><RequestLogsPane active={active && statsTab === "logs"} /></Suspense> : null}
+        {logsMounted ? <FrozenTabPane active={active && statsTab === "logs"}><Suspense fallback={null}><RequestLogsPane active={active && statsTab === "logs"} /></Suspense></FrozenTabPane> : null}
       </div>
+      <RecapSheet open={recapOpen} onOpenChange={setRecapOpen} initialRange={recapRange} />
     </div>
   );
 }

@@ -63,11 +63,11 @@ pub use lessons::{
     record_lesson_hit, AddLessonInput, LessonCategory, LessonEntry, LessonScope,
 };
 pub use mcp_adapters::{
-    clear_agent_config_override, inspect_agent_mcp_statuses_with_env, remove_custom_agent_adapter,
-    resolve_cli_dispatch_with_env, set_agent_config_override, set_agent_hooks_with_env,
-    set_agent_mcp_connection_with_env, upsert_custom_agent_adapter, AdapterPathOverride,
-    AgentMcpStatus, ChannelKind, CliDispatchSpec, ConfigFormat, CustomAgentAdapter,
-    CustomMcpAdaptersFile, McpHealth, ResolveEnv,
+    clear_agent_config_override, inspect_agent_mcp_statuses_with_env, list_mesh_config_backups,
+    remove_custom_agent_adapter, resolve_cli_dispatch_with_env, restore_mesh_config_backup,
+    set_agent_config_override, set_agent_hooks_with_env, set_agent_mcp_connection_with_env,
+    upsert_custom_agent_adapter, AdapterPathOverride, AgentMcpStatus, ChannelKind, CliDispatchSpec,
+    ConfigFormat, CustomAgentAdapter, CustomMcpAdaptersFile, McpHealth, ResolveEnv,
 };
 pub use models::{
     now_iso, DomAuditMetrics, FindingStatus, FixReceiptItem, MeshActivityEvent, PlaybookEntry,

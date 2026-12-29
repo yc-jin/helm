@@ -11,7 +11,6 @@ use helm_governance::{
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tauri::{Emitter, Manager, WebviewWindow};
-use tauri_plugin_notification::NotificationExt;
 
 fn ok_or_err<F>(f: F) -> Value
 where
@@ -70,6 +69,7 @@ pub(super) async fn governance_run(
 ) -> Value {
     let app_for_notice = main_window_app(&window).ok();
     let app_for_events = app_for_notice.clone();
+    let notice_project_id = project_id.clone();
     let result = run_task(&window, move |reader| {
         let (pid, wt_id, wt_path) =
             project_host::resolve_project_worktree_dir(reader, &project_id, worktree_id.as_deref())?;
@@ -131,12 +131,13 @@ pub(super) async fn governance_run(
         app_for_notice,
         result.get("trippedNotice").and_then(Value::as_str),
     ) {
-        let _ = app
-            .notification()
-            .builder()
-            .title("Helm 治理重试熔断提醒")
-            .body(body)
-            .show();
+        let _ = crate::desktop_shell::send_app_notice(
+            &app,
+            &format!("gov-breaker:{notice_project_id}"),
+            "critical",
+            "Helm 治理重试熔断提醒".to_owned(),
+            body.to_owned(),
+        );
     }
     result
 }

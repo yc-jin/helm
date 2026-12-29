@@ -95,6 +95,9 @@ pub struct AgentSummaryOverride {
 #[derive(Clone, Default)]
 pub struct ScanDeltaInfo {
     pub agent_overrides: HashMap<String, AgentSummaryOverride>,
+    /// Agents intentionally skipped by `prune_to_dirty` during single/subset watcher refreshes.
+    /// Downstream ingestion must preserve their existing status rows instead of synthesizing empty scans.
+    pub pruned_agents: HashSet<String>,
 }
 
 impl AgentResult {
@@ -3779,6 +3782,7 @@ pub fn scan_sources_incremental_for_agents(
     for entry in walk {
         let agent = entry.agent.clone();
         if prune_to_dirty && !dirty_agents.is_some_and(|set| set.contains(&agent)) {
+            delta_info.pruned_agents.insert(agent.clone());
             if let Some(cache_ref) = cache.as_deref_mut() {
                 let prefix = format!("{agent}\0");
                 let existing_keys: Vec<String> = cache_ref

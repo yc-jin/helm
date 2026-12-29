@@ -244,3 +244,190 @@ export function byTurn<T extends { index: number }>(entries: T[], turnOf: Int32A
   for (const entry of entries) { const turn = turnOf[entry.index], last = groups[groups.length - 1]; if (last?.turn === turn) last.entries.push(entry); else groups.push({ turn, entries: [entry] }); }
   return groups;
 }
+
+/** A file read, attached, or cited in the session (not in modified files). */
+export interface ReferencedFile {
+  path: string;
+  name: string;
+  source: "read" | "attached" | "cited";
+  indices: number[];
+  firstTurn: number;
+}
+
+const READ_TOOL_RE = /^(read_file|view_file|read|cat|open_file|get_file|view_file_outline|view_code_item|inspect_file|grep_search|find_by_name|list_dir)/i;
+const PATH_TOKEN_RE = /(?:[A-Za-z]:[\\/][^\s"'`<>|]+|(?:[\w.-]+[\\/])+[\w.-]+\.[A-Za-z0-9]{1,10})/g;
+
+export function referencedFiles(
+  items: TranscriptItem[],
+  turnOf: Int32Array,
+  changedPaths: Set<string>,
+): ReferencedFile[] {
+  const byNorm = new Map<string, ReferencedFile>();
+  const add = (rawPath: string, source: ReferencedFile["source"], itemIndex: number) => {
+    const cleaned = rawPath.trim().replace(/^["'`(<[]+|["'`>),.;:\]]+$/g, "");
+    if (!cleaned || cleaned.length > 300 || /^https?:\/\//i.test(cleaned)) return;
+    const norm = cleaned.replace(/\\/g, "/").toLowerCase();
+    if (changedPaths.has(norm)) return;
+    const existing = byNorm.get(norm);
+    if (existing) {
+      if (!existing.indices.includes(itemIndex)) existing.indices.push(itemIndex);
+      return;
+    }
+    const parts = cleaned.replace(/\\/g, "/").split("/").filter(Boolean);
+    byNorm.set(norm, {
+      path: cleaned,
+      name: parts[parts.length - 1] ?? cleaned,
+      source,
+      indices: [itemIndex],
+      firstTurn: turnOf[itemIndex] ?? 0,
+    });
+  };
+  items.forEach((item, index) => {
+    for (const att of item.attached ?? []) {
+      add(att.path || att.name, "attached", index);
+    }
+    for (const cit of item.cited ?? []) {
+      add(cit.path, "cited", index);
+    }
+    if (item.kind === "tool" && item.tool && !item.tool.error && READ_TOOL_RE.test(item.tool.name)) {
+      const summary = item.tool.summary ?? "";
+      for (const m of summary.matchAll(PATH_TOKEN_RE)) {
+        add(m[0], "read", index);
+      }
+    }
+  });
+  return [...byNorm.values()];
+}
+
+/** An image item anywhere in the conversation, indexed for the unified media gallery & Lightbox. */
+export interface SessionImage {
+  index: number;
+  turnIndex: number;
+  from: "user" | "assistant";
+  mime: string;
+  bytes: number;
+  time: string | null;
+}
+
+export function sessionImages(items: TranscriptItem[], turnOf: Int32Array): SessionImage[] {
+  const out: SessionImage[] = [];
+  items.forEach((item, index) => {
+    if (item.kind !== "image") return;
+    out.push({
+      index,
+      turnIndex: turnOf[index] ?? 0,
+      from: item.from === "assistant" ? "assistant" : "user",
+      mime: item.image?.mime ?? "image/png",
+      bytes: item.image?.bytes ?? 0,
+      time: item.time,
+    });
+  });
+  return out;
+}
+
+/** Per-turn anomaly markers: heavy token consumption or sudden context/cache spike. */
+export interface TurnAnomaly {
+  kind: "heavy" | "spike";
+  label: string;
+  note: string;
+}
+
+export function turnAnomalies(turns: ReaderTurn[]): Map<number, TurnAnomaly> {
+  const map = new Map<number, TurnAnomaly>();
+  const known = turns.map(t => t.tokens).filter((v): v is number => v !== null && v > 0);
+  if (known.length < 2) return map;
+  const sorted = [...known].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] || 0;
+  const heavyThreshold = Math.max(100_000, median * 2.5);
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i];
+    if (t.tokens === null || t.tokens <= 0) continue;
+    const prevVals: number[] = [];
+    for (let p = Math.max(0, i - 3); p < i; p++) {
+      const v = turns[p].tokens;
+      if (v !== null && v > 0) prevVals.push(v);
+    }
+    const prevAvg = prevVals.length ? prevVals.reduce((s, v) => s + v, 0) / prevVals.length : 0;
+    if (prevAvg > 0 && t.tokens >= 60_000 && t.tokens >= prevAvg * 3) {
+      const ratio = (t.tokens / prevAvg).toFixed(1);
+      map.set(t.index, {
+        kind: "spike",
+        label: `突增 ${ratio}×`,
+        note: `本轮 ${shortTokens(t.tokens)} Token，较前几轮均值暴涨 ${ratio}×（可能发生上下文膨胀或缓存失效）`,
+      });
+    } else if (t.tokens >= heavyThreshold) {
+      map.set(t.index, {
+        kind: "heavy",
+        label: "高耗",
+        note: `本轮 ${shortTokens(t.tokens)} Token，显著高于本会话中位值（${shortTokens(Math.round(median))}）`,
+      });
+    }
+  }
+  return map;
+}
+
+const TOKEN_PATTERNS = new RegExp(
+  "\\b(?:sk" + "-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{16,})\\b",
+  "g",
+);
+
+/** Strips potential API keys, bearer tokens, auth headers, and private keys before copying handoff context. */
+export function sanitizeHandoffText(raw: string): string {
+  return raw
+    .replace(TOKEN_PATTERNS, "[REDACTED_TOKEN]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[REDACTED]")
+    .replace(/((?:api[_-]?key|secret|token|password|cookie)\s*[:=]\s*["']?)[^\s"';,]{8,}/gi, "$1[REDACTED]")
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]");
+}
+
+/** Builds a dense, low-token, sanitized handoff summary for selected turns (goals, conclusions, modified files). */
+export function buildSanitizedHandoff(
+  title: string,
+  items: TranscriptItem[],
+  turns: ReaderTurn[],
+  turnIndices: number[],
+  cwd?: string | null,
+): string {
+  const selected = turnIndices
+    .map(idx => turns[idx])
+    .filter((t): t is ReaderTurn => Boolean(t));
+  if (!selected.length) return "";
+  const lines: string[] = [
+    `# 会话交接摘要：${sanitizeHandoffText(title)}`,
+    `> 范围：共 ${selected.length} 轮（${selected.map(t => turnName(t)).join("、")}） · 已自动过滤冗长日志与敏感凭据`,
+    "",
+  ];
+  const touched = new Map<string, { added: number; removed: number }>();
+  for (const turn of selected) {
+    const qText = turn.question
+      .map(i => items[i]?.kind === "user" ? (items[i].text ?? "").trim() : "")
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 420);
+    const aText = turn.final !== null ? (items[turn.final]?.text ?? "").trim().slice(0, 720) : "";
+    for (let i = turn.from; i <= turn.to; i++) {
+      const ch = items[i]?.tool?.change;
+      if (ch && !items[i].tool?.error) {
+        for (const f of ch.files) {
+          const rel = relativePath(f.path, cwd);
+          const cur = touched.get(rel) ?? { added: 0, removed: 0 };
+          cur.added += f.added;
+          cur.removed += f.removed;
+          touched.set(rel, cur);
+        }
+      }
+    }
+    lines.push(`## ${turnName(turn)}`);
+    if (qText) lines.push(`- **目标 / 提问**：${sanitizeHandoffText(qText).replace(/\n+/g, " ")}`);
+    if (aText) lines.push(`- **结论 / 进展**：${sanitizeHandoffText(aText).replace(/\n{3,}/g, "\n\n")}`);
+    if (turn.failed > 0) lines.push(`- **未解决失败步骤**：${turn.failed} 次工具调用报错`);
+    lines.push("");
+  }
+  if (touched.size > 0) {
+    lines.push("## 涉及文件变更");
+    for (const [path, stat] of touched) {
+      lines.push(`- \`${path}\` (+${stat.added} -${stat.removed})`);
+    }
+  }
+  return lines.join("\n").trim() + "\n";
+}

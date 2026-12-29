@@ -527,12 +527,24 @@ impl Store {
             .map_err(|error| error.to_string())
     }
 
-    /// Lightweight single-pass aggregation of sessions that carry a `cwd` for project
+    /// Cached lightweight single-pass aggregation of sessions that carry a `cwd` for project
     /// commit/worktree attribution without constructing full day-by-day `SessionList` rows.
-    pub fn session_attribution_summaries(&mut self) -> Result<Vec<SessionAttributionSummary>, String> {
+    /// Memoized on `(sequence, price_basis_key)` so repeated board/collaboration calls are O(1).
+    pub fn session_attribution_summaries_arc(
+        &mut self,
+    ) -> Result<std::sync::Arc<Vec<SessionAttributionSummary>>, String> {
+        let sequence = self.state["sequence"].as_i64().unwrap_or(0);
+        let price_key = self.price_basis_key();
+        if let Some(((cached_seq, cached_pk), cached)) = &self.attribution_cache {
+            if *cached_seq == sequence && cached_pk == &price_key {
+                return Ok(std::sync::Arc::clone(cached));
+            }
+        }
         let cwd_map = self.db().session_cwd_map()?;
         if cwd_map.is_empty() {
-            return Ok(Vec::new());
+            let empty = std::sync::Arc::new(Vec::new());
+            self.attribution_cache = Some(((sequence, price_key), std::sync::Arc::clone(&empty)));
+            return Ok(empty);
         }
         let mut pricing = self.current_pricing();
         struct Acc {
@@ -584,30 +596,30 @@ impl Store {
                 }
             }
         })?;
-        Ok(by_key
-            .into_iter()
-            .map(|(session_key, acc)| SessionAttributionSummary {
-                session_key,
-                agent: acc.agent,
-                model: acc.first_model.unwrap_or_default(),
-                cwd: acc.cwd,
-                start_ms: acc.start_ms,
-                end_ms: acc.end_ms,
-                tokens: acc.tokens.round().max(0.0) as u64,
-                cost_usd: acc.cost_usd,
-            })
-            .collect())
+        self.db().shrink_memory();
+        let out = std::sync::Arc::new(
+            by_key
+                .into_iter()
+                .map(|(session_key, acc)| SessionAttributionSummary {
+                    session_key,
+                    agent: acc.agent,
+                    model: acc.first_model.unwrap_or_default(),
+                    cwd: acc.cwd,
+                    start_ms: acc.start_ms,
+                    end_ms: acc.end_ms,
+                    tokens: acc.tokens.round().max(0.0) as u64,
+                    cost_usd: acc.cost_usd,
+                })
+                .collect(),
+        );
+        self.attribution_cache = Some(((sequence, price_key), std::sync::Arc::clone(&out)));
+        Ok(out)
+    }
+
+    pub fn session_attribution_summaries(&mut self) -> Result<Vec<SessionAttributionSummary>, String> {
+        let arc = self.session_attribution_summaries_arc()?;
+        Ok((*arc).clone())
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct SessionAttributionSummary {
-    pub session_key: String,
-    pub agent: String,
-    pub model: String,
-    pub cwd: String,
-    pub start_ms: i64,
-    pub end_ms: i64,
-    pub tokens: u64,
-    pub cost_usd: f64,
-}
+pub use crate::session_list::SessionAttributionSummary;

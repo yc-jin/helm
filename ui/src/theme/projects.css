@@ -1135,15 +1135,98 @@ button.pj-pill:active {
   transform: scale(0.975);
 }
 
-/* Narrow left-pane violation card inside Git Working Changes */
-.pj-narrow-violation-card {
+/* Restrained left-pane protected-path notice strip inside Git Working Changes */
+.pj-narrow-violation-strip {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 9px 11px;
+  gap: 5px;
+  padding: 8px 10px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--destructive) 8%, var(--pj-inset));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--destructive) 16%, transparent);
+  background: var(--pj-inset);
+}
+.pj-narrow-violation-path {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-feedback) var(--ease-out);
+}
+button.pj-narrow-violation-path:hover {
+  background: var(--surface-3);
+}
+.pj-narrow-conflict-hint {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--pj-inset);
+  color: var(--foreground);
+  font-size: var(--fs-micro);
+  cursor: pointer;
+  transition: background-color var(--motion-feedback) var(--ease-out);
+}
+.pj-narrow-conflict-hint:hover {
+  background: var(--surface-2);
+}
+.pj-wt-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+  background: transparent;
+}
+.pj-wt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--pj-inset);
+  color: var(--foreground);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-feedback) var(--ease-out);
+}
+.pj-wt-chip:hover {
+  background: var(--surface-2);
+}
+.pj-wt-chip[data-active="true"] {
+  background: color-mix(in srgb, var(--ff-side-selected) 56%, transparent);
+  font-weight: 500;
+}
+.pj-conflict-compact-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: transparent;
+  transition: background-color var(--motion-feedback) var(--ease-out);
+}
+.pj-conflict-compact-row:hover {
+  background: var(--pj-inset);
+}
+.pj-conflict-compact-row[data-active="true"] {
+  background: color-mix(in srgb, var(--ff-side-selected) 46%, transparent);
 }
 
 /* Hairline Worktree List (Left Pane of Worktrees & Conflicts) */
@@ -4473,6 +4556,8 @@ body.dark .pj-comm-tree-branch::before {
 .pj-comm-read-row {
   display: flex;
   flex-direction: column;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 36px;
 }
 .pj-comm-soft-tag {
   display: inline-flex;
@@ -4489,6 +4574,8 @@ body.dark .pj-comm-tree-branch::before {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 112px;
 }
 .pj-comm-inbound-head {
   display: flex;
@@ -4527,6 +4614,8 @@ body.dark .pj-comm-tree-branch::before {
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
 }
 .pj-comm-outbound-meta {
   display: inline-flex;

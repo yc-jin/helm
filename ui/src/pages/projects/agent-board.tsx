@@ -88,6 +88,22 @@ function formatDayDivider(iso?: string | null): string {
   return `${dt.getMonth() + 1}月${dt.getDate()}日`;
 }
 
+function LazyJsonDisclosure({
+  summary,
+  payload,
+}: {
+  summary: React.ReactNode;
+  payload: unknown;
+}) {
+  const [open, setOpen] = useState(false);
+  const formatted = useMemo(() => (open ? prettyJson(payload) : ""), [open, payload]);
+  return (
+    <Disclosure flush highlight="trigger" open={open} onOpenChange={setOpen} summary={summary}>
+      {open ? <pre className="pj-comm-json">{formatted}</pre> : null}
+    </Disclosure>
+  );
+}
+
 function prettyJson(value: unknown): string {
   try {
     return JSON.stringify(value, null, 2);
@@ -452,26 +468,41 @@ export function AgentBoard({
     [full],
   );
 
-  // Keep PositionRail active mark synced with scroll viewport
-  const syncActiveRailFromScroll = useCallback(() => {
+  // Keep PositionRail active mark synced with scroll viewport via root-scoped IntersectionObserver (zero scroll-frame layout reads)
+  useEffect(() => {
     const container = scrollRef.current;
-    if (!container || railMarks.length < 2) return;
-    const box = container.getBoundingClientRect();
-    const anchorY = box.top + box.height * 0.38;
+    if (!container || railMarks.length < 2 || typeof IntersectionObserver === "undefined") return;
+    const visible = new Set<string>();
+    const order = new Map<string, number>();
     const items = container.querySelectorAll<HTMLElement>("[data-comm-item]");
-    let bestKey: string | null = null;
-    let bestDist = Infinity;
-    for (const el of items) {
-      const r = el.getBoundingClientRect();
-      const mid = (r.top + r.bottom) / 2;
-      const dist = Math.abs(mid - anchorY);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestKey = el.dataset.commItem ?? null;
-      }
-    }
-    if (bestKey) setActiveRailKey(prev => (prev === bestKey ? prev : bestKey));
-  }, [railMarks.length]);
+    items.forEach((el, idx) => {
+      const key = el.dataset.commItem;
+      if (key) order.set(key, idx);
+    });
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          const key = (entry.target as HTMLElement).dataset.commItem;
+          if (!key) continue;
+          if (entry.isIntersecting) visible.add(key);
+          else visible.delete(key);
+        }
+        let bestKey: string | null = null;
+        let bestIdx = Infinity;
+        for (const key of visible) {
+          const idx = order.get(key) ?? Infinity;
+          if (idx < bestIdx) {
+            bestIdx = idx;
+            bestKey = key;
+          }
+        }
+        if (bestKey) setActiveRailKey(prev => (prev === bestKey ? prev : bestKey));
+      },
+      { root: container, rootMargin: "-30% 0px -55% 0px", threshold: 0 },
+    );
+    items.forEach(el => observer.observe(el));
+    return () => observer.disconnect();
+  }, [railMarks, effectiveCenterMode, nav]);
 
   const handleLinkAction = useCallback(
     (link: CommActionLink) => {
@@ -865,7 +896,6 @@ export function AgentBoard({
               <div
                 ref={scrollRef}
                 className="pj-comm-stream"
-                onScroll={syncActiveRailFromScroll}
               >
                 <Appear
                   from="up"
@@ -891,9 +921,8 @@ export function AgentBoard({
                             <div key={ev.id} className="contents">
                               {dayHeader}
                               <div className="pj-comm-read-row" data-comm-item={railKey}>
-                                <Disclosure
-                                  flush
-                                  highlight="trigger"
+                                <LazyJsonDisclosure
+                                  payload={ev.wireDetail ?? { agent: ev.agent, calls: ev.callCount }}
                                   summary={
                                     <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
                                       <span className="flex min-w-0 items-center gap-2.5">
@@ -907,11 +936,7 @@ export function AgentBoard({
                                       </span>
                                     </span>
                                   }
-                                >
-                                  <pre className="pj-comm-json">
-                                    {prettyJson(ev.wireDetail ?? { agent: ev.agent, calls: ev.callCount })}
-                                  </pre>
-                                </Disclosure>
+                                />
                               </div>
                             </div>
                           );
@@ -935,25 +960,20 @@ export function AgentBoard({
                                   </p>
                                 </div>
                                 <div className="pj-comm-outbound-foot">
-                                  <Disclosure
-                                    flush
-                                    highlight="trigger"
+                                  <LazyJsonDisclosure
+                                    payload={
+                                      ev.wireDetail ?? {
+                                        delivery: ev.delivery,
+                                        status: ev.status,
+                                        contextTags: ev.contextTags,
+                                      }
+                                    }
                                     summary={
                                       <span className="text-micro text-muted-foreground tabular-nums">
                                         {`${ev.status === "read" ? "已读" : "已投递"}${ev.delivery === "cli_trigger" ? " · 命令行" : ""} · 详情`}
                                       </span>
                                     }
-                                  >
-                                    <pre className="pj-comm-json">
-                                      {prettyJson(
-                                        ev.wireDetail ?? {
-                                          delivery: ev.delivery,
-                                          status: ev.status,
-                                          contextTags: ev.contextTags,
-                                        },
-                                      )}
-                                    </pre>
-                                  </Disclosure>
+                                  />
                                 </div>
                               </div>
                             </div>
@@ -1005,17 +1025,14 @@ export function AgentBoard({
                               ) : null}
                               {ev.wireDetail ? (
                                 <div className="pj-comm-detail-wrap">
-                                  <Disclosure
-                                    flush
-                                    highlight="trigger"
+                                  <LazyJsonDisclosure
+                                    payload={ev.wireDetail}
                                     summary={
                                       <span className="text-micro text-muted-foreground tabular-nums">
                                         {`调用详情 · ${ev.callCount} 次${ev.durationMs ? ` · ${ev.durationMs}ms` : ""}`}
                                       </span>
                                     }
-                                  >
-                                    <pre className="pj-comm-json">{prettyJson(ev.wireDetail)}</pre>
-                                  </Disclosure>
+                                  />
                                 </div>
                               ) : null}
                             </article>

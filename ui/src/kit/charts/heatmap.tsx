@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { usePlot, useSharedChartTooltip, sharedTooltipId } from "./common";
 import { chartTone } from "./tones";
 import { isComposing } from "../ime";
@@ -58,8 +58,26 @@ export function Heatmap({ variant, rows, cols, cells, colLabels = [], rowLabels 
   const enabled = useMemo(() => cells.filter(cell => !cell.disabled), [cells]);
   const entryKey = focus ?? selected;
   const entry = (entryKey !== null && cellByKey.get(entryKey) && !cellByKey.get(entryKey)!.disabled ? entryKey : undefined) ?? enabled[0]?.key;
-  const show = (cell: Cell, anchor: Element, point: { x: number; y: number } | null = null) => { if (cell.disabled) return; onActiveChange?.(cell.key); tip.show(cell.key, tooltip?.(cell.key) ?? cell.label, anchor, point, "annotation"); };
-  const close = () => { tip.hide(); onActiveChange?.(null); };
+  const lastHoverRef = useRef<{ key: string; x: number; y: number } | null>(null);
+  const show = (cell: Cell, anchor: Element, point: { x: number; y: number } | null = null) => {
+    if (cell.disabled) return;
+    const prev = lastHoverRef.current;
+    if (prev && prev.key === cell.key) {
+      if (!point || (Math.abs(point.x - prev.x) < 4 && Math.abs(point.y - prev.y) < 4)) return;
+      lastHoverRef.current = { key: cell.key, x: point.x, y: point.y };
+      tip.show(cell.key, tooltip?.(cell.key) ?? cell.label, anchor, point, "annotation");
+      return;
+    }
+    lastHoverRef.current = { key: cell.key, x: point?.x ?? 0, y: point?.y ?? 0 };
+    onActiveChange?.(cell.key);
+    tip.show(cell.key, tooltip?.(cell.key) ?? cell.label, anchor, point, "annotation");
+  };
+  const close = () => {
+    if (lastHoverRef.current === null && active === null) return;
+    lastHoverRef.current = null;
+    tip.hide();
+    onActiveChange?.(null);
+  };
   const hitCell = (target: EventTarget | null): { cell: Cell; el: Element } | null => {
     const el = target instanceof Element ? target.closest("[data-heat-key]") : null;
     const key = el?.getAttribute("data-heat-key");

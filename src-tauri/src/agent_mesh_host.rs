@@ -46,7 +46,46 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::{Manager, WebviewWindow};
+
+const ORPHAN_CARGO_TTL: Duration = Duration::from_secs(30);
+const WORKTREE_FP_TTL: Duration = Duration::from_secs(12);
+const MCP_STATUS_TTL: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+struct MeshHotCache {
+    orphan_cargo: Option<(Instant, (usize, u64))>,
+    worktree_fps: HashMap<String, (Instant, Option<String>, String, usize)>,
+    mcp_agents: Option<(Instant, Option<PathBuf>, Vec<helm_agent_mesh::AgentMcpStatus>)>,
+}
+
+fn mesh_hot_cache() -> &'static Mutex<MeshHotCache> {
+    static CACHE: OnceLock<Mutex<MeshHotCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(MeshHotCache::default()))
+}
+
+fn invalidate_orphan_cargo_cache() {
+    if let Ok(mut c) = mesh_hot_cache().lock() {
+        c.orphan_cargo = None;
+    }
+}
+
+pub(super) fn invalidate_mcp_status_cache() {
+    if let Ok(mut c) = mesh_hot_cache().lock() {
+        c.mcp_agents = None;
+    }
+}
+
+pub(super) fn trim_mesh_caches() {
+    if let Ok(mut c) = mesh_hot_cache().lock() {
+        c.orphan_cargo = None;
+        c.worktree_fps.clear();
+        c.worktree_fps.shrink_to_fit();
+        c.mcp_agents = None;
+    }
+}
 
 fn ok_or_err<F>(f: F) -> Value
 where
@@ -156,12 +195,85 @@ fn parse_profile(raw: Option<&str>) -> ReviewProfile {
     }
 }
 
+fn cached_orphan_cargo_summary() -> (usize, u64) {
+    if let Ok(c) = mesh_hot_cache().lock() {
+        if let Some((at, summary)) = c.orphan_cargo {
+            if at.elapsed() < ORPHAN_CARGO_TTL {
+                return summary;
+            }
+        }
+    }
+    let fresh = quick_orphan_cargo_summary();
+    if let Ok(mut c) = mesh_hot_cache().lock() {
+        c.orphan_cargo = Some((Instant::now(), fresh));
+    }
+    fresh
+}
+
+fn cached_worktree_fingerprint(p: &Path) -> (Option<String>, String, usize) {
+    let key = p.to_string_lossy().to_string();
+    if let Ok(c) = mesh_hot_cache().lock() {
+        if let Some((at, sha, fp, count)) = c.worktree_fps.get(&key) {
+            if at.elapsed() < WORKTREE_FP_TTL {
+                return (sha.clone(), fp.clone(), *count);
+            }
+        }
+    }
+    let changes = collect_worktree_changes(p, None);
+    let res = (
+        changes.head_sha,
+        changes.dirty_fingerprint,
+        changes.changed_files.len(),
+    );
+    if let Ok(mut c) = mesh_hot_cache().lock() {
+        if c.worktree_fps.len() >= 24 {
+            c.worktree_fps.retain(|_, (at, _, _, _)| at.elapsed() < WORKTREE_FP_TTL);
+        }
+        while c.worktree_fps.len() >= 24 {
+            if let Some(oldest_key) = c
+                .worktree_fps
+                .iter()
+                .min_by_key(|(_, (at, _, _, _))| *at)
+                .map(|(k, _)| k.clone())
+            {
+                c.worktree_fps.remove(&oldest_key);
+            } else {
+                break;
+            }
+        }
+        c.worktree_fps
+            .insert(key, (Instant::now(), res.0.clone(), res.1.clone(), res.2));
+    }
+    res
+}
+
+fn cached_agent_mcp_statuses(
+    usage_dir: &Path,
+    project_root: Option<&Path>,
+) -> Vec<helm_agent_mesh::AgentMcpStatus> {
+    let root_owned = project_root.map(Path::to_path_buf);
+    if let Ok(c) = mesh_hot_cache().lock() {
+        if let Some((at, cached_root, list)) = &c.mcp_agents {
+            if at.elapsed() < MCP_STATUS_TTL && *cached_root == root_owned {
+                return list.clone();
+            }
+        }
+    }
+    let fresh = inspect_agent_mcp_statuses(usage_dir, project_root);
+    if let Ok(mut c) = mesh_hot_cache().lock() {
+        c.mcp_agents = Some((Instant::now(), root_owned, fresh.clone()));
+    }
+    fresh
+}
+
 #[tauri::command]
 pub(super) async fn mesh_snapshot(
     window: WebviewWindow,
     project_id: Option<String>,
     focus_project_id: Option<String>,
+    include_static: Option<bool>,
 ) -> Value {
+    let emit_static = include_static.unwrap_or(true);
     run_task(&window, move |reader| {
         let project_root: Option<PathBuf> = focus_project_id
             .as_deref()
@@ -173,21 +285,21 @@ pub(super) async fn mesh_snapshot(
         if let Some(ref pid) = project_id {
             sessions.retain(|s| s.project_id == *pid);
         }
-        // Refresh staleness for up to 12 most recent active/signed sessions.
+        // Refresh staleness for up to 12 most recent active/signed sessions using TTL worktree cache.
         let mut fps: HashMap<(String, String), (Option<String>, String)> = HashMap::new();
         for s in sessions.iter().take(12) {
             let key = (s.project_id.clone(), s.worktree_id.clone());
             if !fps.contains_key(&key) {
                 let p = Path::new(&s.worktree_path);
                 if p.is_dir() {
-                    let changes = collect_worktree_changes(p, None);
-                    fps.insert(key, (changes.head_sha, changes.dirty_fingerprint));
+                    let (sha, fp, _) = cached_worktree_fingerprint(p);
+                    fps.insert(key, (sha, fp));
                 }
             }
         }
         refresh_sessions_staleness(&mut sessions, &fps);
 
-        let agents = inspect_agent_mcp_statuses(&reader.usage_dir, project_root.as_deref());
+        let agents = cached_agent_mcp_statuses(&reader.usage_dir, project_root.as_deref());
         let skill_targets =
             inspect_skill_sync_targets_for_agents(&reader.usage_dir, project_root.as_deref(), &agents);
         let skills_meta: Vec<Value> = builtin_skills()
@@ -205,7 +317,7 @@ pub(super) async fn mesh_snapshot(
         let cli_shim = cli_shim_status();
         let playbooks = list_playbooks(&reader.usage_dir, project_root.as_deref());
         let activities = load_recent_activities(&reader.usage_dir);
-        let (orphan_count, orphan_bytes) = quick_orphan_cargo_summary();
+        let (orphan_count, orphan_bytes) = cached_orphan_cargo_summary();
         let playbooks_dir = display_path(&user_playbooks_dir(&reader.usage_dir));
         let workspace_items = match project_id.as_deref() {
             Some(pid) => load_workspace_items(&reader.usage_dir, pid),
@@ -265,8 +377,8 @@ pub(super) async fn mesh_snapshot(
         );
         if let (Some(pid), Some(root)) = (active_pid, project_root.as_deref()) {
             if root.is_dir() {
-                let changes = collect_worktree_changes(root, None);
-                if !changes.changed_files.is_empty() && !changes.dirty_fingerprint.is_empty() {
+                let (_, dirty_fp, changed_count) = cached_worktree_fingerprint(root);
+                if changed_count > 0 && !dirty_fp.is_empty() {
                     let pname = root
                         .file_name()
                         .and_then(|s| s.to_str())
@@ -275,8 +387,8 @@ pub(super) async fn mesh_snapshot(
                         &reader.usage_dir,
                         pid,
                         pname,
-                        changes.changed_files.len(),
-                        &changes.dirty_fingerprint,
+                        changed_count,
+                        &dirty_fp,
                         default_comm_agent,
                     );
                 }
@@ -285,7 +397,7 @@ pub(super) async fn mesh_snapshot(
         let comm = build_comm_snapshot(&reader.usage_dir, project_id.as_deref(), None);
         let revision = mesh_data_revision_stamp(&reader.usage_dir);
 
-        Ok(json!({
+        let mut payload = json!({
             "ok": true,
             "mcpBinary": helm_executable_str(),
             "agents": agents,
@@ -309,16 +421,24 @@ pub(super) async fn mesh_snapshot(
             "contextHealth": context_health,
             "styleConfig": style_config,
             "revision": revision.to_string(),
-            "customSurfaceSchema": CUSTOM_SURFACE_SCHEMA_MD,
             "orphanCargo": {
                 "count": orphan_count,
                 "bytes": orphan_bytes
-            },
-            "visualRubric": {
-                "markdown": APPLE_MOTION_RUBRIC_MD,
-                "domProbeJs": DOM_AUDIT_PROBE_JS
             }
-        }))
+        });
+        if emit_static {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("customSurfaceSchema".to_owned(), json!(CUSTOM_SURFACE_SCHEMA_MD));
+                obj.insert(
+                    "visualRubric".to_owned(),
+                    json!({
+                        "markdown": APPLE_MOTION_RUBRIC_MD,
+                        "domProbeJs": DOM_AUDIT_PROBE_JS
+                    }),
+                );
+            }
+        }
+        Ok(payload)
     })
     .await
 }
@@ -341,6 +461,7 @@ pub(super) async fn mesh_connect_mcp(
             project_root.as_deref(),
             connect,
         )?;
+        invalidate_mcp_status_cache();
         record_activity(
             &reader.usage_dir,
             "desktop",
@@ -373,6 +494,7 @@ pub(super) async fn mesh_connect_hooks(
             project_host::resolve_project_worktree_dir(reader, &project_id, None)?;
         let active =
             update_agent_project_hooks(&reader.usage_dir, &agent, &project_root, connect)?;
+        invalidate_mcp_status_cache();
         record_activity(
             &reader.usage_dir,
             "desktop",
@@ -425,6 +547,7 @@ pub(super) async fn mesh_pick_mcp_config(
             .and_then(|pid| project_host::resolve_project_worktree_dir(reader, pid, None).ok())
             .map(|(_, _, p)| p);
         save_agent_path_override(&reader.usage_dir, &agent, &path_str, None)?;
+        invalidate_mcp_status_cache();
         let agents = inspect_agent_mcp_statuses(&reader.usage_dir, project_root.as_deref());
         Ok(json!({ "ok": true, "configPath": path_str, "agents": agents }))
     })
@@ -443,6 +566,7 @@ pub(super) async fn mesh_reset_mcp_config_override(
             .and_then(|pid| project_host::resolve_project_worktree_dir(reader, pid, None).ok())
             .map(|(_, _, p)| p);
         reset_agent_path_override(&reader.usage_dir, &agent)?;
+        invalidate_mcp_status_cache();
         let agents = inspect_agent_mcp_statuses(&reader.usage_dir, project_root.as_deref());
         Ok(json!({ "ok": true, "agents": agents }))
     })
@@ -487,6 +611,7 @@ pub(super) async fn mesh_upsert_custom_agent(
             .and_then(|pid| project_host::resolve_project_worktree_dir(reader, pid, None).ok())
             .map(|(_, _, p)| p);
         save_custom_agent(&reader.usage_dir, &label, &config_path, format)?;
+        invalidate_mcp_status_cache();
         let agents = inspect_agent_mcp_statuses(&reader.usage_dir, project_root.as_deref());
         Ok(json!({ "ok": true, "agents": agents }))
     })
@@ -505,6 +630,7 @@ pub(super) async fn mesh_remove_custom_agent(
             .and_then(|pid| project_host::resolve_project_worktree_dir(reader, pid, None).ok())
             .map(|(_, _, p)| p);
         delete_custom_agent(&reader.usage_dir, &agent)?;
+        invalidate_mcp_status_cache();
         let agents = inspect_agent_mcp_statuses(&reader.usage_dir, project_root.as_deref());
         Ok(json!({ "ok": true, "agents": agents }))
     })
@@ -645,6 +771,7 @@ pub(super) async fn mesh_clean_orphan_cargo(window: WebviewWindow) -> Value {
             }
         }
         if deleted > 0 {
+            invalidate_orphan_cargo_cache();
             record_activity(
                 &reader.usage_dir,
                 "desktop",

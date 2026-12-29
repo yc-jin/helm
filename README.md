@@ -38,7 +38,8 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 ### Usage Analytics / 用量统计
 
 - **18 built-in agents + custom JSONL** — see the [supported agents](#supported-agents-18-built-in--custom-jsonl) table.
-- Total / today / 7-day / 30-day ranges; daily trends, yearly activity heatmap, per-model and per-agent breakdowns.
+- Total / today / 7-day / 30-day ranges; daily trends, yearly activity heatmap, per-model and per-agent breakdowns, and a local **Daily / 7-Day Work Recap card** with one-click Markdown export.
+- **Professional Request Logs**: multi-dimensional sorting (time, cost, duration, TTFT, tokens, cache hit), 6 anomaly quick-filters (slow, low cache, high tokens, unpriced, usage conflict), detailed breakdown drawer, and direct jump to the matching session turn.
 - **Incremental collection**: file watch + change stamps — unchanged sources are not re-parsed.
 - Switching time ranges takes ~70 ms (median) on 20,000 records / 100 models in synthetic-data tests.
 
@@ -51,13 +52,15 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 ### Quota Monitoring / 额度监控
 
 - Codex via the official CLI; Claude Code via official CLI OAuth / passive statusline; more agents via experimental web routes (see table).
-- **System notifications** when quota is near exhaustion, near reset, or recovered — thresholds adjustable, and Helm only reads existing readings, never fires extra requests.
-- The **tray icon and mini card show the tightest quota at a glance**; closing the window keeps Helm in the tray; optional launch at startup.
+- **System notifications with DND & severity control**: scheduled Do Not Disturb (cross-midnight supported), minimum severity, 15-minute per-source cooldown, and unified governance circuit-breaker alerts — thresholds adjustable, and Helm only reads existing readings, never fires extra requests.
+- **Windows native global hotkey** (`Alt+Space` or custom recorded shortcut) to summon or dismiss the tray mini card or main window from anywhere with 0% idle CPU.
+- The **tray icon and mini card show the tightest quota at a glance**; closing the window keeps Helm in the tray, pausing background animations and trimming hot caches; optional launch at startup.
 
 ### Transcript Reader / 会话阅读
 
-- Per-round reading with a table of contents, position bar, find, follow-along on live sessions, copy, and Markdown export.
-- **Up to 3 sessions side by side**; drag to rearrange; cross-session search ("which other sessions touched this file"); `Ctrl+K` quick switch.
+- Per-round reading with a table of contents, slender position rail, high-usage / spike turn badges, per-turn star bookmarks, one-click sanitized handoff, live follow-along, copy, and Markdown export.
+- **Unified Files & Images side panel**: inspect changed, read, and attached files alongside a lazy-loaded image gallery and Lightbox (2× zoom, keyboard stepping, copy image, save, and jump-to-turn).
+- **Up to 3 sessions side by side**; drag to rearrange; **multi-term AND / quoted phrase / `-exclude` / scoped search** backed by a rebuildable 64 MiB local SQLite FTS5 index; `Ctrl+K` global command palette (`>` commands, project workbench jump, recent sessions, and pages).
 - Records in formats Helm does not recognize fold away instead of disappearing.
 
 ### Project Workbench, Ultra-Lean MCP Server & Agent Board / 项目工作台、极简原生 MCP 与双通道互联看板
@@ -66,7 +69,7 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 - **Ultra-Lean Built-in Stdio MCP Server (`helm.exe --mcp-server`), Headless CLI (`helm.exe --cli`), & Silent Runtime Hooks (`helm.exe --hook`)**: zero external server dependencies, no public HTTP/TCP ports; exposes just **4 high-density composite Tools (`helm_pulse`, `helm_query`, `helm_guard`, `helm_comm`)** (<2.4 KB total schema) and **3 subscribable hot Resources** (`helm://health/live`, `helm://signals/inbox`, `helm://comm/inbox`), plus 2 lean built-in `helm-*` skill packs (`helm-workspace`, `helm-handoff`). Single-call batched pulse replaces 5–6 round trips, with minified null-stripped wire payloads, default compact text summaries, strict `max_chars` budgets, `since` cursor short-circuiting, automatic `clientInfo` / `--agent` attribution, and 0-byte silent Hook pass-through.
 - **Dual-Channel Agent Comm Board & Unified Right Summary**: CLI + Editor channel directory, real-time read/write/alert feed, human-confirmed pending notices, expandable bottom manual notice (0-quota inbox by default plus explicit read-only CLI trigger for verified CLIs), and a unified shell-level right summary for Overview, Project Linkage, and Protected-Path Guard & Hook Rules — plus a restrained titlebar update pill.
 - **Dynamic 18-Agent MCP Adapters, JSONC Editing & 5 Hook Protocols**: declarative auto-discovery across all 18 built-in agents with comment-preserving JSONC patching, shadow legacy config repair, per-agent custom path overrides, and arbitrary third-party tool registration — plus project-level runtime hooks for Claude Code (strictly `.mcp.json` / `.claude/settings.local.json`, never touching `~/.claude.json`), Codex, Cursor, Gemini CLI, and Qoder.
-- Manage installed **Skills, MCP servers, Hooks, plugins, and instruction files** locally — changes are previewed before applying.
+- Manage installed **Skills, MCP servers, Hooks, plugins, and instruction files** locally with a cross-agent **Alignment Matrix** and persistent **Restore History** (external-change detection + pre-rollback safety snapshot) — changes are previewed before applying.
 - **Source management**: per-source status, add local directories, disable or exclude locations. Disabling a source stops collection; history is kept.
 
 ![Project docs and README browser](docs/assets/screenshots/project-docs.png)
@@ -77,10 +80,10 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 - **Verify SHA-256**: every release ships `nsis-receipt.json` alongside the installer. Verify integrity before installing:
 
 ```powershell
-Get-FileHash .\Helm_0.1.17_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Helm_0.1.18_x64-setup.exe -Algorithm SHA256
 ```
 
-- Current release: **v0.1.17** (with signed Tauri updater manifest `latest-tauri.json`).
+- Current release: **v0.1.18** (with signed Tauri updater manifest `latest-tauri.json`).
 
 ## Privacy & Security / 隐私与安全
 

@@ -43,6 +43,18 @@ impl fmt::Display for InvalidSessionList {
 
 impl std::error::Error for InvalidSessionList {}
 
+#[derive(Debug, Clone)]
+pub struct SessionAttributionSummary {
+    pub session_key: String,
+    pub agent: String,
+    pub model: String,
+    pub cwd: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub tokens: u64,
+    pub cost_usd: f64,
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDay {

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconArrowUpRight, IconChevronLeft, IconChevronRight, IconHelpCircle } from "@tabler/icons-react";
-import { AgentFilter, AgentMark, Badge, Breakdown, Button, Card, EmptyState, IconButton, Reveal, SearchField, Sheet, Value, type BreakdownPart } from "@ui/kit";
+import { IconArrowDown, IconArrowUp, IconArrowUpRight, IconChevronLeft, IconChevronRight, IconHelpCircle } from "@tabler/icons-react";
+import { AgentFilter, AgentMark, Badge, Breakdown, Button, Card, CodeBlock, Collapse, CopyButton, EmptyState, IconButton, PillToggle, Reveal, SearchField, Segmented, Select, Sheet, StackBar, Value, type BreakdownPart } from "@ui/kit";
 import { getGlobals, showView } from "@ui/data";
-import type { RequestLogRow, RequestLogsPage } from "@ui/data/types";
+import type { RequestLogAnomaly, RequestLogRow, RequestLogSortBy, RequestLogSortDir, RequestLogsPage } from "@ui/data/types";
 import { useUsageHost } from "@ui/data/usage-host";
 import { useCostHost } from "@ui/data/cost-host";
 import { formatTps, requestDecodeTileTooltip, requestE2eTileTooltip, requestSpeedTooltip } from "../perf-card";
@@ -15,6 +15,91 @@ function formatTokenCount(n: number | null): string {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
   if (n >= 1e4) return (n / 1e3).toFixed(1) + "K";
   return n.toLocaleString();
+}
+
+function formatSingleUsd(v: number): string {
+  if (!Number.isFinite(v)) return "—";
+  if (v === 0) return "$0.00";
+  if (v < 0.0001) return "<$0.0001";
+  return v >= 1 ? "$" + v.toFixed(2) : "$" + v.toFixed(4);
+}
+
+function formatPerMillionUsd(usd: number, tokens: number): string | null {
+  if (!Number.isFinite(usd) || !Number.isFinite(tokens) || tokens <= 0 || usd < 0) return null;
+  const rate = (usd / tokens) * 1e6;
+  if (!Number.isFinite(rate)) return null;
+  return rate >= 10 ? `$${rate.toFixed(2)}/1M` : rate >= 0.01 ? `$${rate.toFixed(3)}/1M` : `$${rate.toFixed(4)}/1M`;
+}
+
+function formatRateCompact(tps: number | null): string | null {
+  if (tps === null || !Number.isFinite(tps) || tps <= 0) return null;
+  if (tps >= 1000) return `≈ ${(tps / 1000).toFixed(1)}K tok/s`;
+  if (tps >= 10) return `≈ ${Math.round(tps)} tok/s`;
+  return `≈ ${tps.toFixed(1)} tok/s`;
+}
+
+function formatQualityLabel(row: RequestLogRow): string {
+  const q = row.measurementQuality || row.quality || "";
+  if (q === "measured") return "实测";
+  if (q === "estimated") return "估算";
+  if (q === "partial") return "部分观测";
+  return q || "本地记录";
+}
+
+function formatEntryLabel(entry: string | null | undefined): string | null {
+  if (!entry) return null;
+  const k = entry.trim().toLowerCase();
+  if (!k || k === "unknown") return null;
+  if (k === "desktop") return "桌面客户端";
+  if (k === "cli") return "命令行";
+  if (k === "ide") return "编辑器";
+  if (k === "sdk") return "SDK";
+  if (k === "web") return "网页端";
+  if (k === "cursor-dashboard") return "Cursor 同步";
+  return entry;
+}
+
+function formatAccountingLabel(kind: string | null | undefined): string | null {
+  if (!kind) return null;
+  if (kind === "turn") return "单轮记录";
+  if (kind === "session-aggregate") return "会话汇总";
+  return kind;
+}
+
+function formatPricingReason(reason: string | null | undefined): string {
+  if (!reason) return "内置价目表";
+  switch (reason) {
+    case "priced":
+      return "内置价目表精确匹配";
+    case "unpriced":
+    case "model-unpriced":
+      return "模型未收录于内置价目表";
+    case "unknown-tokens":
+      return "部分 Token 分项未报告，按已知项估算";
+    case "usage-conflict":
+      return "同请求快照存在计量冲突";
+    default:
+      return reason;
+  }
+}
+
+function promptInputTotal(row: RequestLogRow): number | null {
+  if (row.inputUncached === null && row.cacheRead === null && row.cacheWrite === null) {
+    return row.requestInputTokens ?? null;
+  }
+  return (row.inputUncached ?? 0) + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
+}
+
+async function copyRequestText(text: string): Promise<boolean> {
+  if (window.usageBridge?.copyText) {
+    await window.usageBridge.copyText(text);
+    return true;
+  }
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return true;
+  }
+  return false;
 }
 
 function formatCost(lower: number | null, upper: number | null): string {
@@ -78,7 +163,7 @@ async function openRowInSessions(row: RequestLogRow) {
       const list = host.get().all ?? host.get().list;
       const found = list?.sessions.find(s => s.key === row.sessionKey);
       if (found && host.readable(found.agent)) {
-        host.read(found);
+        host.read({ ...found, focusTime: row.timestamp });
         return;
       }
       if (found) {
@@ -106,7 +191,7 @@ function rowBreakdownParts(row: RequestLogRow): BreakdownPart[] {
       label: "输入",
       tone: "vivid:input",
       share: shareOf(row.inputUncached),
-      value: <Value value={row.inputUncached !== null ? row.inputUncached.toLocaleString() : null} unknown="未报告" />,
+      value: <Value className="inline-block min-w-16 text-right" value={row.inputUncached !== null ? row.inputUncached.toLocaleString() : null} unknown="未报告" />,
     },
     {
       key: "output",
@@ -114,7 +199,7 @@ function rowBreakdownParts(row: RequestLogRow): BreakdownPart[] {
       note: row.reasoning && row.reasoning > 0 ? `含推理 ${row.reasoning.toLocaleString()}` : undefined,
       tone: "vivid:output",
       share: shareOf(row.output),
-      value: <Value value={row.output !== null ? row.output.toLocaleString() : null} unknown="未报告" />,
+      value: <Value className="inline-block min-w-16 text-right" value={row.output !== null ? row.output.toLocaleString() : null} unknown="未报告" />,
     },
     {
       key: "cacheRead",
@@ -122,14 +207,14 @@ function rowBreakdownParts(row: RequestLogRow): BreakdownPart[] {
       note: row.cacheHitPct !== null ? `命中 ${row.cacheHitPct}%` : undefined,
       tone: "vivid:read",
       share: shareOf(row.cacheRead),
-      value: <Value value={row.cacheRead !== null ? row.cacheRead.toLocaleString() : null} unknown="未报告" />,
+      value: <Value className="inline-block min-w-16 text-right" value={row.cacheRead !== null ? row.cacheRead.toLocaleString() : null} unknown="未报告" />,
     },
     {
       key: "cacheWrite",
       label: "缓存写入",
       tone: "vivid:write",
       share: shareOf(row.cacheWrite),
-      value: <Value value={row.cacheWrite !== null ? row.cacheWrite.toLocaleString() : null} unknown="未报告" />,
+      value: <Value className="inline-block min-w-16 text-right" value={row.cacheWrite !== null ? row.cacheWrite.toLocaleString() : null} unknown="未报告" />,
     },
   ];
 }
@@ -143,13 +228,21 @@ export function RequestLogsPane({ active }: { active: boolean }) {
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [sortBy, setSortBy] = useState<RequestLogSortBy>("time");
+  const [sortDir, setSortDir] = useState<RequestLogSortDir>("desc");
+  const [anomaly, setAnomaly] = useState<RequestLogAnomaly>("all");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<RequestLogsPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [inspected, setInspected] = useState<RequestLogRow | null>(null);
+  const [rawFieldsOpen, setRawFieldsOpen] = useState(false);
   const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    setRawFieldsOpen(false);
+  }, [inspected?.id]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -161,7 +254,7 @@ export function RequestLogsPane({ active }: { active: boolean }) {
 
   useEffect(() => {
     setPage(1);
-  }, [uState.agent, uState.model, uState.period, uState.selectedDay]);
+  }, [uState.agent, uState.model, uState.period, uState.selectedDay, sortBy, sortDir, anomaly]);
 
   useEffect(() => {
     if (!active) return;
@@ -193,39 +286,86 @@ export function RequestLogsPane({ active }: { active: boolean }) {
         const durationMs = firstTokenMs + Math.round((out / (52 + (idx % 4) * 14)) * 1000);
         const e2eTps = Math.round((out / (durationMs / 1000)) * 10) / 10;
         const decodeTps = durationMs - firstTokenMs >= 1000 ? Math.round((out / ((durationMs - firstTokenMs) / 1000)) * 10) / 10 : null;
+        const estCost = row.estimatedCostUsd !== null ? row.estimatedCostUsd / Math.max(1, row.records) : null;
+        const estUpper = row.estimatedCostUpperUsd !== null ? row.estimatedCostUpperUsd / Math.max(1, row.records) : null;
+        const sampleInput = row.inputUncached !== null ? Math.round(row.inputUncached / Math.max(1, row.records)) : null;
+        const sampleCacheRead = row.cacheRead !== null ? Math.round(row.cacheRead / Math.max(1, row.records)) : null;
+        const sampleCacheWrite = row.cacheWrite !== null ? Math.round(row.cacheWrite / Math.max(1, row.records)) : null;
+        const wIn = Math.max(0, sampleInput ?? 0) * 1.0;
+        const wOut = Math.max(0, out) * 5.0;
+        const wRead = Math.max(0, sampleCacheRead ?? 0) * 0.1;
+        const wWrite = Math.max(0, sampleCacheWrite ?? 0) * 1.25;
+        const wSum = wIn + wOut + wRead + wWrite;
+        const sampleCostParts = estCost !== null && wSum > 0 ? {
+          inputUncached: estCost * (wIn / wSum),
+          output: estCost * (wOut / wSum),
+          cacheRead: estCost * (wRead / wSum),
+          cacheWrite: estCost * (wWrite / wSum),
+        } : null;
         sampleRows.push({
           id: `demo-req-${row.date}-${row.agent}-${idx}`,
           timestamp: `${row.date}T${String(10 + (idx % 12)).padStart(2, "0")}:${String((idx * 11) % 60).padStart(2, "0")}:18.000Z`,
           agent: row.agent,
           provider: row.provider || "示例服务",
           model: row.model,
-          entry: row.entry ?? null,
+          entry: row.entry && row.entry !== "unknown" ? row.entry : "desktop",
           sessionKey: null,
-          inputUncached: row.inputUncached !== null ? Math.round(row.inputUncached / Math.max(1, row.records)) : null,
+          quality: "measured",
+          usageConflict: false,
+          inputUncached: sampleInput,
           output: out,
           reasoning: row.reasoning !== null ? Math.round(row.reasoning / Math.max(1, row.records)) : null,
-          cacheRead: row.cacheRead !== null ? Math.round(row.cacheRead / Math.max(1, row.records)) : null,
-          cacheWrite: row.cacheWrite !== null ? Math.round(row.cacheWrite / Math.max(1, row.records)) : null,
+          cacheRead: sampleCacheRead,
+          cacheWrite: sampleCacheWrite,
           totalTokens: Math.max(1, Math.round(row.totalTokens / Math.max(1, row.records))),
           cacheHitPct: hit,
-          costLower: row.estimatedCostUsd !== null ? row.estimatedCostUsd / Math.max(1, row.records) : null,
-          costUpper: row.estimatedCostUpperUsd !== null ? row.estimatedCostUpperUsd / Math.max(1, row.records) : null,
+          costLower: estCost,
+          costUpper: estUpper,
+          costParts: sampleCostParts,
+          costSavings: estCost !== null && sampleCacheRead && sampleCacheRead > 0 ? estCost * 1.4 : null,
+          pricingReason: estCost !== null ? "priced" : "unpriced",
           firstTokenMs,
           durationMs,
           decodeTps,
           e2eTps,
         });
       }
-      setData(sampleRows.length ? {
-        total: sampleRows.length,
+      const filteredDemo = sampleRows.filter(r => {
+        if (anomaly === "slow") return (r.durationMs ?? 0) > 15_000;
+        if (anomaly === "lowCache") return r.cacheHitPct !== null && r.cacheHitPct < 50;
+        if (anomaly === "highTokens") return r.totalTokens >= 100_000;
+        if (anomaly === "unpriced") return r.costLower === null;
+        if (anomaly === "conflict") return Boolean(r.usageConflict);
+        return true;
+      });
+      const mul = sortDir === "asc" ? 1 : -1;
+      filteredDemo.sort((a, b) => {
+        const val = (r: RequestLogRow): number => {
+          switch (sortBy) {
+            case "cost": return r.costLower ?? -1;
+            case "duration": return r.durationMs ?? -1;
+            case "ttft": return r.firstTokenMs ?? -1;
+            case "tokens": return r.totalTokens;
+            case "cacheHit": return r.cacheHitPct ?? -1;
+            default: return Date.parse(r.timestamp) || 0;
+          }
+        };
+        return (val(a) - val(b)) * mul;
+      });
+      setData(filteredDemo.length ? {
+        total: filteredDemo.length,
         page: 1,
         pageSize: PAGE_SIZE,
         totalPages: 1,
-        providers: new Set(sampleRows.map(r => r.provider)).size,
-        models: new Set(sampleRows.map(r => r.model)).size,
+        providers: new Set(filteredDemo.map(r => r.provider)).size,
+        models: new Set(filteredDemo.map(r => r.model)).size,
         agents: [...seenAgents.entries()].map(([id, count]) => ({ id, count })),
-        rows: sampleRows,
-      } : null);
+        rows: filteredDemo,
+      } : {
+        total: 0, page: 1, pageSize: PAGE_SIZE, totalPages: 1, providers: 0, models: 0,
+        agents: [...seenAgents.entries()].map(([id, count]) => ({ id, count })),
+        rows: [],
+      });
       return;
     }
     const currentReq = ++reqIdRef.current;
@@ -237,6 +377,9 @@ export function RequestLogsPane({ active }: { active: boolean }) {
       search: debouncedSearch || undefined,
       period: uState.period,
       day: uState.selectedDay ?? undefined,
+      sortBy,
+      sortDir,
+      anomaly: anomaly === "all" ? undefined : anomaly,
       page,
       pageSize: PAGE_SIZE,
     })
@@ -250,7 +393,7 @@ export function RequestLogsPane({ active }: { active: boolean }) {
         setError("读取请求日志失败，请重试。");
         setLoading(false);
       });
-  }, [active, uState.agent, uState.model, uState.period, uState.selectedDay, debouncedSearch, page, refreshTick]);
+  }, [active, uState.agent, uState.model, uState.period, uState.selectedDay, debouncedSearch, sortBy, sortDir, anomaly, page, refreshTick]);
 
   const agentOptions = useMemo(() => {
     const recorded = new Set((data?.agents ?? []).map(f => f.id));
@@ -260,6 +403,131 @@ export function RequestLogsPane({ active }: { active: boolean }) {
       recorded: recorded.has(id),
     }));
   }, [catalog, data?.agents]);
+
+  const inspectedAnalysis = useMemo(() => {
+    if (!inspected) return null;
+    const promptTokens = promptInputTotal(inspected);
+    const ttftMs = inspected.firstTokenMs !== null && inspected.firstTokenMs > 0 ? inspected.firstTokenMs : null;
+    const durMs = inspected.durationMs !== null && inspected.durationMs > 0 ? inspected.durationMs : null;
+    const decodeMs = ttftMs !== null && durMs !== null && durMs >= ttftMs ? durMs - ttftMs : null;
+    const ttftShare = ttftMs !== null && durMs !== null && durMs > 0 ? Math.min(1, Math.max(0, ttftMs / durMs)) : null;
+    const decodeShare = ttftShare !== null ? Math.max(0, 1 - ttftShare) : null;
+    const prefillTps =
+      promptTokens !== null && promptTokens > 0 && ttftMs !== null && ttftMs >= 100
+        ? promptTokens / (ttftMs / 1000)
+        : null;
+    const ioRatio =
+      promptTokens !== null && promptTokens > 0 && inspected.output !== null && inspected.output > 0
+        ? promptTokens / inspected.output
+        : null;
+    const reasoningSharePct =
+      inspected.reasoning !== null && inspected.reasoning > 0 && inspected.output !== null && inspected.output > 0
+        ? Math.min(100, (inspected.reasoning / inspected.output) * 100)
+        : null;
+    const effectiveRate =
+      inspected.costLower !== null && inspected.totalTokens > 0
+        ? formatPerMillionUsd(inspected.costLower, inspected.totalTokens)
+        : null;
+    const savings =
+      inspected.costSavings !== null && inspected.costSavings !== undefined && Number.isFinite(inspected.costSavings) && inspected.costSavings > 0.00005
+        ? inspected.costSavings
+        : null;
+    const uncachedBaseline =
+      savings !== null && inspected.costLower !== null && inspected.costLower >= 0
+        ? inspected.costLower + savings
+        : null;
+    const savingsPct =
+      savings !== null && uncachedBaseline !== null && uncachedBaseline > 0
+        ? Math.round((savings / uncachedBaseline) * 100)
+        : null;
+
+    // Context growth compared to the immediately preceding request in the same session (within current loaded window).
+    let sessionContextDelta: number | null = null;
+    if (inspected.sessionKey && data?.rows?.length) {
+      const idx = data.rows.findIndex(r => r.id === inspected.id);
+      if (idx >= 0) {
+        const prev = data.rows.slice(idx + 1).find(r => r.sessionKey === inspected.sessionKey);
+        if (prev) {
+          const curCtx = promptTokens ?? inspected.totalTokens;
+          const prevCtx = promptInputTotal(prev) ?? prev.totalTokens;
+          if (curCtx > 0 && prevCtx > 0) {
+            sessionContextDelta = curCtx - prevCtx;
+          }
+        }
+      }
+    }
+
+    const parts = inspected.costParts ?? null;
+    const partsTotal = parts
+      ? parts.inputUncached + parts.output + parts.cacheRead + parts.cacheWrite
+      : 0;
+    const costRows = parts && partsTotal > 0 ? [
+      { key: "inputUncached", label: "未缓存输入", usd: parts.inputUncached, tokens: inspected.inputUncached },
+      { key: "cacheRead", label: "缓存读取", usd: parts.cacheRead, tokens: inspected.cacheRead },
+      { key: "cacheWrite", label: "缓存写入", usd: parts.cacheWrite, tokens: inspected.cacheWrite },
+      { key: "output", label: inspected.reasoning && inspected.reasoning > 0 ? "输出（含推理）" : "输出", usd: parts.output, tokens: inspected.output },
+    ].filter(item => item.usd > 1e-9 && (item.tokens === null || item.tokens > 0)) : [];
+
+    const rawSnapshot = JSON.stringify({
+      id: inspected.id,
+      timestamp: inspected.timestamp,
+      agent: inspected.agent,
+      provider: inspected.provider,
+      model: inspected.model,
+      entry: inspected.entry,
+      quality: inspected.measurementQuality ?? inspected.quality ?? null,
+      accountingKind: inspected.accountingKind ?? null,
+      serviceTier: inspected.serviceTier ?? null,
+      usageConflict: Boolean(inspected.usageConflict),
+      tokens: {
+        total: inspected.totalTokens,
+        promptInput: promptTokens,
+        inputUncached: inspected.inputUncached,
+        cacheRead: inspected.cacheRead,
+        cacheWrite: inspected.cacheWrite,
+        cacheWrite1h: inspected.cacheWrite1h ?? null,
+        output: inspected.output,
+        reasoning: inspected.reasoning,
+        cacheHitPct: inspected.cacheHitPct,
+      },
+      timing: {
+        firstTokenMs: inspected.firstTokenMs,
+        durationMs: inspected.durationMs,
+        decodeMs,
+        e2eTps: inspected.e2eTps,
+        decodeTps: inspected.decodeTps,
+      },
+      cost: {
+        lowerUsd: inspected.costLower,
+        upperUsd: inspected.costUpper,
+        savingsUsd: inspected.costSavings ?? null,
+        parts: inspected.costParts ?? null,
+        pricingReason: inspected.pricingReason ?? null,
+        lowerBound: Boolean(inspected.pricingLowerBound),
+        fallback: Boolean(inspected.pricingFallback),
+      },
+    }, null, 2);
+
+    return {
+      promptTokens,
+      ttftMs,
+      durMs,
+      decodeMs,
+      ttftShare,
+      decodeShare,
+      prefillTps,
+      ioRatio,
+      reasoningSharePct,
+      effectiveRate,
+      savings,
+      uncachedBaseline,
+      savingsPct,
+      sessionContextDelta,
+      partsTotal,
+      costRows,
+      rawSnapshot,
+    };
+  }, [inspected, data?.rows]);
 
   return (
     <div className="flex min-w-0 flex-col gap-4" data-request-logs>
@@ -271,15 +539,55 @@ export function RequestLogsPane({ active }: { active: boolean }) {
           onChange={id => usageHost.set({ agent: id })}
           agents={agentOptions}
         />
-        <div className="min-w-56">
-          <SearchField
-            variant="filled"
-            value={search}
-            onChange={setSearch}
-            placeholder="筛选模型、供应商或应用…"
-            aria-label="筛选请求日志"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-52">
+            <SearchField
+              variant="filled"
+              value={search}
+              onChange={setSearch}
+              placeholder="筛选模型、供应商或应用…"
+              aria-label="筛选请求日志"
+            />
+          </div>
+          <div className="flex items-center gap-1" data-request-logs-sort>
+            <Select
+              value={sortBy}
+              onChange={v => setSortBy(v as RequestLogSortBy)}
+              aria-label="请求日志排序方式"
+              options={[
+                { value: "time", label: "按时间" },
+                { value: "cost", label: "按费用" },
+                { value: "duration", label: "按总耗时" },
+                { value: "ttft", label: "按首字耗时" },
+                { value: "tokens", label: "按 Token" },
+                { value: "cacheHit", label: "按缓存命中率" },
+              ]}
+            />
+            <IconButton
+              icon={sortDir === "desc" ? IconArrowDown : IconArrowUp}
+              size="compact"
+              label={sortDir === "desc" ? "当前降序，点击切换升序" : "当前升序，点击切换降序"}
+              onClick={() => setSortDir(d => (d === "desc" ? "asc" : "desc"))}
+            />
+          </div>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2" data-request-logs-anomalies>
+        <Segmented
+          size="compact"
+          value={anomaly}
+          onChange={v => setAnomaly(v as RequestLogAnomaly)}
+          aria-label="按异常特征快速筛选"
+          items={[
+            { value: "all", label: "全部" },
+            { value: "slow", label: "慢请求 >15s" },
+            { value: "lowCache", label: "低缓存 <50%" },
+            { value: "highTokens", label: "高耗 ≥100K" },
+            { value: "unpriced", label: "未定价" },
+            { value: "conflict", label: "计量冲突" },
+          ]}
+        />
       </div>
 
       <Card>
@@ -479,58 +787,276 @@ export function RequestLogsPane({ active }: { active: boolean }) {
           </div>
         ) : undefined}
       >
-        {inspected ? (
+        {inspected && inspectedAnalysis ? (
           <div className="flex flex-col gap-4" data-request-log-detail>
-            <div className="flex flex-col gap-1.5">
-              <div className="text-figure-md font-semibold text-foreground tabular-nums">
-                {formatCost(inspected.costLower, inspected.costUpper)}
+            {/* 1. Hero cost + savings + key tags */}
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="text-figure-md font-semibold text-foreground tabular-nums">
+                  {formatCost(inspected.costLower, inspected.costUpper)}
+                </div>
+                {inspectedAnalysis.savings !== null ? (
+                  <span className="rounded-lg bg-hover px-2 py-0.5 text-micro font-medium text-foreground tabular-nums" data-request-savings-pill>
+                    {`缓存省 ${formatSingleUsd(inspectedAnalysis.savings)}${inspectedAnalysis.savingsPct !== null ? ` · -${inspectedAnalysis.savingsPct}%` : ""}`}
+                  </span>
+                ) : null}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <Badge tone="neutral">{formatTokenCount(inspected.totalTokens) + " Token"}</Badge>
                 {inspected.project ? <Badge tone="neutral">{inspected.project}</Badge> : null}
+                {inspected.serviceTier && inspected.serviceTier !== "standard" ? (
+                  <Badge tone="neutral">{`档位 ${inspected.serviceTier}`}</Badge>
+                ) : null}
+                {inspected.pricingLowerBound ? <Badge tone="warn">{"下界估算"}</Badge> : null}
+                {inspected.pricingFallback ? <Badge tone="warn">{"回退单价"}</Badge> : null}
+                {inspected.usageConflict ? <Badge tone="warn">{"计量冲突"}</Badge> : null}
               </div>
             </div>
 
-            <dl className="grid grid-cols-3 gap-2">
-              <div className="flex flex-col gap-0.5 rounded-xl bg-hover px-2.5 py-2" title={requestE2eTileTooltip(inspected)}>
-                <dt className="text-micro text-muted-foreground">生成速度</dt>
-                <dd className="text-caption font-semibold text-foreground tabular-nums">
-                  {formatTps(inspected.e2eTps) ?? "—"}
-                </dd>
-              </div>
-              <div className="flex flex-col gap-0.5 rounded-xl bg-hover px-2.5 py-2" title={requestDecodeTileTooltip(inspected)}>
-                <dt className="text-micro text-muted-foreground">持续速度</dt>
-                <dd className="text-caption font-semibold text-foreground tabular-nums">
-                  {formatTps(inspected.decodeTps) ?? "—"}
-                </dd>
-              </div>
-              <div className="flex flex-col gap-0.5 rounded-xl bg-hover px-2.5 py-2">
-                <dt className="text-micro text-muted-foreground">首字 / 总耗时</dt>
-                <dd className="text-caption font-semibold text-foreground tabular-nums">
-                  {[formatSeconds(inspected.firstTokenMs) ?? "—", formatSeconds(inspected.durationMs) ?? "—"].join(" / ")}
-                </dd>
-              </div>
-            </dl>
+            {/* 2. Latency & Throughput Anatomy */}
+            <section className="flex flex-col gap-2.5" data-request-perf-section>
+              <dl className="grid grid-cols-3 gap-2">
+                <div className="flex flex-col gap-0.5 rounded-xl bg-hover px-2.5 py-2" title={requestE2eTileTooltip(inspected)}>
+                  <dt className="text-micro text-muted-foreground">生成速度</dt>
+                  <dd className="text-caption font-semibold text-foreground tabular-nums">
+                    {formatTps(inspected.e2eTps) ?? "—"}
+                  </dd>
+                </div>
+                <div className="flex flex-col gap-0.5 rounded-xl bg-hover px-2.5 py-2" title={requestDecodeTileTooltip(inspected)}>
+                  <dt className="text-micro text-muted-foreground">持续速度</dt>
+                  <dd className="text-caption font-semibold text-foreground tabular-nums">
+                    {formatTps(inspected.decodeTps) ?? "—"}
+                  </dd>
+                </div>
+                <div className="flex flex-col gap-0.5 rounded-xl bg-hover px-2.5 py-2">
+                  <dt className="text-micro text-muted-foreground">首字 / 总耗时</dt>
+                  <dd className="text-caption font-semibold text-foreground tabular-nums">
+                    {[formatSeconds(inspected.firstTokenMs) ?? "—", formatSeconds(inspected.durationMs) ?? "—"].join(" / ")}
+                  </dd>
+                </div>
+              </dl>
 
-            <section className="flex flex-col gap-2">
+              {inspectedAnalysis.ttftShare !== null && inspectedAnalysis.decodeShare !== null ? (
+                <div className="flex flex-col gap-1.5 rounded-xl bg-hover px-3 py-2.5" data-request-latency-bar>
+                  <div className="flex items-baseline justify-between gap-2 text-micro">
+                    <span className="font-medium text-foreground">{"耗时构成"}</span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {`首字等待 ${Math.round(inspectedAnalysis.ttftShare * 100)}% · 流式生成 ${Math.round(inspectedAnalysis.decodeShare * 100)}%`}
+                    </span>
+                  </div>
+                  <StackBar
+                    variant="continuous"
+                    height={6}
+                    aria-label="首字等待与流式生成耗时占比"
+                    segments={[
+                      {
+                        key: "ttft",
+                        value: inspectedAnalysis.ttftShare,
+                        tone: "vivid:read",
+                        label: `首字等待 ${formatSeconds(inspectedAnalysis.ttftMs) ?? "—"}`,
+                      },
+                      {
+                        key: "decode",
+                        value: inspectedAnalysis.decodeShare,
+                        tone: "vivid:output",
+                        label: `流式生成 ${formatSeconds(inspectedAnalysis.decodeMs) ?? "—"}`,
+                      },
+                    ]}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums">
+                    <span>{`首字等待 ${formatSeconds(inspectedAnalysis.ttftMs) ?? "—"}`}</span>
+                    <span>{`流式生成 ${formatSeconds(inspectedAnalysis.decodeMs) ?? "—"}`}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {(inspectedAnalysis.prefillTps !== null ||
+                inspectedAnalysis.ioRatio !== null ||
+                inspectedAnalysis.effectiveRate !== null ||
+                inspectedAnalysis.sessionContextDelta !== null) ? (
+                <dl className="flex flex-col gap-1.5 border-t border-border/30 pt-2.5 text-micro">
+                  {inspectedAnalysis.prefillTps !== null ? (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">{"等效预填充速率"}</dt>
+                      <dd className="font-medium text-foreground tabular-nums">{formatRateCompact(inspectedAnalysis.prefillTps)}</dd>
+                    </div>
+                  ) : null}
+                  {inspectedAnalysis.ioRatio !== null ? (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">{"输入 / 输出比"}</dt>
+                      <dd className="font-medium text-foreground tabular-nums">
+                        {`${inspectedAnalysis.ioRatio >= 100 ? Math.round(inspectedAnalysis.ioRatio) : inspectedAnalysis.ioRatio.toFixed(1)} : 1`}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {inspectedAnalysis.effectiveRate !== null ? (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">{"有效综合单价"}</dt>
+                      <dd className="font-medium text-foreground tabular-nums">{inspectedAnalysis.effectiveRate}</dd>
+                    </div>
+                  ) : null}
+                  {inspectedAnalysis.sessionContextDelta !== null ? (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">{"较上轮上下文"}</dt>
+                      <dd className="font-medium text-foreground tabular-nums">
+                        {(inspectedAnalysis.sessionContextDelta >= 0 ? "+" : "-") + formatTokenCount(Math.abs(inspectedAnalysis.sessionContextDelta))}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+              ) : null}
+            </section>
+
+            {/* 3. Token Breakdown + Reasoning & Context Sub-Metrics */}
+            <section className="flex flex-col gap-2 border-t border-border/30 pt-3.5" data-request-token-section>
               <div className="flex items-baseline justify-between gap-2">
-                <h3 className="text-caption font-semibold text-foreground">Token 构成</h3>
+                <h3 className="text-caption font-semibold text-foreground">{"Token 构成"}</h3>
                 <span className="text-micro text-muted-foreground tabular-nums">{inspected.totalTokens.toLocaleString() + " Token"}</span>
               </div>
               <Breakdown parts={rowBreakdownParts(inspected)} compact aria-label="本次请求的 Token 构成" />
+
+              {(inspectedAnalysis.promptTokens !== null ||
+                (inspected.reasoning !== null && inspected.reasoning > 0) ||
+                (inspected.cacheWrite1h !== null && inspected.cacheWrite1h !== undefined && inspected.cacheWrite1h > 0)) ? (
+                <dl className="flex flex-col gap-1.5 rounded-xl bg-hover px-3 py-2 text-micro">
+                  {inspectedAnalysis.promptTokens !== null ? (
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{"输入上下文总计"}</dt>
+                      <dd className="font-medium text-foreground tabular-nums">
+                        {`${inspectedAnalysis.promptTokens.toLocaleString()} Token${inspected.cacheHitPct !== null ? ` · 缓存命中 ${inspected.cacheHitPct}%` : ""}`}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {inspected.reasoning !== null && inspected.reasoning > 0 ? (
+                    <div className="flex items-baseline justify-between gap-2" data-request-reasoning-row>
+                      <dt className="text-muted-foreground">{"推理 / Thinking"}</dt>
+                      <dd className="font-medium text-foreground tabular-nums">
+                        {`${inspected.reasoning.toLocaleString()} Token${inspectedAnalysis.reasoningSharePct !== null ? ` · 占输出 ${inspectedAnalysis.reasoningSharePct.toFixed(1)}%` : ""}`}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {inspected.cacheWrite1h !== null && inspected.cacheWrite1h !== undefined && inspected.cacheWrite1h > 0 ? (
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{"1h 扩展缓存写入"}</dt>
+                      <dd className="font-medium text-foreground tabular-nums">{`${inspected.cacheWrite1h.toLocaleString()} Token`}</dd>
+                    </div>
+                  ) : null}
+                </dl>
+              ) : null}
             </section>
 
-            <section className="flex flex-col gap-1.5 text-caption">
+            {/* 4. Cost Attribution & Cache Savings */}
+            <section className="flex flex-col gap-2 border-t border-border/30 pt-3.5" data-request-cost-section>
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-caption font-semibold text-foreground">{"费用拆解"}</h3>
+                <span className="text-micro text-muted-foreground">
+                  {formatPricingReason(inspected.pricingReason)}
+                </span>
+              </div>
+              {inspectedAnalysis.costRows.length > 0 ? (
+                <div className="flex flex-col gap-1.5 text-caption">
+                  {inspectedAnalysis.costRows.map(item => {
+                    const pct = inspectedAnalysis.partsTotal > 0 ? Math.round((item.usd / inspectedAnalysis.partsTotal) * 100) : 0;
+                    const unit = item.tokens !== null && item.tokens > 0 ? formatPerMillionUsd(item.usd, item.tokens) : null;
+                    return (
+                      <div key={item.key} className="flex items-baseline justify-between gap-3">
+                        <span className="min-w-0 truncate text-muted-foreground">{item.label}</span>
+                        <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
+                          {unit ? <span className="text-micro text-muted-foreground">{unit}</span> : null}
+                          <span className="w-8 text-right text-micro text-muted-foreground">{`${pct}%`}</span>
+                          <span className="min-w-16 text-right font-medium text-foreground">{formatSingleUsd(item.usd)}</span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {inspectedAnalysis.savings !== null && inspectedAnalysis.uncachedBaseline !== null ? (
+                    <div className="mt-1 flex items-baseline justify-between gap-3 border-t border-border/25 pt-1.5 text-micro tabular-nums">
+                      <span className="text-muted-foreground">
+                        {`无缓存等效 ${formatSingleUsd(inspectedAnalysis.uncachedBaseline)}`}
+                      </span>
+                      <span className="font-medium text-foreground">
+                        {`净省 ${formatSingleUsd(inspectedAnalysis.savings)}${inspectedAnalysis.savingsPct !== null ? ` (${inspectedAnalysis.savingsPct}%)` : ""}`}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-micro text-muted-foreground">
+                  {inspected.costLower === null
+                    ? "当前模型未匹配到内置单价，保持「未定价」且不按零费用估算。"
+                    : "该记录缺少按项计价明细，仅展示总估算费用。"}
+                </p>
+              )}
+            </section>
+
+            {/* 5. Provenance & Diagnostics */}
+            <section className="flex flex-col gap-1.5 border-t border-border/30 pt-3.5 text-caption" data-request-provenance-section>
+              <h3 className="pb-0.5 text-caption font-semibold text-foreground">{"请求溯源"}</h3>
               <div className="flex items-baseline justify-between gap-3">
-                <span className="text-muted-foreground">时间</span>
+                <span className="shrink-0 text-muted-foreground">{"请求时间"}</span>
                 <span className="text-foreground tabular-nums">{formatLocalDateTime(inspected.timestamp)}</span>
               </div>
               {inspected.sessionTitle ? (
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="shrink-0 text-muted-foreground">会话</span>
-                  <span className="min-w-0 truncate text-right text-foreground">{inspected.sessionTitle}</span>
+                  <span className="shrink-0 text-muted-foreground">{"所属会话"}</span>
+                  <span className="min-w-0 truncate text-right text-foreground" title={inspected.sessionTitle}>
+                    {inspected.sessionTitle}
+                  </span>
                 </div>
               ) : null}
+              {inspected.cwd ? (
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="shrink-0 text-muted-foreground">{"工作目录"}</span>
+                  <span className="min-w-0 truncate text-right font-mono text-micro text-foreground" title={inspected.cwd}>
+                    {inspected.cwd}
+                  </span>
+                </div>
+              ) : null}
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="shrink-0 text-muted-foreground">{"采集口径"}</span>
+                <span className="min-w-0 truncate text-right text-foreground">
+                  {[formatQualityLabel(inspected), formatAccountingLabel(inspected.accountingKind), formatEntryLabel(inspected.entry)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="shrink-0 text-muted-foreground">{"记录 ID"}</span>
+                <span className="flex min-w-0 items-center gap-1">
+                  <code className="max-w-44 truncate font-mono text-micro text-foreground" title={inspected.id}>
+                    {inspected.id}
+                  </code>
+                  <CopyButton
+                    label="复制记录 ID"
+                    size="compact"
+                    onCopy={() => copyRequestText(inspected.id)}
+                  />
+                </span>
+              </div>
+
+              <div className="pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <PillToggle
+                    open={rawFieldsOpen}
+                    onToggle={() => setRawFieldsOpen(v => !v)}
+                    controls="request-log-raw-fields"
+                  >
+                    {"原始计量与计价字段"}
+                  </PillToggle>
+                  {rawFieldsOpen ? (
+                    <CopyButton
+                      label="复制诊断 JSON"
+                      size="compact"
+                      onCopy={() => copyRequestText(inspectedAnalysis.rawSnapshot)}
+                    />
+                  ) : null}
+                </div>
+                <Collapse open={rawFieldsOpen} id="request-log-raw-fields" aria-label="原始计量与计价字段">
+                  <div className="pt-1.5">
+                    <CodeBlock text={inspectedAnalysis.rawSnapshot} wrap={false} aria-label="原始计量字段 JSON" />
+                  </div>
+                </Collapse>
+              </div>
             </section>
           </div>
         ) : null}

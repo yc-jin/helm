@@ -39,6 +39,7 @@ interface TabsValueOrderContextValue {
   valueOrder: string[];
   setValueOrder: (order: string[]) => void;
   selectedValue: string | undefined;
+  selectValue: (value: string) => void;
 }
 
 const TabsValueOrderContext = createContext<TabsValueOrderContextValue | null>(null);
@@ -49,6 +50,7 @@ interface TabsListContextValue {
   selectedValue: string | undefined;
   /** Optimistically set selectedIdx so the indicator moves immediately on click. */
   setOptimisticIdx: (index: number) => void;
+  selectValue: (value: string) => void;
 }
 
 const TabsListContext = createContext<TabsListContextValue | null>(null);
@@ -146,6 +148,7 @@ const Tabs = forwardRef<HTMLDivElement, TabsProps>(
           valueOrder,
           setValueOrder: updateValueOrder,
           selectedValue: resolvedValue,
+          selectValue: handleValueChange,
         }}
       >
         {/*
@@ -294,6 +297,8 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
       return child;
     });
 
+    const selectValue = valueOrderCtx?.selectValue ?? (() => {});
+
     return (
       <TabsListContext.Provider
         value={{
@@ -301,6 +306,7 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
           hoveredIndex,
           selectedValue,
           setOptimisticIdx,
+          selectValue,
         }}
       >
         <TabsPrimitive.List
@@ -507,10 +513,10 @@ interface TabItemProps
 }
 
 const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
-  ({ value, icon: Icon, label, count, countTone = "default", _index = 0, className, onClick, ...props }, ref) => {
+  ({ value, icon: Icon, label, count, countTone = "default", _index = 0, className, onClick, onMouseDown, ...props }, ref) => {
     const internalRef = useRef<HTMLButtonElement>(null);
     const sizeClasses = useSize();
-    const { registerTab, hoveredIndex, selectedValue, setOptimisticIdx } = useTabsList();
+    const { registerTab, hoveredIndex, selectedValue, setOptimisticIdx, selectValue } = useTabsList();
 
     // Register the button so the list can measure its rect; the cleanup
     // unregisters it so no pill aims at a tab that has gone.
@@ -529,10 +535,20 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
 
     return (
       <TabsPrimitive.Trigger
-        // Composed (not spread-overridable): a consumer onClick must not
-        // replace the optimistic indicator jump.
+        // Composed (not spread-overridable): mirror Radix's primary mouseDown
+        // activation and ensure programmatic/AT .click() never desyncs the pill
+        // from selectedValue.
+        onMouseDown={(e) => {
+          if (e.button === 0 && !e.ctrlKey && !e.metaKey && !props.disabled) {
+            setOptimisticIdx(_index);
+          }
+          onMouseDown?.(e);
+        }}
         onClick={(e) => {
-          setOptimisticIdx(_index);
+          if (!props.disabled && !e.ctrlKey && !e.metaKey && selectedValue !== value) {
+            setOptimisticIdx(_index);
+            selectValue(value);
+          }
           onClick?.(e);
         }}
         ref={(node) => {

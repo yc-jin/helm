@@ -1,10 +1,10 @@
-import { useMemo, useState, type RefObject } from "react";
-import { IconAlertTriangle, IconFolder, IconListDetails, IconListTree, IconTerminal2, IconX } from "@tabler/icons-react";
-import { Button, CopyButton, DiffCount, EmptyState, FileMark, IconButton, SearchField, SideRow, TreeChevron, WindowedItem, WindowedList, fileNameTone, useHoverCard, TipCard } from "@ui/kit";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { IconAlertTriangle, IconFolder, IconListDetails, IconListTree, IconPhoto, IconTerminal2, IconX } from "@tabler/icons-react";
+import { Badge, Button, CopyButton, DiffCount, EmptyState, FileMark, IconButton, SearchField, Segmented, SideRow, TreeChevron, WindowedItem, WindowedList, fileNameTone, useHoverCard, TipCard } from "@ui/kit";
 import { useSessionsHost, type TranscriptItem } from "@ui/data";
 import { FileHistory } from "./file-history";
 import { SessionOpenWith } from "./actions";
-import { byTurn, fileTree, ranCommands, relativePath, turnLabel, turnName, type ChangedFile, type FileNode, type ReaderTurn } from "./turns";
+import { byTurn, fileTree, ranCommands, referencedFiles, relativePath, sessionImages, turnLabel, turnName, type ChangedFile, type FileNode, type ReaderTurn, type SessionImage } from "./turns";
 
 // The right column's lists, in the density of Codex's change tree (owner 2026-11-04, UI-READER-NAV-20261104.md): Codex's files
 // are the reference; commands and failures read turn by turn in the same rows.
@@ -104,31 +104,199 @@ function Branch({ nodes, level, folds, file, sessionKey, onFile, bind, positions
     return <WindowedItem key={node.key} index={positions.get(node)!} estimate={32} pinned={file === node.file.path}><FileRow entry={node.file} name={node.name} level={level} file={file} sessionKey={sessionKey} onFile={onFile} bind={bind} /></WindowedItem>;
   })}</>;
 }
-/** The files the session changed, after Codex's change tree: its workspace, a filter, all changes, then the folders. */
-export function FilesTab({ files, file, onFile, onAll, cwd, project, sessionKey, slot, canOpen, historyAsk, scrollRoot }: { files: ChangedFile[]; file: string | null; onFile: (path: string) => void; onAll: () => void; cwd: string | null; project: string | null; sessionKey: string; slot: number; canOpen: boolean; historyAsk: number; scrollRoot: RefObject<HTMLDivElement | null> }) {
+const kbCompact = (bytes: number) => bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : bytes > 0 ? Math.max(1, Math.round(bytes / 1024)) + " KB" : "";
+
+function GalleryTile({
+  entry,
+  turnLabelText,
+  src,
+  onLoad,
+  onPreview,
+  onGo,
+}: {
+  entry: SessionImage;
+  turnLabelText: string;
+  src?: string;
+  onLoad: (index: number) => void;
+  onPreview: (index: number) => void;
+  onGo: (index: number) => void;
+}) {
+  const tileRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = tileRef.current;
+    if (!el || src) return;
+    const obs = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) {
+        obs.disconnect();
+        onLoad(entry.index);
+      }
+    }, { rootMargin: "160px 0px" });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [src, entry.index, onLoad]);
+
+  const sizeText = kbCompact(entry.bytes);
+  return (
+    <div ref={tileRef} className="flex min-w-0 flex-col gap-1.5 rounded-xl bg-surface-2 p-1.5" data-gallery-image={entry.index}>
+      <button
+        type="button"
+        onClick={() => onPreview(entry.index)}
+        aria-label={`查看大图：${turnLabelText} ${entry.from === "user" ? "用户图片" : "回复图片"}`}
+        className="relative flex aspect-video w-full cursor-pointer items-center justify-center overflow-hidden rounded-lg bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {src ? (
+          <img src={src} alt={turnLabelText} className="h-full w-full object-cover" />
+        ) : (
+          <span className="flex flex-col items-center gap-1 text-micro text-muted-foreground">
+            <IconPhoto size={18} aria-hidden />
+            <span>{sizeText || "加载中…"}</span>
+          </span>
+        )}
+      </button>
+      <div className="flex min-w-0 items-center justify-between gap-1 px-0.5">
+        <span className="min-w-0 truncate text-micro text-muted-foreground">
+          {`${turnLabelText} · ${entry.from === "user" ? "你" : "回复"}${sizeText ? " · " + sizeText : ""}`}
+        </span>
+        <Button variant="ghost" size="compact" onClick={() => onGo(entry.index)}>{"定位"}</Button>
+      </div>
+    </div>
+  );
+}
+
+/** Unified "Files & Images" asset panel: modified files, read/attached files, and full session image gallery. */
+export function FilesTab({
+  files,
+  items,
+  turns,
+  turnOf,
+  file,
+  onFile,
+  onAll,
+  onGo,
+  images,
+  onLoadImage,
+  onPreviewImage,
+  cwd,
+  project,
+  sessionKey,
+  slot,
+  canOpen,
+  historyAsk,
+  scrollRoot,
+}: {
+  files: ChangedFile[];
+  items: TranscriptItem[];
+  turns: ReaderTurn[];
+  turnOf: Int32Array;
+  file: string | null;
+  onFile: (path: string) => void;
+  onAll: () => void;
+  onGo: (index: number) => void;
+  images: Record<number, string>;
+  onLoadImage: (index: number) => void;
+  onPreviewImage: (index: number) => void;
+  cwd: string | null;
+  project: string | null;
+  sessionKey: string;
+  slot: number;
+  canOpen: boolean;
+  historyAsk: number;
+  scrollRoot: RefObject<HTMLDivElement | null>;
+}) {
   const [query, setQuery] = useState(""), needle = query.trim().toLowerCase(), folds = useFolds<string>(), { bind, layer } = useHoverCard();
+  const changedSet = useMemo(() => new Set(files.map(f => f.path.replace(/\\/g, "/").toLowerCase())), [files]);
+  const refFiles = useMemo(() => referencedFiles(items, turnOf, changedSet), [items, turnOf, changedSet]);
+  const gallery = useMemo(() => sessionImages(items, turnOf), [items, turnOf]);
+  const totalFiles = files.length + refFiles.length;
+  const [assetView, setAssetView] = useState<"files" | "images">(() => totalFiles === 0 && gallery.length > 0 ? "images" : "files");
+  useEffect(() => {
+    if (assetView === "images" && gallery.length === 0 && totalFiles > 0) setAssetView("files");
+  }, [assetView, gallery.length, totalFiles]);
+
   const shown = useMemo(() => needle ? files.filter(entry => relativePath(entry.path, cwd).toLowerCase().includes(needle)) : files, [files, needle, cwd]);
+  const shownRef = useMemo(() => needle ? refFiles.filter(entry => relativePath(entry.path, cwd).toLowerCase().includes(needle) || entry.name.toLowerCase().includes(needle)) : refFiles, [refFiles, needle, cwd]);
   const tree = useMemo(() => fileTree(shown.slice(0, ROWS), cwd), [shown, cwd]);
   const positions = useMemo(() => { const map = new Map<FileNode, number>(); const visit = (nodes: FileNode[]) => { for (const node of nodes) { map.set(node, map.size); visit(node.children); } }; visit(tree); return map; }, [tree]);
   const added = useMemo(() => files.reduce((sum, entry) => sum + entry.added, 0), [files]), removed = useMemo(() => files.reduce((sum, entry) => sum + entry.removed, 0), [files]);
-  const chosen = file ? files.find(entry => entry.path === file) ?? null : null, open = folds.isOpen(":root"), [flat, setFlat] = useState(flatFiles);
-  if (!files.length) return <EmptyState message="本次会话未改动文件。" />;
+  const chosen = file ? files.find(entry => entry.path === file) ?? null : null, open = folds.isOpen(":root"), refOpen = folds.isOpen(":refs"), [flat, setFlat] = useState(flatFiles);
+
+  if (!totalFiles && !gallery.length) return <EmptyState message="本次会话未涉及文件或图片。" />;
+
+  const REF_SOURCE_LABEL = { read: "读取", attached: "附件", cited: "引用" } as const;
+
   return <section className="flex min-h-full min-w-0 flex-col gap-2" data-reader-side-list="files">
-    {project ? <div className="flex min-w-0 shrink-0 items-center gap-2 px-1 py-0.5 text-caption text-foreground" title={cwd ?? project} data-files-workspace><IconFolder size={15} className="shrink-0 text-muted-foreground" aria-hidden /><span className="min-w-0 flex-1 truncate font-medium">{project}</span>{cwd ? <SessionOpenWith sessionKey={sessionKey} enabled targetKind="dir" title={"用本机编辑器打开项目目录：" + cwd} /> : null}</div> : null}
-    <div className="flex shrink-0 items-center gap-1">
-      <div className="min-w-0 flex-1"><SearchField value={query} onChange={value => setQuery(value.slice(0, 120))} maxLength={120} placeholder="筛选文件…" aria-label="筛选文件" variant="filled" /></div>
-      <span data-files-layout data-flat={flat || undefined}><IconButton icon={flat ? IconListTree : IconListDetails} label={flat ? "按文件夹显示" : "平铺显示"} onClick={() => { flatFiles = !flat; setFlat(!flat); }} /></span>
+    <div className="shrink-0" data-reader-asset-switch>
+      <Segmented
+        size="compact"
+        value={assetView}
+        onChange={setAssetView}
+        aria-label="切换文件或图片"
+        items={[
+          { value: "files", label: `文件${totalFiles ? " " + totalFiles : ""}` },
+          { value: "images", label: `图片${gallery.length ? " " + gallery.length : ""}` },
+        ]}
+      />
     </div>
-    <div className="flex min-w-0 flex-1 flex-col">
-      <SideRow lead={<IconListDetails size={16} className="text-muted-foreground" aria-hidden />} selected={!file} onClick={onAll} tail={<DiffCount added={added} removed={removed} />} attributes={{ "data-files-all": "" }}><span className="font-medium">{"所有更改"}</span></SideRow>
-      <SideRow lead={<TreeChevron open={open} />} expanded={open} onClick={() => folds.toggle(":root")} tail={files.length} attributes={{ "data-files-root": "" }}>{"已更改的文件"}</SideRow>
-      <WindowedList root={scrollRoot} enabled={shown.length > 40}>{open ? flat ? shown.slice(0, ROWS).map((entry, index) => { const parts = relativePath(entry.path, cwd).split("/"); return <WindowedItem key={entry.path} index={index} estimate={52} pinned={file === entry.path}><FileRow entry={entry} name={parts[parts.length - 1]} below={parts.slice(0, -1).join("/")} level={0} file={file} sessionKey={sessionKey} onFile={onFile} bind={bind} /></WindowedItem>; }) : <Branch nodes={tree} level={1} folds={folds} file={file} sessionKey={sessionKey} onFile={onFile} bind={bind} positions={positions} /> : null}</WindowedList>
-      {!shown.length ? <span className="px-2 py-1 text-caption text-muted-foreground">{"没有匹配的文件"}</span> : null}
-      {shown.length > ROWS ? <span className="px-2 py-1 text-caption text-muted-foreground">{"只列出前 " + ROWS + " 个"}</span> : null}
-    </div>
-    {chosen ? <div className="sticky bottom-0 flex min-w-0 flex-col bg-card" data-file-chosen>
-      <FileHistory key={chosen.path} sessionKey={sessionKey} path={chosen.path} slot={slot} canOpen={canOpen} ask={historyAsk} />
-    </div> : null}
+    {assetView === "images" ? (
+      gallery.length ? (
+        <div className="grid grid-cols-2 gap-2" data-reader-image-gallery>
+          {gallery.map(img => (
+            <GalleryTile
+              key={img.index}
+              entry={img}
+              turnLabelText={turns[img.turnIndex] ? turnName(turns[img.turnIndex]) : "开头"}
+              src={images[img.index]}
+              onLoad={onLoadImage}
+              onPreview={onPreviewImage}
+              onGo={onGo}
+            />
+          ))}
+        </div>
+      ) : <EmptyState message="本次会话没有包含图片。" />
+    ) : (
+      <>
+        {project ? <div className="flex min-w-0 shrink-0 items-center gap-2 px-1 py-0.5 text-caption text-foreground" title={cwd ?? project} data-files-workspace><IconFolder size={15} className="shrink-0 text-muted-foreground" aria-hidden /><span className="min-w-0 flex-1 truncate font-medium">{project}</span>{cwd ? <SessionOpenWith sessionKey={sessionKey} enabled targetKind="dir" title={"用本机编辑器打开项目目录：" + cwd} /> : null}</div> : null}
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="min-w-0 flex-1"><SearchField value={query} onChange={value => setQuery(value.slice(0, 120))} maxLength={120} placeholder="筛选文件…" aria-label="筛选文件" variant="filled" /></div>
+          {files.length ? <span data-files-layout data-flat={flat || undefined}><IconButton icon={flat ? IconListTree : IconListDetails} label={flat ? "按文件夹显示" : "平铺显示"} onClick={() => { flatFiles = !flat; setFlat(!flat); }} /></span> : null}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {files.length ? <>
+            <SideRow lead={<IconListDetails size={16} className="text-muted-foreground" aria-hidden />} selected={!file} onClick={onAll} tail={<DiffCount added={added} removed={removed} />} attributes={{ "data-files-all": "" }}><span className="font-medium">{"所有更改"}</span></SideRow>
+            <SideRow lead={<TreeChevron open={open} />} expanded={open} onClick={() => folds.toggle(":root")} tail={files.length} attributes={{ "data-files-root": "" }}>{"已更改的文件"}</SideRow>
+            <WindowedList root={scrollRoot} enabled={shown.length > 40}>{open ? flat ? shown.slice(0, ROWS).map((entry, index) => { const parts = relativePath(entry.path, cwd).split("/"); return <WindowedItem key={entry.path} index={index} estimate={52} pinned={file === entry.path}><FileRow entry={entry} name={parts[parts.length - 1]} below={parts.slice(0, -1).join("/")} level={0} file={file} sessionKey={sessionKey} onFile={onFile} bind={bind} /></WindowedItem>; }) : <Branch nodes={tree} level={1} folds={folds} file={file} sessionKey={sessionKey} onFile={onFile} bind={bind} positions={positions} /> : null}</WindowedList>
+          </> : null}
+          {refFiles.length ? <>
+            <SideRow lead={<TreeChevron open={refOpen} />} expanded={refOpen} onClick={() => folds.toggle(":refs")} tail={shownRef.length} attributes={{ "data-files-refs": "" }}>{"已读取与附件"}</SideRow>
+            {refOpen ? shownRef.slice(0, ROWS).map(entry => {
+              const rel = relativePath(entry.path, cwd);
+              const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+              const turnText = turns[entry.firstTurn] ? turnName(turns[entry.firstTurn]) : "开头";
+              return (
+                <SideRow
+                  key={entry.path}
+                  level={1}
+                  lead={<FileMark path={entry.path} />}
+                  tail={<Badge tone="neutral">{REF_SOURCE_LABEL[entry.source]}</Badge>}
+                  onClick={() => onGo(entry.indices[0])}
+                  title={entry.path}
+                  attributes={{ "data-ref-file": entry.path }}
+                  actions={<SessionOpenWith sessionKey={sessionKey} enabled targetKind="file" filePath={entry.path} title={"用本机编辑器打开 " + entry.path} />}
+                  below={<span className="wrap-anywhere text-muted-foreground">{[dir, turnText].filter(Boolean).join(" · ")}</span>}
+                >
+                  <span className="block wrap-anywhere text-foreground">{entry.name}</span>
+                </SideRow>
+              );
+            }) : null}
+          </> : null}
+          {!shown.length && !shownRef.length ? <span className="px-2 py-1 text-caption text-muted-foreground">{"没有匹配的文件"}</span> : null}
+          {shown.length > ROWS ? <span className="px-2 py-1 text-caption text-muted-foreground">{"只列出前 " + ROWS + " 个"}</span> : null}
+        </div>
+        {chosen ? <div className="sticky bottom-0 flex min-w-0 flex-col bg-card" data-file-chosen>
+          <FileHistory key={chosen.path} sessionKey={sessionKey} path={chosen.path} slot={slot} canOpen={canOpen} ask={historyAsk} />
+        </div> : null}
+      </>
+    )}
     {layer}
   </section>;
 }

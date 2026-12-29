@@ -598,34 +598,8 @@ export function App() {
   }, []);
   useEffect(() => {
     if (state.ready) startPricing();
-    if (!state.ready) return;
-    // Warm route chunks only after cold boot settles so startup network/parse stays completely unobstructed,
-    // while hover prefetch + delayed idle warm keeps subsequent tab switches synchronous.
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const warm = () => {
-      if (cancelled) return;
-      void Stats.preload();
-      void Sources.preload();
-      void Sessions.preload();
-      void Settings.preload();
-      void Projects.preload();
-      void QuickSwitch.preload();
-    };
-    const schedule = () => {
-      if (cancelled) return;
-      timer = setTimeout(warm, 180);
-    };
-    if (document.readyState === "complete") {
-      schedule();
-    } else {
-      window.addEventListener("load", schedule, { once: true });
-    }
-    return () => {
-      cancelled = true;
-      window.removeEventListener("load", schedule);
-      if (timer !== null) clearTimeout(timer);
-    };
+    // Do NOT eagerly parse all 6 heavy route chunks 180ms after cold boot —
+    // sidebar hover prefetch (`prefetchView`) keeps navigation crisp while saving ~8-15 MiB WebView2 RAM.
   }, [state.ready]);
   const [summaryLens, setSummaryLens] = useState<SummaryLens | null>(null);
   const navigateRef = useRef(shell.navigate);

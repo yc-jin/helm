@@ -943,7 +943,6 @@ body.dark .right-rail-ring-tip {
 }
 body[data-motion='full'] .right-rail-indicator[data-animated='true'] {
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms var(--ease-out);
-  will-change: transform;
 }
 body[data-motion='reduced'] .right-rail-indicator[data-animated='true'] {
   transition: opacity 160ms var(--ease-out);
@@ -1660,6 +1659,19 @@ body.dark .sidebar-account-popover {
 }
 .ff-reader-img-full {
   max-height: 76vh;
+}
+.ff-reader-img-zoom {
+  width: 180%;
+  max-width: none;
+}
+.ff-reader-scroll[data-find-open="true"] {
+  padding-top: 4.5rem;
+}
+.ff-reader-scroll[data-find-list-open="true"] {
+  padding-top: 19rem;
+}
+.ff-quick-switch-sheet {
+  max-height: min(68dvh, 560px);
 }
 body[data-motion='reduced'] .sidebar-group-caret,
 body[data-motion='reduced'] .right-rail-indicator::before {

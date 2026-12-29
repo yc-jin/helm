@@ -1,6 +1,21 @@
 import { useEffect, useState } from "react";
 
 // The app beside its window (src/quota/desktop-shell.js): tray, starting at login, quota notices. A browser preview has none of it.
+export interface DesktopWatchState {
+  enabled: boolean;
+  low: number;
+  reset: boolean;
+  dndEnabled?: boolean;
+  dndStart?: string;
+  dndEnd?: string;
+  minSeverity?: "info" | "warn" | "critical";
+  allowCriticalInDnd?: boolean;
+}
+export interface DesktopHotkeyState {
+  enabled: boolean;
+  accelerator: string;
+  target: "mini" | "main";
+}
 export interface DesktopShellState {
   tray: boolean;
   closeToTray: boolean;
@@ -9,7 +24,8 @@ export interface DesktopShellState {
   needsOnboarding?: boolean;
   notices: boolean;
   login: { available: boolean; open: boolean };
-  watch: { enabled: boolean; low: number; reset: boolean };
+  watch: DesktopWatchState;
+  hotkey?: DesktopHotkeyState;
   lows: number[];
 }
 export interface DesktopShellPatch {
@@ -17,7 +33,8 @@ export interface DesktopShellPatch {
   guided?: boolean;
   onboardingVersion?: number;
   login?: boolean;
-  watch?: Partial<DesktopShellState["watch"]>;
+  watch?: Partial<DesktopWatchState>;
+  hotkey?: Partial<DesktopHotkeyState>;
 }
 /** One line of a connection's recent reads, newest first; several reads with the same end share a line. */
 export interface ReadLine { at: string; ok: boolean; code?: string; message?: string | null; automatic: boolean; quiet?: boolean; count?: number }
@@ -83,10 +100,23 @@ export function useDesktopShell() {
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, []);
-  const set = (patch: DesktopShellPatch) => {
-    if (!window.shellBridge) return;
-    void window.shellBridge.set(patch).then(publish).catch(() => {
-      window.usageData?.toast("保存桌面设置失败，请稍后重试");
+  const set = (patch: DesktopShellPatch): Promise<boolean> => {
+    if (!window.shellBridge) return Promise.resolve(false);
+    return window.shellBridge.set(patch).then(value => {
+      publish(value);
+      return true;
+    }).catch((err: unknown) => {
+      const code = String(err ?? "");
+      if (code.includes("HOTKEY_CONFLICT")) {
+        window.usageData?.toast("该快捷键已被系统或其他程序占用，请换一个组合");
+      } else if (code.includes("HOTKEY_MODIFIER_REQUIRED")) {
+        window.usageData?.toast("全局热键至少需要包含 Ctrl / Alt / Shift 之一");
+      } else if (code.includes("HOTKEY_RESERVED") || code.includes("HOTKEY_INVALID")) {
+        window.usageData?.toast("该快捷键组合不可用，请重新选择");
+      } else {
+        window.usageData?.toast("保存桌面设置失败，请稍后重试");
+      }
+      return false;
     });
   };
   return { state: current, set };

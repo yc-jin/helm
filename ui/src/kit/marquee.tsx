@@ -46,6 +46,7 @@ function MarqueeSlider({
  * measures once and slides smoothly only if truncated and full motion is enabled. */
 export function Marquee({ text, children, title, className }: { text: string; children?: ReactNode; title?: string; className?: string }) {
   const root = useRef<HTMLSpanElement>(null);
+  const measureCache = useRef<{ text: string; width: number; overflow: boolean; distance: number } | null>(null);
   const { full } = useKitMotion();
   const [hoverState, setHoverState] = useState<{ pointed: boolean; active: boolean; overflow: boolean; distance: number }>({
     pointed: false,
@@ -56,15 +57,26 @@ export function Marquee({ text, children, title, className }: { text: string; ch
   const handleEnter = () => {
     const box = root.current;
     if (!box) return;
-    const inner = box.querySelector<HTMLElement>("[data-marquee-text]") ?? box;
-    const textWidth = Math.round(inner.scrollWidth);
     const boxWidth = Math.round(box.clientWidth);
-    const overflow = textWidth > boxWidth + 1;
+    const cached = measureCache.current;
+    let overflow: boolean;
+    let distance: number;
+    if (cached && cached.text === text && cached.width === boxWidth) {
+      overflow = cached.overflow;
+      distance = cached.distance;
+    } else {
+      const inner = box.querySelector<HTMLElement>("[data-marquee-text]") ?? box;
+      const textWidth = Math.round(inner.scrollWidth);
+      overflow = textWidth > boxWidth + 1;
+      distance = overflow ? textWidth + marquee.gap : 0;
+      measureCache.current = { text, width: boxWidth, overflow, distance };
+    }
+    if (!overflow && !hoverState.overflow && !hoverState.pointed) return;
     setHoverState({
       pointed: true,
       active: overflow && full,
       overflow,
-      distance: overflow ? textWidth + marquee.gap : 0,
+      distance,
     });
   };
   const handleLeave = () => {

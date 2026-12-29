@@ -69,6 +69,7 @@ pub struct TranscriptScan {
     kind: ScanKind,
     entries: Vec<Candidate>,
     roots: Value,
+    usage_dir: std::path::PathBuf,
     offset: usize,
 }
 
@@ -250,6 +251,7 @@ impl Store {
             },
             entries,
             roots: self.source_roots(),
+            usage_dir: std::path::PathBuf::from(&self.dir),
             offset: 0,
         }
     }
@@ -312,6 +314,7 @@ impl Store {
             kind,
             entries,
             roots: self.source_roots(),
+            usage_dir: std::path::PathBuf::from(&self.dir),
             offset,
         }
     }
@@ -348,7 +351,14 @@ impl TranscriptScan {
         };
         match &self.kind {
             ScanKind::Search(query) => {
-                let batch = sweep::search(&entries, &self.roots, query, DEFAULT_BUDGET, control)?;
+                let batch = sweep::search_with_index(
+                    &entries,
+                    &self.roots,
+                    query,
+                    Some(&self.usage_dir),
+                    DEFAULT_BUDGET,
+                    control,
+                )?;
                 Ok(stamped(
                     "TranscriptSearchV1",
                     "results",

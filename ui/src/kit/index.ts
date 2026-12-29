@@ -41,7 +41,7 @@ export { RangeCalendar } from "./range-calendar";
 export { AnchoredPopover, DateRangePopover, focusCalendarDay } from "./date-range-popover";
 export { MiniBars, WidgetCard, WidgetPlace, WidgetFigure, WidgetPill, WidgetDetails, WidgetCells, WidgetShares, WidgetLine, WidgetColumns, WidgetMonthLine, WidgetHeat, WidgetLanes, WidgetSpans, WidgetGraph, WidgetTileGrid, WidgetRingSummary, WidgetRankBars, WidgetBudgetTrack, WidgetDotMatrix, WidgetTools, WidgetTool, WidgetGrip, WidgetAddSlot, widgetTone } from "./widgets";
 export type { DetailRow, WidgetColorMode, WidgetSurface } from "./widgets";
-export { Markdown, Highlight, parseMarkdown, extractMarkdownHeadings, clearMarkdownCache } from "./markdown";
+export { Markdown, Highlight, parseFindTerms, matchesFindTerms, parseMarkdown, extractMarkdownHeadings, clearMarkdownCache } from "./markdown";
 export { clearCodeTokenCache } from "./code-tokens";
 export type { MarkdownHeading } from "./markdown";
 export { Marquee, SlideIn, Appear, ViewportAppear, TabPanel, DropdownPanel, DockMorph, PresenceList, PresenceItem } from "./marquee";
