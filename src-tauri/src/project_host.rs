@@ -13,7 +13,7 @@ use project_workspace::{
     group_project_candidates, project_id_for_key, project_source_label, read_saved_roots,
     summarize_pr_cost, summarize_worktree_costs, worktree_id_for_path, CleanArtifactItemResult,
     CleanItemStatus, CommitAttributionRecord, CreatePrRequest, DerivedWorktreeSeat,
-    GitInspectOptions, GitState, GithubInspectOptions, GovernanceRunRecord, NewWorkspaceEvent,
+    GitInspectOptions, GitState, GithubInspectOptions, NewWorkspaceEvent,
     PrCheckRecord, PrCostSummary, PrFactRecord, PrReviewThreadRecord, SessionAttributionInput,
     SharedCacheInfo, StorageProjectInput, StorageWorktreeInput, WorktreeCreateRequest,
     WorktreeDerivationInput, WorkspaceStateDb, WORKSPACE_STATE_DB_FILE,
@@ -503,6 +503,7 @@ fn resolve_worktree_path(
     }
 }
 
+#[cfg(feature = "workbench-extensions")]
 pub(super) fn resolve_project_worktree_dir(
     reader: &Reader,
     project_id: &str,
@@ -517,6 +518,7 @@ pub(super) fn resolve_project_worktree_dir(
     Ok((entry.id, effective_wt, path))
 }
 
+#[cfg(feature = "workbench-extensions")]
 pub(super) fn invalidate_overview_cache(reader: &Reader, project_id: &str) {
     invalidate_project_caches(reader, project_id);
 }
@@ -1913,7 +1915,9 @@ fn with_workspace_db<T>(
     res
 }
 
+#[cfg(feature = "workbench-extensions")]
 pub(super) fn record_governance_event(reader: &Reader, run: &helm_governance::EvidenceLedgerEntry) {
+    use project_workspace::GovernanceRunRecord;
     let _ = with_workspace_db(reader, |db| {
         let status_str = serde_json::to_value(run.overall_status)
             .ok()
@@ -1984,6 +1988,7 @@ pub(super) fn record_governance_event(reader: &Reader, run: &helm_governance::Ev
     });
 }
 
+#[cfg(feature = "workbench-extensions")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record_governance_action_event(
     reader: &Reader,

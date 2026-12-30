@@ -365,12 +365,14 @@ fn request(reader: &Reader, window: &WebviewWindow, action: &str, args: &[Value]
                     let (root, result) =
                         manager.apply_item(id.as_str().ok_or("CONFIG_PREVIEW_STALE")?, &backups)?;
                     reader.config.invalidate(&root);
+                    #[cfg(feature = "workbench-extensions")]
                     super::agent_mesh_host::invalidate_mcp_status_cache();
                     Ok(result)
                 }
                 ("plan", []) => Ok(plan(&session, &mut manager)),
                 ("repair", [ids]) => {
                     let out = repair(reader, &mut session, &mut manager, &backups, ids);
+                    #[cfg(feature = "workbench-extensions")]
                     super::agent_mesh_host::invalidate_mcp_status_cache();
                     out
                 }
@@ -383,6 +385,7 @@ fn request(reader: &Reader, window: &WebviewWindow, action: &str, args: &[Value]
                             restored += 1;
                         }
                     }
+                    #[cfg(feature = "workbench-extensions")]
                     super::agent_mesh_host::invalidate_mcp_status_cache();
                     Ok(
                         json!({"restored":restored,"left":size-restored,"state":session.state(&reader.usage_dir)}),
@@ -413,12 +416,14 @@ fn request(reader: &Reader, window: &WebviewWindow, action: &str, args: &[Value]
                         {
                             reader.config.invalidate(parent);
                         }
+                        #[cfg(feature = "workbench-extensions")]
                         super::agent_mesh_host::invalidate_mcp_status_cache();
                         result["records"] = json!(combined_history(&reader.usage_dir, &backups));
                         Ok(result)
                     } else {
                         let (root, mut result) = manager.restore_record(&backups, id_str)?;
                         reader.config.invalidate(&root);
+                        #[cfg(feature = "workbench-extensions")]
                         super::agent_mesh_host::invalidate_mcp_status_cache();
                         result["records"] = json!(combined_history(&reader.usage_dir, &backups));
                         Ok(result)

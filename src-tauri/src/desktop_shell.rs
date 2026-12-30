@@ -865,6 +865,7 @@ fn classify_quota_notice_severity(notice: &quota_watch::Notice) -> &'static str 
 
 /// Unified desktop notification gateway enforcing DND schedule, minimum severity,
 /// and 15-minute per-source cooldown across both quota watch and governance alerts.
+#[cfg(feature = "workbench-extensions")]
 pub fn send_app_notice(
     app: &AppHandle,
     source_key: &str,

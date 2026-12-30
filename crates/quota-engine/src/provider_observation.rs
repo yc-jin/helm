@@ -129,14 +129,25 @@ impl Transport for ProviderHttp {
     }
 }
 
-pub async fn observe_provider(
-    http: &ProviderHttp,
-    adapter: &str,
-    credential: &str,
-    project: Option<&Value>,
-    cancellation: &mut watch::Receiver<bool>,
-) -> Result<Observation, ObservationError> {
-    observe_with_cache(http, adapter, credential, project, cancellation, now_ms, true).await
+#[inline(never)]
+pub fn observe_provider<'a>(
+    http: &'a ProviderHttp,
+    adapter: &'a str,
+    credential: &'a str,
+    project: Option<&'a Value>,
+    cancellation: &'a mut watch::Receiver<bool>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Observation, ObservationError>> + Send + 'a>,
+> {
+    Box::pin(observe_with_cache(
+        http,
+        adapter,
+        credential,
+        project,
+        cancellation,
+        now_ms,
+        true,
+    ))
 }
 
 #[cfg(test)]

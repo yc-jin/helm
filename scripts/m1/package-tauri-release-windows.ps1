@@ -154,6 +154,12 @@ try {
     }
     & $tauriBin build --ci --bundles nsis --target $target --config $overlayPath -- @finalCargoArgs
     if ($LASTEXITCODE) { throw 'RELEASE_NSIS_BUILD_FAILED' }
+    $builtExe = Join-Path $targetRoot "$target/release/helm.exe"
+    if (-not (Test-Path -LiteralPath $builtExe -PathType Leaf)) {
+        throw "RELEASE_BINARY_MISSING:$builtExe"
+    }
+    & node scripts/m1/check-pe-stack.js $builtExe
+    if ($LASTEXITCODE) { throw 'RELEASE_STACK_FRAME_GATE_FAILED' }
     $bundle = Join-Path $targetRoot "$target/release/bundle/nsis"
     $packages = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File |
         Where-Object { $_.LastWriteTimeUtc -ge $started })

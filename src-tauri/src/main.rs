@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(feature = "workbench-extensions")]
 mod ade_dispatch;
 mod app_bus;
 #[cfg(feature = "workbench-extensions")]
@@ -17,10 +18,12 @@ mod dock_bar;
 mod global_hotkey;
 #[cfg(windows)]
 mod github_host;
+#[cfg(feature = "workbench-extensions")]
 mod mcp_installer;
 #[cfg(feature = "workbench-extensions")]
 mod mcp_server;
 mod mini_cache;
+#[cfg(feature = "workbench-extensions")]
 mod preview_bridge;
 #[cfg(windows)]
 mod quota_host;
@@ -35,6 +38,7 @@ mod single_instance;
 mod tray_card;
 #[cfg(windows)]
 mod update_host;
+#[cfg(feature = "workbench-extensions")]
 mod view_resolver;
 #[cfg(windows)]
 mod website_login;

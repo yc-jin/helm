@@ -79,7 +79,7 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 - **Verify SHA-256**: every release ships `nsis-receipt.json` alongside the installer. Verify integrity before installing:
 
 ```powershell
-Get-FileHash .\Helm_0.1.19_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Helm_0.1.20_x64-setup.exe -Algorithm SHA256
 ```
 
 - **Updater manifest**: when configured in release CI, `latest-tauri.json` carries a separate Ed25519 Tauri updater signature (independent of Windows Authenticode).

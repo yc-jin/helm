@@ -118,7 +118,17 @@ impl QuotaHost {
         result
     }
 
-    async fn observe(&self, mut request: ReadAccount) -> Result<ReadResult, ObservationError> {
+    #[inline(never)]
+    fn observe<'a>(
+        &'a self,
+        request: ReadAccount,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<ReadResult, ObservationError>> + Send + 'a>,
+    > {
+        Box::pin(self.observe_inner(request))
+    }
+
+    async fn observe_inner(&self, mut request: ReadAccount) -> Result<ReadResult, ObservationError> {
         if self.probe {
             let raw = match (request.adapter.as_str(), request.secret.credential.as_str()) {
                 ("deepseek-api", "synthetic-fixture-key") => json!({"is_available":true,
@@ -1260,7 +1270,16 @@ impl QuotaHost {
     }
 }
 
-async fn website_login(
+#[inline(never)]
+fn website_login<'a>(
+    host: &'a QuotaHost,
+    app: &'a AppHandle,
+    request: &'a LoginRequest,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), AccountError>> + Send + 'a>> {
+    Box::pin(website_login_inner(host, app, request))
+}
+
+async fn website_login_inner(
     host: &QuotaHost,
     app: &AppHandle,
     request: &LoginRequest,
@@ -1323,7 +1342,16 @@ pub async fn quota_provider_website_login(
     provider_reply(&host, result)
 }
 
-async fn client_login(
+#[inline(never)]
+fn client_login<'a>(
+    host: &'a QuotaHost,
+    app: &'a AppHandle,
+    request: &'a LoginRequest,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), AccountError>> + Send + 'a>> {
+    Box::pin(client_login_inner(host, app, request))
+}
+
+async fn client_login_inner(
     host: &QuotaHost,
     app: &AppHandle,
     request: &LoginRequest,

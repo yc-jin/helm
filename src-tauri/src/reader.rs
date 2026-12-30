@@ -68,9 +68,11 @@ mod price_sync;
 #[path = "project_host.rs"]
 mod project_host;
 
+#[cfg(feature = "workbench-extensions")]
 #[path = "governance_host.rs"]
 mod governance_host;
 
+#[cfg(feature = "workbench-extensions")]
 #[path = "agent_mesh_host.rs"]
 mod agent_mesh_host;
 
@@ -416,6 +418,7 @@ struct Reader {
     #[cfg(windows)]
     agent_setup: agent_setup_host::SetupHost,
     projects: project_host::ProjectHost,
+    #[cfg(feature = "workbench-extensions")]
     governance: helm_governance::GovernanceScheduler,
     custom_protected: Vec<String>,
     roots: Value,
@@ -2355,6 +2358,7 @@ fn release_store_inner(app: &AppHandle) {
         }
         usage_engine::transcript::clear_find_cache();
         reader.projects.trim_caches();
+        #[cfg(feature = "workbench-extensions")]
         agent_mesh_host::trim_mesh_caches();
         crate::mini_cache::reclaim_process_memory();
     }
@@ -2924,9 +2928,504 @@ fn is_command_allowed_for_label(label: &str, command: &str) -> bool {
     false
 }
 
-fn local_ipc(
-    dispatch: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
-) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommandDomain {
+    Quota,
+    Github,
+    ShellTrayUpdate,
+    UsageCore,
+    UsageExportOpen,
+    UsagePricingCustom,
+    UsageAgentsConfig,
+    UsageTranscript,
+    ProjectCore,
+    ProjectGitStorage,
+    #[cfg(feature = "workbench-extensions")]
+    Governance,
+    #[cfg(feature = "workbench-extensions")]
+    MeshCore,
+    #[cfg(feature = "workbench-extensions")]
+    MeshViewStyle,
+    #[cfg(feature = "workbench-extensions")]
+    MeshOpsComm,
+}
+
+fn command_domain(command: &str) -> Option<CommandDomain> {
+    if command.starts_with("quota_") {
+        return Some(CommandDomain::Quota);
+    }
+    if command.starts_with("github_") {
+        return Some(CommandDomain::Github);
+    }
+    if command.starts_with("shell_")
+        || command.starts_with("tray_")
+        || command.starts_with("update_")
+        || command.starts_with("desktop_")
+        || command == "probe_close"
+    {
+        return Some(CommandDomain::ShellTrayUpdate);
+    }
+    if command.starts_with("usage_") {
+        if command.starts_with("usage_config_")
+            || command.starts_with("usage_agent")
+            || command.starts_with("usage_installer")
+            || command.starts_with("usage_codex_")
+        {
+            return Some(CommandDomain::UsageAgentsConfig);
+        }
+        if command.starts_with("usage_custom_")
+            || command.starts_with("usage_price")
+            || matches!(
+                command,
+                "usage_pricing" | "usage_subscription" | "usage_billing_save" | "usage_reprice"
+            )
+        {
+            return Some(CommandDomain::UsagePricingCustom);
+        }
+        if command.starts_with("usage_transcript")
+            || command.starts_with("usage_session")
+            || command == "usage_search_transcripts"
+        {
+            return Some(CommandDomain::UsageTranscript);
+        }
+        if command.starts_with("usage_export_")
+            || command.starts_with("usage_copy_")
+            || command.starts_with("usage_open_")
+        {
+            return Some(CommandDomain::UsageExportOpen);
+        }
+        return Some(CommandDomain::UsageCore);
+    }
+    if command.starts_with("project_") {
+        if command.starts_with("project_git_")
+            || command.starts_with("project_worktree_")
+            || command.starts_with("project_github_")
+            || command.starts_with("project_pr_")
+            || command.starts_with("project_storage_")
+        {
+            return Some(CommandDomain::ProjectGitStorage);
+        }
+        return Some(CommandDomain::ProjectCore);
+    }
+    #[cfg(feature = "workbench-extensions")]
+    if command.starts_with("governance_") {
+        return Some(CommandDomain::Governance);
+    }
+    #[cfg(feature = "workbench-extensions")]
+    if command.starts_with("mesh_") {
+        if command.starts_with("mesh_style_")
+            || command.starts_with("mesh_view_")
+            || command.starts_with("mesh_context_")
+            || command.starts_with("mesh_session_")
+            || command.starts_with("mesh_handoff_")
+            || command.starts_with("mesh_lesson_")
+        {
+            return Some(CommandDomain::MeshViewStyle);
+        }
+        if command.starts_with("mesh_visual_")
+            || command.starts_with("mesh_compare_")
+            || command.starts_with("mesh_finding_")
+            || command.starts_with("mesh_perf_")
+            || command.starts_with("mesh_signals_")
+            || command.starts_with("mesh_report_")
+            || command.starts_with("mesh_comm_")
+        {
+            return Some(CommandDomain::MeshOpsComm);
+        }
+        return Some(CommandDomain::MeshCore);
+    }
+    None
+}
+
+// Each domain dispatcher is `#[inline(never)]` so LLVM under `panic = "unwind"` + LTO
+// keeps every IPC stack frame small instead of merging all 240+ command arms into one
+// >1 MiB function that overflows Windows' default thread stack via `__chkstk`.
+#[inline(always)]
+fn invoke_with_handler(
+    invoke: tauri::ipc::Invoke<tauri::Wry>,
+    handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+) -> bool {
+    handler(invoke)
+}
+
+#[cfg(windows)]
+#[inline(never)]
+fn dispatch_quota(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        crate::quota_host::quota_get,
+        crate::codex_host::quota_choose_executable,
+        crate::codex_host::quota_login,
+        crate::codex_host::quota_cancel,
+        crate::codex_host::quota_refresh,
+        crate::codex_host::quota_remove,
+        crate::quota_host::quota_providers,
+        crate::quota_host::quota_provider_connect,
+        crate::quota_host::quota_provider_website_login,
+        crate::quota_host::quota_provider_client_login,
+        crate::quota_host::quota_provider_website_cancel,
+        crate::quota_host::quota_provider_guide,
+        crate::quota_host::quota_provider_passive_guide,
+        crate::quota_host::quota_provider_action,
+        crate::quota_host::quota_provider_experimental,
+        crate::quota_host::quota_refresh_all,
+        crate::quota_host::quota_set_auto_refresh,
+        agent_setup_host::quota_discover_antigravity,
+        agent_setup_host::quota_antigravity_setup,
+        agent_setup_host::quota_antigravity_setup_action,
+    ])
+}
+
+#[cfg(not(windows))]
+#[inline(never)]
+fn dispatch_quota(_invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    false
+}
+
+#[cfg(windows)]
+#[inline(never)]
+fn dispatch_github(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        crate::github_host::github_get,
+        crate::github_host::github_connect,
+        crate::github_host::github_connect_token,
+        crate::github_host::github_connect_gh,
+        crate::github_host::github_create_repo,
+        crate::github_host::github_repo_overview,
+        crate::github_host::github_search_repos,
+        crate::github_host::github_inspect_remote_repo,
+        crate::github_host::github_remote_file,
+        crate::github_host::github_cancel,
+        crate::github_host::github_disconnect,
+        crate::github_host::github_repositories,
+        crate::github_host::github_set_sync,
+        crate::github_host::github_sync_now,
+        crate::github_host::github_copy_code,
+        crate::github_host::github_open,
+    ])
+}
+
+#[cfg(not(windows))]
+#[inline(never)]
+fn dispatch_github(_invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    false
+}
+
+#[inline(never)]
+fn dispatch_shell_tray_update(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        #[cfg(windows)]
+        crate::desktop_shell::shell_get,
+        #[cfg(windows)]
+        crate::desktop_shell::shell_set,
+        #[cfg(windows)]
+        crate::desktop_shell::shell_read_history,
+        #[cfg(windows)]
+        crate::update_host::update_get,
+        #[cfg(windows)]
+        crate::update_host::update_check,
+        #[cfg(windows)]
+        crate::update_host::update_cancel,
+        #[cfg(windows)]
+        crate::update_host::update_install,
+        #[cfg(windows)]
+        crate::update_host::update_open,
+        #[cfg(windows)]
+        crate::tray_card::tray_rows,
+        #[cfg(windows)]
+        crate::tray_card::tray_snapshot,
+        #[cfg(windows)]
+        crate::tray_card::tray_size,
+        #[cfg(windows)]
+        crate::tray_card::tray_open,
+        #[cfg(windows)]
+        crate::tray_card::tray_refresh,
+        #[cfg(windows)]
+        crate::tray_card::tray_set_dock_pins,
+        #[cfg(windows)]
+        crate::tray_card::tray_set_lightweight,
+        #[cfg(windows)]
+        crate::tray_card::tray_set_pinned,
+        #[cfg(windows)]
+        crate::tray_card::tray_set_drawer,
+        #[cfg(windows)]
+        crate::tray_card::tray_widgets_save,
+        #[cfg(windows)]
+        crate::tray_card::tray_quit,
+        #[cfg(windows)]
+        crate::tray_card::tray_dismiss,
+        desktop_take_open_command,
+        probe_close,
+        window_shell::desktop_state,
+        window_shell::desktop_caption,
+        window_shell::desktop_theme,
+        window_shell::desktop_menu,
+        desktop_toggle_mini,
+    ])
+}
+
+#[inline(never)]
+fn dispatch_usage_agents_config(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        #[cfg(windows)]
+        config_host::usage_config_state,
+        #[cfg(windows)]
+        config_host::usage_config_choose,
+        #[cfg(windows)]
+        config_host::usage_config_check,
+        #[cfg(windows)]
+        config_host::usage_config_forget,
+        #[cfg(windows)]
+        config_host::usage_config_cancel,
+        #[cfg(windows)]
+        config_host::usage_config_manage,
+        #[cfg(windows)]
+        agent_inventory_host::usage_agents,
+        #[cfg(windows)]
+        agent_install_host::usage_installers,
+        #[cfg(windows)]
+        agent_install_host::usage_installer_action,
+        #[cfg(windows)]
+        agent_setup_host::usage_agent_setup,
+        #[cfg(windows)]
+        agent_setup_host::usage_agent_setup_action,
+        usage_agent_use,
+        codex_maintenance_host::usage_codex_preview,
+        codex_maintenance_host::usage_codex_apply,
+    ])
+}
+
+#[inline(never)]
+fn dispatch_usage_pricing_custom(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        usage_custom_draft,
+        usage_custom_choose,
+        usage_custom_sample,
+        usage_custom_preview,
+        usage_custom_apply,
+        usage_custom_change,
+        usage_custom_import,
+        usage_custom_export,
+        usage_pricing,
+        usage_price_save,
+        usage_subscription,
+        usage_price_reset,
+        usage_billing_save,
+        price_sync::usage_price_sync,
+        price_sync::usage_price_auto,
+        usage_price_probe,
+        usage_price_try,
+        usage_price_plan,
+        usage_reprice,
+    ])
+}
+
+#[inline(never)]
+fn dispatch_usage_transcript(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        usage_sessions,
+        usage_session_summary,
+        usage_session_labels,
+        usage_session_label,
+        usage_transcript_copy,
+        usage_transcript_export,
+        usage_transcript,
+        usage_transcript_part,
+        usage_transcript_find,
+        usage_transcript_stamp,
+        usage_transcript_facts,
+        usage_search_transcripts,
+        usage_transcript_file_history,
+    ])
+}
+
+#[inline(never)]
+fn dispatch_usage_export_open(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        usage_open_data,
+        usage_export_statistics,
+        usage_export_cost,
+        usage_export_projects,
+        usage_export_markdown,
+        usage_copy_text,
+        usage_copy_resume,
+        usage_open_link,
+        usage_open_folder,
+        usage_open_with,
+    ])
+}
+
+#[inline(never)]
+fn dispatch_usage_core(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        usage_get,
+        usage_refresh,
+        usage_performance_state,
+        usage_statistics_diagnostics,
+        usage_set_refresh_interval,
+        usage_sources,
+        usage_connections,
+        usage_connections_v2,
+        usage_set_enabled,
+        usage_choose_source,
+        usage_change_source,
+        usage_reveal_source,
+        usage_data_info,
+        usage_workbench,
+        usage_attention,
+        usage_request_logs,
+        usage_workbench_save,
+    ])
+}
+
+#[inline(never)]
+fn dispatch_project_core(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        project_host::project_list,
+        project_host::project_add,
+        project_host::project_clone_github,
+        project_host::project_remove,
+        project_host::project_overview,
+        project_host::project_read_doc,
+        project_host::project_read_file,
+        project_host::project_read_image,
+        project_host::project_open_with_apps,
+        project_host::project_open_with,
+        project_host::project_collaboration_state,
+        project_host::project_timeline,
+        project_host::project_board_snapshot,
+        project_host::project_recap_summary,
+        project_host::project_open_folder,
+        project_host::project_open_url,
+    ])
+}
+
+#[inline(never)]
+fn dispatch_project_git_storage(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        project_host::project_git_state,
+        project_host::project_git_commit,
+        project_host::project_git_diff,
+        project_host::project_git_fetch,
+        project_host::project_worktree_create,
+        project_host::project_worktree_create_with_task,
+        project_host::project_worktree_remove,
+        project_host::project_github_state,
+        project_host::project_pr_detail,
+        project_host::project_github_create_pr,
+        project_host::project_storage_inspect,
+        project_host::project_storage_clean,
+        project_host::project_storage_finding_resolve,
+        project_host::project_storage_rule_delete,
+    ])
+}
+
+#[cfg(feature = "workbench-extensions")]
+#[inline(never)]
+fn dispatch_governance(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        governance_host::governance_state,
+        governance_host::governance_run,
+        governance_host::governance_cancel,
+        governance_host::governance_save_contract,
+        governance_host::governance_clear_contract,
+        governance_host::governance_save_policy,
+        governance_host::governance_set_trust,
+        governance_host::governance_init_review,
+        governance_host::governance_sync_hooks,
+        governance_host::governance_save_budget,
+        governance_host::governance_reset_breaker,
+        governance_host::governance_approve_violation,
+        governance_host::governance_revoke_approval,
+        governance_host::governance_revert_file,
+        governance_host::governance_run_check,
+        governance_host::governance_set_tool_ignored,
+        governance_host::governance_trace_files,
+        governance_host::governance_custom_rule_trust,
+        governance_host::governance_custom_rule_delete,
+        governance_host::governance_agent_report_resolve,
+    ])
+}
+
+#[cfg(feature = "workbench-extensions")]
+#[inline(never)]
+fn dispatch_mesh_core(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        agent_mesh_host::mesh_snapshot,
+        agent_mesh_host::mesh_connect_mcp,
+        agent_mesh_host::mesh_connect_hooks,
+        agent_mesh_host::mesh_pick_mcp_config,
+        agent_mesh_host::mesh_reset_mcp_config_override,
+        agent_mesh_host::mesh_pick_custom_agent_file,
+        agent_mesh_host::mesh_upsert_custom_agent,
+        agent_mesh_host::mesh_remove_custom_agent,
+        agent_mesh_host::mesh_open_review,
+        agent_mesh_host::mesh_cancel_review,
+        agent_mesh_host::mesh_delete_review,
+        agent_mesh_host::mesh_cleanup_directive,
+        agent_mesh_host::mesh_clean_orphan_cargo,
+        agent_mesh_host::mesh_import_playbook,
+        agent_mesh_host::mesh_open_playbooks_dir,
+        agent_mesh_host::mesh_scorecard_evaluate,
+        agent_mesh_host::mesh_launch_agent_terminal,
+        agent_mesh_host::mesh_revision,
+        agent_mesh_host::mesh_workspace_list,
+        agent_mesh_host::mesh_workspace_upsert,
+        agent_mesh_host::mesh_workspace_respond,
+        agent_mesh_host::mesh_workspace_delete,
+        agent_mesh_host::mesh_sync_skills,
+        agent_mesh_host::mesh_install_cli_shim,
+    ])
+}
+
+#[cfg(feature = "workbench-extensions")]
+#[inline(never)]
+fn dispatch_mesh_view_style(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        agent_mesh_host::mesh_style_get,
+        agent_mesh_host::mesh_style_set,
+        agent_mesh_host::mesh_style_reset,
+        agent_mesh_host::mesh_style_apply_proposal,
+        agent_mesh_host::mesh_view_resolve,
+        agent_mesh_host::mesh_view_confirm,
+        agent_mesh_host::mesh_view_pin,
+        agent_mesh_host::mesh_view_delete,
+        agent_mesh_host::mesh_view_import_template,
+        agent_mesh_host::mesh_context_health,
+        agent_mesh_host::mesh_session_bloat,
+        agent_mesh_host::mesh_handoff_build,
+        agent_mesh_host::mesh_lesson_add,
+        agent_mesh_host::mesh_lesson_delete,
+    ])
+}
+
+#[cfg(feature = "workbench-extensions")]
+#[inline(never)]
+fn dispatch_mesh_ops_comm(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    invoke_with_handler(invoke, tauri::generate_handler![
+        agent_mesh_host::mesh_visual_gate_get,
+        agent_mesh_host::mesh_visual_gate_set,
+        agent_mesh_host::mesh_compare_list,
+        agent_mesh_host::mesh_compare_upsert,
+        agent_mesh_host::mesh_compare_delete,
+        agent_mesh_host::mesh_compare_bridge_prepare,
+        agent_mesh_host::mesh_visual_annotate,
+        agent_mesh_host::mesh_finding_promote_lesson,
+        agent_mesh_host::mesh_perf_list,
+        agent_mesh_host::mesh_perf_record,
+        agent_mesh_host::mesh_perf_probe_http,
+        agent_mesh_host::mesh_perf_delete,
+        agent_mesh_host::mesh_perf_dispatch_finding,
+        agent_mesh_host::mesh_signals_list,
+        agent_mesh_host::mesh_signals_ack,
+        agent_mesh_host::mesh_report_ui_fault,
+        agent_mesh_host::mesh_comm_send,
+        agent_mesh_host::mesh_comm_dismiss_notice,
+        agent_mesh_host::mesh_comm_update_policy,
+        agent_mesh_host::mesh_comm_ack_all,
+    ])
+}
+
+fn local_ipc() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
     move |invoke| {
         let label = invoke.message.webview_ref().label();
         let command = invoke.message.command();
@@ -2935,7 +3434,27 @@ fn local_ipc(
             invoke.resolver.reject(IPC_SENDER_REJECTED);
             return true;
         }
-        dispatch(invoke)
+        match command_domain(command) {
+            Some(CommandDomain::Quota) => dispatch_quota(invoke),
+            Some(CommandDomain::Github) => dispatch_github(invoke),
+            Some(CommandDomain::ShellTrayUpdate) => dispatch_shell_tray_update(invoke),
+            Some(CommandDomain::UsageCore) => dispatch_usage_core(invoke),
+            Some(CommandDomain::UsageExportOpen) => dispatch_usage_export_open(invoke),
+            Some(CommandDomain::UsagePricingCustom) => dispatch_usage_pricing_custom(invoke),
+            Some(CommandDomain::UsageAgentsConfig) => dispatch_usage_agents_config(invoke),
+            Some(CommandDomain::UsageTranscript) => dispatch_usage_transcript(invoke),
+            Some(CommandDomain::ProjectCore) => dispatch_project_core(invoke),
+            Some(CommandDomain::ProjectGitStorage) => dispatch_project_git_storage(invoke),
+            #[cfg(feature = "workbench-extensions")]
+            Some(CommandDomain::Governance) => dispatch_governance(invoke),
+            #[cfg(feature = "workbench-extensions")]
+            Some(CommandDomain::MeshCore) => dispatch_mesh_core(invoke),
+            #[cfg(feature = "workbench-extensions")]
+            Some(CommandDomain::MeshViewStyle) => dispatch_mesh_view_style(invoke),
+            #[cfg(feature = "workbench-extensions")]
+            Some(CommandDomain::MeshOpsComm) => dispatch_mesh_ops_comm(invoke),
+            None => false,
+        }
     }
 }
 
@@ -3080,6 +3599,7 @@ pub fn run() -> Result<(), String> {
                 #[cfg(windows)]
                 agent_setup: agent_setup_host::SetupHost::default(),
                 projects: project_host::ProjectHost::default(),
+                #[cfg(feature = "workbench-extensions")]
                 governance: helm_governance::GovernanceScheduler::default(),
                 custom_protected,
                 price_sync: price_sync::PriceSync::default(),
@@ -3121,319 +3641,7 @@ pub fn run() -> Result<(), String> {
             app.manage(reader);
             setup(app, &quota_dir)
         })
-        .invoke_handler(local_ipc(tauri::generate_handler![
-            #[cfg(windows)]
-            crate::quota_host::quota_get,
-            #[cfg(windows)]
-            crate::desktop_shell::shell_get,
-            #[cfg(windows)]
-            crate::desktop_shell::shell_set,
-            #[cfg(windows)]
-            crate::desktop_shell::shell_read_history,
-            #[cfg(windows)]
-            crate::github_host::github_get,
-            #[cfg(windows)]
-            crate::github_host::github_connect,
-            #[cfg(windows)]
-            crate::github_host::github_connect_token,
-            #[cfg(windows)]
-            crate::github_host::github_connect_gh,
-            #[cfg(windows)]
-            crate::github_host::github_create_repo,
-            #[cfg(windows)]
-            crate::github_host::github_repo_overview,
-            #[cfg(windows)]
-            crate::github_host::github_search_repos,
-            #[cfg(windows)]
-            crate::github_host::github_inspect_remote_repo,
-            #[cfg(windows)]
-            crate::github_host::github_remote_file,
-            #[cfg(windows)]
-            crate::github_host::github_cancel,
-            #[cfg(windows)]
-            crate::github_host::github_disconnect,
-            #[cfg(windows)]
-            crate::github_host::github_repositories,
-            #[cfg(windows)]
-            crate::github_host::github_set_sync,
-            #[cfg(windows)]
-            crate::github_host::github_sync_now,
-            #[cfg(windows)]
-            crate::github_host::github_copy_code,
-            #[cfg(windows)]
-            crate::github_host::github_open,
-            #[cfg(windows)]
-            crate::update_host::update_get,
-            #[cfg(windows)]
-            crate::update_host::update_check,
-            #[cfg(windows)]
-            crate::update_host::update_cancel,
-            #[cfg(windows)]
-            crate::update_host::update_install,
-            #[cfg(windows)]
-            crate::update_host::update_open,
-            #[cfg(windows)]
-            crate::codex_host::quota_choose_executable,
-            #[cfg(windows)]
-            crate::codex_host::quota_login,
-            #[cfg(windows)]
-            crate::codex_host::quota_cancel,
-            #[cfg(windows)]
-            crate::codex_host::quota_refresh,
-            #[cfg(windows)]
-            crate::codex_host::quota_remove,
-            #[cfg(windows)]
-            crate::quota_host::quota_providers,
-            #[cfg(windows)]
-            crate::quota_host::quota_provider_connect,
-            #[cfg(windows)]
-            crate::quota_host::quota_provider_website_login,
-            #[cfg(windows)]
-            crate::quota_host::quota_provider_client_login,
-            #[cfg(windows)]
-            crate::quota_host::quota_provider_website_cancel,
-            #[cfg(windows)]
-            crate::quota_host::quota_provider_guide,
-            #[cfg(windows)]
-            crate::quota_host::quota_provider_passive_guide,
-            #[cfg(windows)]
-            crate::quota_host::quota_provider_action,
-            #[cfg(windows)]
-            crate::quota_host::quota_provider_experimental,
-            #[cfg(windows)]
-            crate::quota_host::quota_refresh_all,
-            #[cfg(windows)]
-            crate::quota_host::quota_set_auto_refresh,
-            #[cfg(windows)]
-            crate::tray_card::tray_rows,
-            #[cfg(windows)]
-            crate::tray_card::tray_snapshot,
-            #[cfg(windows)]
-            crate::tray_card::tray_size,
-            #[cfg(windows)]
-            crate::tray_card::tray_open,
-            #[cfg(windows)]
-            crate::tray_card::tray_refresh,
-            #[cfg(windows)]
-            crate::tray_card::tray_set_dock_pins,
-            #[cfg(windows)]
-            crate::tray_card::tray_set_lightweight,
-            #[cfg(windows)]
-            crate::tray_card::tray_set_pinned,
-            #[cfg(windows)]
-            crate::tray_card::tray_set_drawer,
-            #[cfg(windows)]
-            crate::tray_card::tray_widgets_save,
-            #[cfg(windows)]
-            crate::tray_card::tray_quit,
-            #[cfg(windows)]
-            crate::tray_card::tray_dismiss,
-            desktop_take_open_command,
-            usage_get,
-            usage_refresh,
-            usage_performance_state,
-            usage_statistics_diagnostics,
-            usage_set_refresh_interval,
-            usage_sessions,
-            usage_session_summary,
-            usage_sources,
-            #[cfg(windows)]
-            config_host::usage_config_state,
-            #[cfg(windows)]
-            config_host::usage_config_choose,
-            #[cfg(windows)]
-            config_host::usage_config_check,
-            #[cfg(windows)]
-            config_host::usage_config_forget,
-            #[cfg(windows)]
-            config_host::usage_config_cancel,
-            #[cfg(windows)]
-            config_host::usage_config_manage,
-            #[cfg(windows)]
-            agent_inventory_host::usage_agents,
-            #[cfg(windows)]
-            agent_install_host::usage_installers,
-            #[cfg(windows)]
-            agent_install_host::usage_installer_action,
-            #[cfg(windows)]
-            agent_setup_host::usage_agent_setup,
-            #[cfg(windows)]
-            agent_setup_host::usage_agent_setup_action,
-            #[cfg(windows)]
-            agent_setup_host::quota_discover_antigravity,
-            #[cfg(windows)]
-            agent_setup_host::quota_antigravity_setup,
-            #[cfg(windows)]
-            agent_setup_host::quota_antigravity_setup_action,
-            usage_agent_use,
-            codex_maintenance_host::usage_codex_preview,
-            codex_maintenance_host::usage_codex_apply,
-            usage_custom_draft,
-            usage_custom_choose,
-            usage_custom_sample,
-            usage_custom_preview,
-            usage_custom_apply,
-            usage_custom_change,
-            usage_custom_import,
-            usage_custom_export,
-            usage_connections,
-            usage_connections_v2,
-            usage_set_enabled,
-            usage_choose_source,
-            usage_change_source,
-            usage_reveal_source,
-            usage_data_info,
-            usage_open_data,
-            usage_workbench,
-            usage_attention,
-            usage_request_logs,
-            usage_pricing,
-            usage_price_save,
-            usage_subscription,
-            usage_price_reset,
-            usage_billing_save,
-            price_sync::usage_price_sync,
-            price_sync::usage_price_auto,
-            usage_price_probe,
-            usage_price_try,
-            usage_price_plan,
-            usage_reprice,
-            usage_workbench_save,
-            usage_export_statistics,
-            usage_export_cost,
-            usage_export_projects,
-            usage_transcript_copy,
-            usage_transcript_export,
-            usage_export_markdown,
-            usage_copy_text,
-            usage_copy_resume,
-            usage_open_link,
-            usage_open_folder,
-            usage_open_with,
-            usage_session_labels,
-            usage_session_label,
-            usage_transcript,
-            usage_transcript_part,
-            usage_transcript_find,
-            usage_transcript_stamp,
-            usage_transcript_facts,
-            usage_search_transcripts,
-            usage_transcript_file_history,
-            probe_close,
-            window_shell::desktop_state,
-            window_shell::desktop_caption,
-            window_shell::desktop_theme,
-            window_shell::desktop_menu,
-            desktop_toggle_mini,
-            project_host::project_list,
-            project_host::project_add,
-            project_host::project_clone_github,
-            project_host::project_remove,
-            project_host::project_overview,
-            project_host::project_read_doc,
-            project_host::project_read_file,
-            project_host::project_read_image,
-            project_host::project_open_with_apps,
-            project_host::project_open_with,
-            project_host::project_git_state,
-            project_host::project_git_commit,
-            project_host::project_git_diff,
-            project_host::project_git_fetch,
-            project_host::project_worktree_create,
-            project_host::project_worktree_create_with_task,
-            project_host::project_worktree_remove,
-            project_host::project_github_state,
-            project_host::project_pr_detail,
-            project_host::project_collaboration_state,
-            project_host::project_timeline,
-            project_host::project_board_snapshot,
-            project_host::project_recap_summary,
-            project_host::project_github_create_pr,
-            project_host::project_storage_inspect,
-            project_host::project_storage_clean,
-            project_host::project_storage_finding_resolve,
-            project_host::project_storage_rule_delete,
-            project_host::project_open_folder,
-            project_host::project_open_url,
-            governance_host::governance_state,
-            governance_host::governance_run,
-            governance_host::governance_cancel,
-            governance_host::governance_save_contract,
-            governance_host::governance_clear_contract,
-            governance_host::governance_save_policy,
-            governance_host::governance_set_trust,
-            governance_host::governance_init_review,
-            governance_host::governance_sync_hooks,
-            governance_host::governance_save_budget,
-            governance_host::governance_reset_breaker,
-            governance_host::governance_approve_violation,
-            governance_host::governance_revoke_approval,
-            governance_host::governance_revert_file,
-            governance_host::governance_run_check,
-            governance_host::governance_set_tool_ignored,
-            governance_host::governance_trace_files,
-            governance_host::governance_custom_rule_trust,
-            governance_host::governance_custom_rule_delete,
-            governance_host::governance_agent_report_resolve,
-            agent_mesh_host::mesh_snapshot,
-            agent_mesh_host::mesh_connect_mcp,
-            agent_mesh_host::mesh_connect_hooks,
-            agent_mesh_host::mesh_pick_mcp_config,
-            agent_mesh_host::mesh_reset_mcp_config_override,
-            agent_mesh_host::mesh_pick_custom_agent_file,
-            agent_mesh_host::mesh_upsert_custom_agent,
-            agent_mesh_host::mesh_remove_custom_agent,
-            agent_mesh_host::mesh_open_review,
-            agent_mesh_host::mesh_cancel_review,
-            agent_mesh_host::mesh_delete_review,
-            agent_mesh_host::mesh_cleanup_directive,
-            agent_mesh_host::mesh_clean_orphan_cargo,
-            agent_mesh_host::mesh_import_playbook,
-            agent_mesh_host::mesh_open_playbooks_dir,
-            agent_mesh_host::mesh_scorecard_evaluate,
-            agent_mesh_host::mesh_launch_agent_terminal,
-            agent_mesh_host::mesh_revision,
-            agent_mesh_host::mesh_workspace_list,
-            agent_mesh_host::mesh_workspace_upsert,
-            agent_mesh_host::mesh_workspace_respond,
-            agent_mesh_host::mesh_workspace_delete,
-            agent_mesh_host::mesh_style_get,
-            agent_mesh_host::mesh_style_set,
-            agent_mesh_host::mesh_style_reset,
-            agent_mesh_host::mesh_style_apply_proposal,
-            agent_mesh_host::mesh_sync_skills,
-            agent_mesh_host::mesh_install_cli_shim,
-            agent_mesh_host::mesh_view_resolve,
-            agent_mesh_host::mesh_view_confirm,
-            agent_mesh_host::mesh_view_pin,
-            agent_mesh_host::mesh_view_delete,
-            agent_mesh_host::mesh_view_import_template,
-            agent_mesh_host::mesh_context_health,
-            agent_mesh_host::mesh_session_bloat,
-            agent_mesh_host::mesh_handoff_build,
-            agent_mesh_host::mesh_lesson_add,
-            agent_mesh_host::mesh_lesson_delete,
-            agent_mesh_host::mesh_visual_gate_get,
-            agent_mesh_host::mesh_visual_gate_set,
-            agent_mesh_host::mesh_compare_list,
-            agent_mesh_host::mesh_compare_upsert,
-            agent_mesh_host::mesh_compare_delete,
-            agent_mesh_host::mesh_compare_bridge_prepare,
-            agent_mesh_host::mesh_visual_annotate,
-            agent_mesh_host::mesh_finding_promote_lesson,
-            agent_mesh_host::mesh_perf_list,
-            agent_mesh_host::mesh_perf_record,
-            agent_mesh_host::mesh_perf_probe_http,
-            agent_mesh_host::mesh_perf_delete,
-            agent_mesh_host::mesh_perf_dispatch_finding,
-            agent_mesh_host::mesh_signals_list,
-            agent_mesh_host::mesh_signals_ack,
-            agent_mesh_host::mesh_report_ui_fault,
-            agent_mesh_host::mesh_comm_send,
-            agent_mesh_host::mesh_comm_dismiss_notice,
-            agent_mesh_host::mesh_comm_update_policy,
-            agent_mesh_host::mesh_comm_ack_all,
-        ]))
+        .invoke_handler(local_ipc())
         .on_window_event(|window, event| {
             if window.label() == MAIN {
                 if matches!(event, WindowEvent::Focused(true)) {
@@ -3528,7 +3736,8 @@ mod tests {
             #[cfg(windows)]
             agent_setup: agent_setup_host::SetupHost::default(),
             projects: project_host::ProjectHost::default(),
-                governance: helm_governance::GovernanceScheduler::default(),
+            #[cfg(feature = "workbench-extensions")]
+            governance: helm_governance::GovernanceScheduler::default(),
             custom_protected: Vec::new(),
             roots: json!({}),
             price_sync: price_sync::PriceSync::default(),
@@ -3997,5 +4206,76 @@ mod tests {
             "invalidate_collection_scope must evict cached transcript targets to prevent stale excluded roots"
         );
         Ok(())
+    }
+
+    #[test]
+    fn ipc_domain_router_routes_every_registered_command_cleanly() {
+        let core_cases: &[(&str, CommandDomain)] = &[
+            ("quota_get", CommandDomain::Quota),
+            ("quota_discover_antigravity", CommandDomain::Quota),
+            ("quota_antigravity_setup_action", CommandDomain::Quota),
+            ("github_get", CommandDomain::Github),
+            ("github_sync_now", CommandDomain::Github),
+            ("shell_get", CommandDomain::ShellTrayUpdate),
+            ("tray_snapshot", CommandDomain::ShellTrayUpdate),
+            ("update_check", CommandDomain::ShellTrayUpdate),
+            ("desktop_state", CommandDomain::ShellTrayUpdate),
+            ("desktop_toggle_mini", CommandDomain::ShellTrayUpdate),
+            ("probe_close", CommandDomain::ShellTrayUpdate),
+            ("usage_config_state", CommandDomain::UsageAgentsConfig),
+            ("usage_agents", CommandDomain::UsageAgentsConfig),
+            ("usage_installers", CommandDomain::UsageAgentsConfig),
+            ("usage_agent_setup", CommandDomain::UsageAgentsConfig),
+            ("usage_agent_use", CommandDomain::UsageAgentsConfig),
+            ("usage_codex_apply", CommandDomain::UsageAgentsConfig),
+            ("usage_custom_draft", CommandDomain::UsagePricingCustom),
+            ("usage_pricing", CommandDomain::UsagePricingCustom),
+            ("usage_price_sync", CommandDomain::UsagePricingCustom),
+            ("usage_subscription", CommandDomain::UsagePricingCustom),
+            ("usage_billing_save", CommandDomain::UsagePricingCustom),
+            ("usage_reprice", CommandDomain::UsagePricingCustom),
+            ("usage_sessions", CommandDomain::UsageTranscript),
+            ("usage_session_label", CommandDomain::UsageTranscript),
+            ("usage_transcript", CommandDomain::UsageTranscript),
+            ("usage_transcript_copy", CommandDomain::UsageTranscript),
+            ("usage_transcript_export", CommandDomain::UsageTranscript),
+            ("usage_transcript_part", CommandDomain::UsageTranscript),
+            ("usage_search_transcripts", CommandDomain::UsageTranscript),
+            ("usage_open_data", CommandDomain::UsageExportOpen),
+            ("usage_export_statistics", CommandDomain::UsageExportOpen),
+            ("usage_copy_resume", CommandDomain::UsageExportOpen),
+            ("usage_open_with", CommandDomain::UsageExportOpen),
+            ("usage_get", CommandDomain::UsageCore),
+            ("usage_workbench_save", CommandDomain::UsageCore),
+            ("usage_request_logs", CommandDomain::UsageCore),
+            ("project_list", CommandDomain::ProjectCore),
+            ("project_open_url", CommandDomain::ProjectCore),
+            ("project_git_state", CommandDomain::ProjectGitStorage),
+            ("project_worktree_create_with_task", CommandDomain::ProjectGitStorage),
+            ("project_github_state", CommandDomain::ProjectGitStorage),
+            ("project_pr_detail", CommandDomain::ProjectGitStorage),
+            ("project_storage_clean", CommandDomain::ProjectGitStorage),
+        ];
+        for (cmd, expected) in core_cases {
+            assert_eq!(command_domain(cmd), Some(*expected), "misrouted command {cmd}");
+        }
+        #[cfg(feature = "workbench-extensions")]
+        {
+            assert_eq!(command_domain("governance_state"), Some(CommandDomain::Governance));
+            assert_eq!(command_domain("mesh_snapshot"), Some(CommandDomain::MeshCore));
+            assert_eq!(command_domain("mesh_install_cli_shim"), Some(CommandDomain::MeshCore));
+            assert_eq!(command_domain("mesh_style_get"), Some(CommandDomain::MeshViewStyle));
+            assert_eq!(command_domain("mesh_lesson_delete"), Some(CommandDomain::MeshViewStyle));
+            assert_eq!(command_domain("mesh_visual_gate_get"), Some(CommandDomain::MeshOpsComm));
+            assert_eq!(command_domain("mesh_comm_ack_all"), Some(CommandDomain::MeshOpsComm));
+        }
+        #[cfg(not(feature = "workbench-extensions"))]
+        {
+            assert_eq!(command_domain("governance_state"), None);
+            assert_eq!(command_domain("mesh_snapshot"), None);
+            assert_eq!(command_domain("mesh_style_get"), None);
+            assert_eq!(command_domain("mesh_comm_ack_all"), None);
+        }
+        assert_eq!(command_domain("unknown_command"), None);
     }
 }

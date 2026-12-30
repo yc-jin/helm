@@ -392,12 +392,29 @@ test('Rust production code caches static Regex::new calls via LazyLock or OnceLo
 test('Tauri IPC commands invoked by ui/src/data/bridges.ts exist in src-tauri/src/reader.rs generate_handler!', () => {
   const bridges = fs.readFileSync(path.join(ROOT, 'ui/src/data/bridges.ts'), 'utf8');
   const reader = fs.readFileSync(path.join(ROOT, 'src-tauri/src/reader.rs'), 'utf8');
-  const block = extractBalancedBrackets(reader, 'tauri::generate_handler![');
-  assert.ok(block, 'Failed to parse tauri::generate_handler![...] in src-tauri/src/reader.rs');
+  const marker = 'tauri::generate_handler![';
+  const blocks = [];
+  let cursor = 0;
+  while (true) {
+    const idx = reader.indexOf(marker, cursor);
+    if (idx === -1) break;
+    const block = extractBalancedBrackets(reader.slice(idx), marker);
+    assert.ok(block, `Failed to parse ${marker}...] starting at offset ${idx} in src-tauri/src/reader.rs`);
+    blocks.push(block);
+    cursor = idx + marker.length + block.length;
+  }
+  assert.ok(blocks.length >= 4, `Expected >=4 split domain generate_handler! blocks in reader.rs to bound stack frames, found ${blocks.length}`);
 
-  const handlers = new Set(
-    [...block.matchAll(/(?:[a-z0-9_]+::)*([a-z0-9_]+)\s*,/g)].map(m => m[1])
-  );
+  const MAX_COMMANDS_PER_HANDLER = 35;
+  const handlers = new Set();
+  for (const [blockIdx, block] of blocks.entries()) {
+    const blockCmds = [...block.matchAll(/(?:[a-z0-9_]+::)*([a-z0-9_]+)\s*,/g)].map(m => m[1]);
+    assert.ok(
+      blockCmds.length <= MAX_COMMANDS_PER_HANDLER,
+      `generate_handler! block #${blockIdx + 1} has ${blockCmds.length} commands (> ${MAX_COMMANDS_PER_HANDLER}); split into #[inline(never)] domain routers to prevent Windows __chkstk stack overflow`
+    );
+    for (const cmd of blockCmds) handlers.add(cmd);
+  }
   const invoked = [...new Set([...bridges.matchAll(/\binvoke\(\s*["']([a-z0-9_]+)["']/g)].map(m => m[1]))].sort();
   assert.ok(invoked.length >= 50, `Expected >=50 Tauri invokes in bridges.ts, found ${invoked.length}`);
 
@@ -407,6 +424,13 @@ test('Tauri IPC commands invoked by ui/src/data/bridges.ts exist in src-tauri/sr
     [],
     'ui/src/data/bridges.ts invokes Tauri command(s) missing from src-tauri/src/reader.rs generate_handler![]'
   );
+
+  // Guard Windows 8 MiB stack reserve & release PE stack-frame gate against regression.
+  const buildRs = fs.readFileSync(path.join(ROOT, 'src-tauri/build.rs'), 'utf8');
+  assert.ok(buildRs.includes('/STACK:8388608'), 'src-tauri/build.rs must configure /STACK:8388608 for Windows MSVC builds');
+  assert.ok(buildRs.includes('-Wl,--stack,8388608'), 'src-tauri/build.rs must configure -Wl,--stack,8388608 for Windows GNU builds');
+  const pkgPs1 = fs.readFileSync(path.join(ROOT, 'scripts/m1/package-tauri-release-windows.ps1'), 'utf8');
+  assert.ok(pkgPs1.includes('scripts/m1/check-pe-stack.js'), 'package-tauri-release-windows.ps1 must run scripts/m1/check-pe-stack.js before packaging');
 });
 
 test('JS backend persists state files through src/m1/fs-atomic.js (no unapproved bare writeFileSync)', () => {
