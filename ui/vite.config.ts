@@ -36,6 +36,14 @@ export default defineConfig(({ mode }) => ({
       ...(process.env.AGENT_UI_INCLUDE_DEV === "1"
         ? []
         : [{ find: /^\.\/dev\/fixtures$/, replacement: path.resolve(__dirname, "src/dev/fixtures-tauri.ts") }]),
+      ...(process.env.VITE_QUOTADOCK_TAURI_READER === "1"
+        ? [
+            { find: /^(?:\.\.?\/)+(?:[^/]+\/)*demo-project-bridge$/, replacement: path.resolve(__dirname, "src/data/demo-project-bridge.prod.ts") },
+            { find: /^(?:\.\.?\/)+(?:[^/]+\/)*demo-agent-bridge$/, replacement: path.resolve(__dirname, "src/pages/sources/demo-agent-bridge.prod.ts") },
+            { find: /^(?:\.\.?\/)+(?:[^/]+\/)*demo-pricing$/, replacement: path.resolve(__dirname, "src/pages/settings/pricing/demo-pricing.prod.ts") },
+            { find: /^(?:\.\.?\/)+(?:[^/]+\/)*demo-sheet$/, replacement: path.resolve(__dirname, "src/pages/sources/demo-sheet.prod.tsx") },
+          ]
+        : []),
       { find: /^@\/lib\/icons-tabler$/, replacement: path.resolve(__dirname, "src/app-icons-tabler.tsx") },
       { find: /^@\/components\/ui\//, replacement: vendor + "/components/" },
       { find: /^@\/lib\//, replacement: vendor + "/lib/" },

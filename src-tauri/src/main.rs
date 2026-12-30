@@ -2,6 +2,7 @@
 
 mod ade_dispatch;
 mod app_bus;
+#[cfg(feature = "workbench-extensions")]
 mod cli;
 #[cfg(windows)]
 mod codex_host;
@@ -17,6 +18,7 @@ mod global_hotkey;
 #[cfg(windows)]
 mod github_host;
 mod mcp_installer;
+#[cfg(feature = "workbench-extensions")]
 mod mcp_server;
 mod mini_cache;
 mod preview_bridge;
@@ -25,6 +27,7 @@ mod quota_host;
 #[cfg(windows)]
 mod quiet_refresh;
 mod reader;
+#[cfg(feature = "workbench-extensions")]
 mod runtime_hook;
 #[cfg(windows)]
 mod single_instance;
@@ -46,12 +49,15 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use mimalloc as _;
 
 fn main() -> std::process::ExitCode {
+    #[cfg(feature = "workbench-extensions")]
     if let Some(result) = mcp_server::maybe_run_from_args() {
         return result;
     }
+    #[cfg(feature = "workbench-extensions")]
     if let Some(result) = runtime_hook::maybe_run_from_args() {
         return result;
     }
+    #[cfg(feature = "workbench-extensions")]
     if let Some(result) = cli::maybe_run_from_args() {
         return result;
     }

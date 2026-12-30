@@ -3,7 +3,7 @@
 // packages/core/src/plugin/provider/opencode.ts (MIT). No config/model routes.
 const https = require('node:https');
 const { httpsRequest, abortableDelay } = require('./http-client');
-const { quotaUserAgent: QUOTA_USER_AGENT } = require('./protocol-defaults.json');
+const { quotaUserAgent: QUOTA_USER_AGENT } = require('../../catalog/protocol-defaults.json');
 const ORIGIN = 'https://opencode.ai/console', CLIENT_ID = 'opencode-cli';
 function consoleContext(value) { return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).join(',') === 'orgId' && typeof value.orgId === 'string' && /^(?:wrk_|org_)[A-Za-z0-9_-]{1,100}$/.test(value.orgId) ? { orgId: value.orgId } : undefined; }
 function consoleAuthURL(value) { try { const url = new URL(value, ORIGIN + '/'); if (url.origin === 'https://opencode.ai' && !url.username && !url.password && url.pathname.startsWith('/console/') && typeof value === 'string' && value.length <= 16384) return url.href; } catch { /* Fixed own-site URL only. */ } throw Error('PROVIDER_LOGIN_FAILED'); }

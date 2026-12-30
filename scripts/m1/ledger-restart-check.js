@@ -80,7 +80,7 @@ async function open(requestOpen = true) {
 
 async function close(page) {
   await page.evaluate(() => {
-    setTimeout(() => void window.__TAURI__.core.invoke('probe_close').catch(() => {}), 25);
+    setTimeout(() => { const inv = window.__TAURI__?.core?.invoke ?? window.__TAURI_INTERNALS__?.invoke; if (inv) void inv('probe_close').catch(() => {}); }, 25);
   }).catch(() => {});
   await waitFor(async () => {
     const http = await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(400) }).catch(() => null);
@@ -703,7 +703,7 @@ async function main() {
     await page.evaluate(async () => {
       const preferences = await window.shellBridge.set({ closeToTray: false });
       if (preferences.closeToTray) throw Error('SHELL_CLOSE_SETTING_REJECTED');
-      setTimeout(() => void window.__TAURI__.core.invoke('probe_close').catch(() => {}), 25);
+      setTimeout(() => { const inv = window.__TAURI__?.core?.invoke ?? window.__TAURI_INTERNALS__?.invoke; if (inv) void inv('probe_close').catch(() => {}); }, 25);
     });
     await delay(60);
     if (browser?.isConnected()) await browser.close().catch(() => {});

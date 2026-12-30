@@ -797,7 +797,10 @@ impl AntigravityTailState {
         for (index, (step, call)) in calls_with_step.iter().enumerate() {
             let direct_model = call.model.as_deref().filter(|m| !m.is_empty());
             let slot_meta = if paired_by_len {
-                metas.as_ref().unwrap()[index].as_ref()
+                metas
+                    .as_deref()
+                    .and_then(|list| list.get(index))
+                    .and_then(Option::as_ref)
             } else {
                 None
             };

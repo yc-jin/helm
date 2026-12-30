@@ -38,7 +38,10 @@ pub fn hash(value: &Value) -> String {
 }
 
 fn keys(value: &Value, allowed: &[&str]) -> Result<(), String> {
-    if !object(Some(value)) || value.as_object().unwrap().keys().any(|key| !allowed.contains(&key.as_str())) {
+    let Some(map) = value.as_object() else {
+        return Err("CUSTOM_CONFIG_INVALID".to_string());
+    };
+    if map.keys().any(|key| !allowed.contains(&key.as_str())) {
         return Err("CUSTOM_CONFIG_INVALID".to_string());
     }
     Ok(())
@@ -96,9 +99,11 @@ pub fn definition(value: &Value) -> Result<Value, String> {
         let mapping_value = value.get("mapping").cloned().unwrap_or(Value::Null);
         keys(&mapping_value, &FIELDS)?;
         let mut mapping = Map::new();
-        for (name, path_value) in mapping_value.as_object().unwrap() {
-            if crate::normalize::truthy(path_value) {
-                mapping.insert(name.clone(), json!(field(path_value)?));
+        if let Some(raw_mapping) = mapping_value.as_object() {
+            for (name, path_value) in raw_mapping {
+                if crate::normalize::truthy(path_value) {
+                    mapping.insert(name.clone(), json!(field(path_value)?));
+                }
             }
         }
         let has = |key: &str| mapping.get(key).map(|v| crate::normalize::truthy(v)).unwrap_or(false);
@@ -473,22 +478,23 @@ pub fn scan(source: &Value, salt: &str, previous: &Value, audit: &mut Audit) -> 
     let version = source.get("version").and_then(|v| v.as_i64()).unwrap_or(1);
     let mut files = previous.as_object().cloned().unwrap_or_default();
     let mut diagnostics = json!({"invalid": 0, "filtered": 0, "unsupported": 0, "retained": 0, "errors": []});
+    let mut raw_errors: Vec<Value> = Vec::new();
     let deadline = crate::time::now_ms() as f64 + 55000.0;
     let (found_files, issues) = match listing(source, audit) {
         Ok(found) => found,
         Err(error) => {
-            diagnostics["errors"].as_array_mut().unwrap().push(json!(error));
+            raw_errors.push(json!(error));
             (Vec::new(), Vec::new())
         }
     };
     for issue in issues {
-        diagnostics["errors"].as_array_mut().unwrap().push(json!(issue));
+        raw_errors.push(json!(issue));
     }
     let mut complete: HashSet<String> = HashSet::new();
     for file in &found_files {
         let key = digest(salt, &format!("{}:file:{}", source["id"].as_str().unwrap_or(""), file.to_lowercase()));
         if crate::time::now_ms() as f64 > deadline {
-            diagnostics["errors"].as_array_mut().unwrap().push(json!("SOURCE_TIMEOUT"));
+            raw_errors.push(json!("SOURCE_TIMEOUT"));
             break;
         }
         let file_stamp = match stamp(file) {
@@ -496,7 +502,7 @@ pub fn scan(source: &Value, salt: &str, previous: &Value, audit: &mut Audit) -> 
             Err(error) => {
                 static UPPER_CODE_RE: std::sync::LazyLock<Regex> =
                     std::sync::LazyLock::new(|| Regex::new(r"^[A-Z_]+$").unwrap());
-                diagnostics["errors"].as_array_mut().unwrap().push(json!(if UPPER_CODE_RE.is_match(&error) { error } else { "SOURCE_UNREADABLE".to_string() }));
+                raw_errors.push(json!(if UPPER_CODE_RE.is_match(&error) { error } else { "SOURCE_UNREADABLE".to_string() }));
                 continue;
             }
         };
@@ -537,7 +543,7 @@ pub fn scan(source: &Value, salt: &str, previous: &Value, audit: &mut Audit) -> 
         if let Some(error) = failure {
             static UPPER_CODE_RE: std::sync::LazyLock<Regex> =
                 std::sync::LazyLock::new(|| Regex::new(r"^[A-Z_]+$").unwrap());
-            diagnostics["errors"].as_array_mut().unwrap().push(json!(if UPPER_CODE_RE.is_match(&error) { error } else { "SOURCE_UNREADABLE".to_string() }));
+            raw_errors.push(json!(if UPPER_CODE_RE.is_match(&error) { error } else { "SOURCE_UNREADABLE".to_string() }));
             continue;
         }
         files.insert(key.clone(), json!({"stamp": file_stamp, "configHash": config_hash, "version": version, "records": records, "counts": counts}));
@@ -558,7 +564,7 @@ pub fn scan(source: &Value, salt: &str, previous: &Value, audit: &mut Audit) -> 
         }
     }
     let mut errors: Vec<Value> = Vec::new();
-    for error in diagnostics["errors"].as_array().cloned().unwrap_or_default() {
+    for error in raw_errors {
         if !errors.contains(&error) {
             errors.push(error);
         }
@@ -576,12 +582,15 @@ pub fn sample(source: &Value, audit: &mut Audit) -> Value {
     let mut rows = 0usize;
     let mut bytes = 0usize;
     fn walk(obj: &Value, prefix: &str, depth: usize, fields: &mut Vec<Value>, seen: &mut HashSet<String>) {
-        if !object(Some(obj)) || depth > 12 || fields.len() >= 300 {
+        let Some(map) = obj.as_object() else {
+            return;
+        };
+        if depth > 12 || fields.len() >= 300 {
             return;
         }
         static FIELD_PART_RE: std::sync::LazyLock<Regex> =
             std::sync::LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_$-]+$").unwrap());
-        for (key, value) in obj.as_object().unwrap() {
+        for (key, value) in map {
             if !FIELD_PART_RE.is_match(key) || ["__proto__", "prototype", "constructor", "content", "text", "messages", "prompt", "completion"].contains(&key.as_str()) {
                 continue;
             }
@@ -734,7 +743,10 @@ pub fn valid_saved(sources: Option<&Value>) -> bool {
         }
         static HEX64_RE: std::sync::LazyLock<Regex> =
             std::sync::LazyLock::new(|| Regex::new(r"^[a-f0-9]{64}$").unwrap());
-        for (key, file) in source["files"].as_object().unwrap() {
+        let Some(files_map) = source.get("files").and_then(|v| v.as_object()) else {
+            return false;
+        };
+        for (key, file) in files_map {
             if !HEX64_RE.is_match(key) || !object(Some(file)) || !HEX64_RE.is_match(file.get("configHash").and_then(|v| v.as_str()).unwrap_or("")) {
                 return false;
             }

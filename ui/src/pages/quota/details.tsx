@@ -17,7 +17,7 @@ import {
 import type { QuotaAccount, QuotaCapability, QuotaEntry, QuotaHost } from "@ui/data/quota-host";
 import { refreshQuota } from "./shared";
 import type { ReadLine } from "@ui/data/shell-host";
-import { isInteractiveDemoMode } from "../sources/demo-agent-bridge";
+import { isInteractiveDemoMode } from "@ui/data/demo-mode";
 
 const SMOOTH = () => (document.body.dataset.motion === "full" ? ("smooth" as const) : ("auto" as const));
 

@@ -151,7 +151,7 @@ async function readSessions(page, paneCount) {
 
 async function closeMain(page) {
   await page.evaluate(() => {
-    setTimeout(() => void window.__TAURI__.core.invoke('probe_close').catch(() => {}), 25);
+    setTimeout(() => { const inv = window.__TAURI__?.core?.invoke ?? window.__TAURI_INTERNALS__?.invoke; if (inv) void inv('probe_close').catch(() => {}); }, 25);
   }).catch(() => {});
   await waitFor(async () => {
     let endpointGone = false;

@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const { FIELDS, validate, isIdentifier, catalog } = require('./pricing');
-const embedded = require('./models-dev-prices.json');
+const embedded = require('../../catalog/models-dev-prices.json');
 const URL = 'https://models.dev/api.json';
 const costFields = { inputUncached:'input', output:'output', cacheRead:'cache_read', cacheWrite:'cache_write' };
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

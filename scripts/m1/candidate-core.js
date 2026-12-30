@@ -20,7 +20,7 @@ function dependencyFiles(root,pkg){
 }
 function inputs(root,{dependencies=true}={}){
  const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')),exclude=new Set(['src/m1/crypto.js','design/desktop-reference/serve.js','design/desktop-reference/README.md']);
- const source=['src/m1','src/quota','design/desktop-reference'].flatMap(dir=>files(path.join(root,dir))).filter(file=>!exclude.has(path.relative(root,file).replaceAll('\\','/')));
+ const source=['catalog','src/m1','src/quota','design/desktop-reference'].flatMap(dir=>files(path.join(root,dir))).filter(file=>!exclude.has(path.relative(root,file).replaceAll('\\','/')));
  for(const name of ['package.json','package-lock.json','LICENSE','docs/m1/UPSTREAM.md','docs/m1/CODEX-QUOTA.md','assets/icon-win.png'])source.push(path.join(root,name));
  if(dependencies){source.push(...dependencyFiles(root,pkg));source.push(path.join(root,'node_modules/electron/package.json'),...files(path.join(root,'node_modules/electron/dist')));}
  const product=Object.fromEntries([...new Set(source)].sort().map(file=>[path.relative(root,file).replaceAll('\\','/'),hash(fs.readFileSync(file))]));

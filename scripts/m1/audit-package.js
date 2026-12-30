@@ -12,7 +12,7 @@ const excluded = new Set(['src/m1/crypto.js', 'design/desktop-reference/serve.js
 const files = [];
 function check(file) { const raw = path.relative(root, file), relative = raw.replaceAll('\\', '/'); if (excluded.has(relative)) return; assert.ok(asar.extractFile(archive, raw).equals(fs.readFileSync(file)), 'Mismatch: ' + relative); files.push(relative); }
 function walk(dir) { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) { const file = path.join(dir, entry.name); if (entry.isDirectory()) walk(file); else check(file); } }
-for (const folder of ['src/quota', 'src/m1', 'design/desktop-reference']) walk(path.join(root, folder));
+for (const folder of ['catalog', 'src/quota', 'src/m1', 'design/desktop-reference']) walk(path.join(root, folder));
 for (const relative of ['LICENSE', 'docs/m1/UPSTREAM.md', 'docs/m1/CODEX-QUOTA.md']) check(path.join(root, relative));
 const packaged = JSON.parse(asar.extractFile(archive, 'package.json')), current = require('../../package.json');
 for (const key of ['main', 'name', 'version', 'dependencies', 'githubAppClientId', 'githubAppSlug']) assert.deepEqual(packaged[key], current[key], key);

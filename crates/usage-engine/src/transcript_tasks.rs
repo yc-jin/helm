@@ -37,12 +37,16 @@ impl ReadBudget {
     }
 }
 
-/// One lane on the host's existing blocking executor. No owned worker, parser heap, or warm cache.
+/// Bounded blocking executor lanes: 1 serialized lane for full-file scans/parses, plus a 4-way
+/// concurrent fast lane for O(1) cached `part` (images/diffs/pages) and `stamp` checks.
 pub struct TranscriptTasks {
     gate: Arc<Semaphore>,
+    fast_gate: Arc<Semaphore>,
     closed: Arc<AtomicBool>,
     request_budget: Duration,
 }
+
+const FAST_LANE_CONCURRENCY: usize = 4;
 
 impl Default for TranscriptTasks {
     fn default() -> Self {
@@ -54,14 +58,39 @@ impl TranscriptTasks {
     pub fn new(request_budget: Duration) -> Self {
         Self {
             gate: Arc::new(Semaphore::new(1)),
+            fast_gate: Arc::new(Semaphore::new(FAST_LANE_CONCURRENCY)),
             closed: Arc::new(AtomicBool::new(false)),
             request_budget,
         }
     }
 
-    /// Run one request, serializing parser allocations across readers even after a timeout.
+    /// Run one request, serializing heavy parser allocations across readers even after a timeout.
     pub async fn run<Output, Error>(
         &self,
+        read: impl FnOnce(&ReadBudget) -> Result<Output, Error> + Send + 'static,
+    ) -> Result<Output, Error>
+    where
+        Output: Send + 'static,
+        Error: From<TranscriptUnreadable> + Send + 'static,
+    {
+        self.run_on(&self.gate, read).await
+    }
+
+    /// Run a lightweight / cached O(1) request (image/diff part or stamp check) on the concurrent fast lane.
+    pub async fn run_fast<Output, Error>(
+        &self,
+        read: impl FnOnce(&ReadBudget) -> Result<Output, Error> + Send + 'static,
+    ) -> Result<Output, Error>
+    where
+        Output: Send + 'static,
+        Error: From<TranscriptUnreadable> + Send + 'static,
+    {
+        self.run_on(&self.fast_gate, read).await
+    }
+
+    async fn run_on<Output, Error>(
+        &self,
+        gate: &Arc<Semaphore>,
         read: impl FnOnce(&ReadBudget) -> Result<Output, Error> + Send + 'static,
     ) -> Result<Output, Error>
     where
@@ -71,8 +100,7 @@ impl TranscriptTasks {
         if self.closed.load(Ordering::Acquire) {
             return Err(TranscriptUnreadable.into());
         }
-        let permit = self
-            .gate
+        let permit = gate
             .to_owned()
             .acquire_owned()
             .await
@@ -98,9 +126,13 @@ impl TranscriptTasks {
             .map_err(|_| TranscriptUnreadable)?
     }
 
-    /// Reject new work and drain the active blocking read before reporting shutdown.
+    /// Reject new work and drain active blocking reads before reporting shutdown.
     pub async fn close(&self) {
         self.closed.store(true, Ordering::Release);
         let _drained = self.gate.acquire().await;
+        let _drained_fast = self
+            .fast_gate
+            .acquire_many(FAST_LANE_CONCURRENCY as u32)
+            .await;
     }
 }

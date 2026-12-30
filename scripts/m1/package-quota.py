@@ -82,7 +82,7 @@ else:
         binary = archive(output / WINDOWS_ZIP_NAME,
                          [(p, p.relative_to(windows).as_posix()) for p in sorted(windows.rglob("*")) if p.is_file()]) \
             if options.windows_zip else describe_dir(windows)
-    folders = ["ui", "src/m1", "src/quota", "scripts/m1", "scripts/local/claude-governed", "tests/m1", "design/desktop-reference", "assets", "docs/m1", "docs/m2", "research/agent-usage", ".github"]
+    folders = ["catalog", "ui", "src/m1", "src/quota", "scripts/m1", "scripts/local/claude-governed", "tests/m1", "design/desktop-reference", "assets", "docs/m1", "docs/m2", "research/agent-usage", ".github"]
     # Paths kept on disk for local reference but deliberately outside the distributable archive.
     # Kept in sync with the "Working notes" section of .gitignore.
     excluded = [("docs", "m1", "history")]

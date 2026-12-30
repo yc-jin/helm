@@ -1,6 +1,6 @@
 # 内置定价快照与构建期同步
 
-本文件记录 `src/m1/prices.json` 这份内置价格表从哪里来、如何更新、如何校验。它是
+本文件记录 `catalog/prices.json` 这份内置价格表从哪里来、如何更新、如何校验。它是
 [docs/m1/USAGE-PRICING-20261003.md](USAGE-PRICING-20261003.md) 定价合同在“价格从哪来”这一侧的补充。
 
 ## 链路
@@ -9,18 +9,18 @@
 fetch (人工 / CI，唯一需要网络的步骤)
   -> research/agent-usage/pricing/openai-pricing-20261004.md       官方定价页的 Markdown 快照，随源码一起审阅
   -> node scripts/m1/pricing-sync.js
-  -> src/m1/prices.json             随包发布的运行时目录
+  -> catalog/prices.json             随包发布的运行时目录
 ```
 
 取数放在此构建期脚本之外；脚本不需要网络，重新生成从已审阅的字节复现。桌面运行期公共价格同步见 [桌面功能合同](../m2/DESKTOP-FUNCTIONAL-20261004.md)。
 `scripts/m1/pricing-sync.js` 只 require `node:fs`、`node:path`、`node:crypto`，不发任何请求。
-`scripts/m1/` 不进交付包，`src/m1/prices.json` 进包，因此用户侧只拿到结果。
+`scripts/m1/` 不进交付包，`catalog/prices.json` 进包，因此用户侧只拿到结果。
 
 ## 命令
 
 ```powershell
 npm.cmd run pricing:check          # 只读校验：快照与出货目录是否一致，漂移时退出码 1，永不写盘
-npm.cmd run pricing:sync           # 用 research/agent-usage/pricing/openai-pricing-20261004.md 重新生成 src/m1/prices.json
+npm.cmd run pricing:sync           # 用 research/agent-usage/pricing/openai-pricing-20261004.md 重新生成 catalog/prices.json
 node scripts/m1/pricing-sync.js --dry-run   # 只打印本次会新增/移除哪些模型与被忽略的表
 ```
 
@@ -63,7 +63,7 @@ node scripts/m1/pricing-sync.js --dry-run   # 只打印本次会新增/移除哪
 
 1. 人工或 CI 取一次官方定价页，覆盖 `research/agent-usage/pricing/openai-pricing-20261004.md`，先审阅这份字节。
 2. `node scripts/m1/pricing-sync.js --dry-run`，确认新增/移除与被忽略的表都符合预期。
-3. `npm.cmd run pricing:sync` 重写 `src/m1/prices.json`。
+3. `npm.cmd run pricing:sync` 重写 `catalog/prices.json`。
 4. `npm.cmd run verify`：`tests/m1/pricing-sync.test.js` 会用当前快照重跑一次并断言零漂移，同时在改价副本上断言 `--check` 返回 1。
 5. `npm.cmd run pricing:check` 应在干净树上返回 0。
 

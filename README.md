@@ -41,7 +41,7 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 - Total / today / 7-day / 30-day ranges; daily trends, yearly activity heatmap, per-model and per-agent breakdowns, and a local **Daily / 7-Day Work Recap card** with one-click Markdown export.
 - **Professional Request Logs**: multi-dimensional sorting (time, cost, duration, TTFT, tokens, cache hit), 6 anomaly quick-filters (slow, low cache, high tokens, unpriced, usage conflict), detailed breakdown drawer, and direct jump to the matching session turn.
 - **Incremental collection**: file watch + change stamps — unchanged sources are not re-parsed.
-- Switching time ranges takes ~70 ms (median) on 20,000 records / 100 models in synthetic-data tests.
+- Time-range aggregation runs locally over the SQLite WAL ledger and incremental snapshot cache (covered by local synthetic performance tests).
 
 ### Cost Estimation / 费用估算
 
@@ -52,23 +52,21 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 ### Quota Monitoring / 额度监控
 
 - Codex via the official CLI; Claude Code via official CLI OAuth / passive statusline; more agents via experimental web routes (see table).
-- **System notifications with DND & severity control**: scheduled Do Not Disturb (cross-midnight supported), minimum severity, 15-minute per-source cooldown, and unified governance circuit-breaker alerts — thresholds adjustable, and Helm only reads existing readings, never fires extra requests.
+- **System notifications with DND & severity control**: scheduled Do Not Disturb (cross-midnight supported), minimum severity, 15-minute per-source cooldown, and alert rules — thresholds adjustable, and Helm only reads existing readings, never fires extra requests.
 - **Windows native global hotkey** (`Alt+Space` or custom recorded shortcut) to summon or dismiss the tray mini card or main window from anywhere with 0% idle CPU.
 - The **tray icon and mini card show the tightest quota at a glance**; closing the window keeps Helm in the tray, pausing background animations and trimming hot caches; optional launch at startup.
 
 ### Transcript Reader / 会话阅读
 
-- Per-round reading with a table of contents, slender position rail, high-usage / spike turn badges, per-turn star bookmarks, one-click sanitized handoff, live follow-along, copy, and Markdown export.
+- Per-round reading with a virtualized table of contents, slender position rail, high-usage / spike turn badges, per-turn star bookmarks, one-click sanitized handoff, live follow-along, copy, and Markdown export.
 - **Unified Files & Images side panel**: inspect changed, read, and attached files alongside a lazy-loaded image gallery and Lightbox (2× zoom, keyboard stepping, copy image, save, and jump-to-turn).
 - **Up to 3 sessions side by side**; drag to rearrange; **multi-term AND / quoted phrase / `-exclude` / scoped search** backed by a rebuildable 64 MiB local SQLite FTS5 index; `Ctrl+K` global command palette (`>` commands, project workbench jump, recent sessions, and pages).
 - Records in formats Helm does not recognize fold away instead of disappearing.
 
-### Project Workbench, Ultra-Lean MCP Server & Agent Board / 项目工作台、极简原生 MCP 与双通道互联看板
+### Project Workbench & Optional Extensions / 项目工作台与可选扩展
 
-- **Focused Git / Worktree & Cross-Project Storage Workbench**: commit graph across branches, side-by-side diffs, project docs & tech-stack overview, per-project sessions & budgets, and a **cross-project cold-cache manager** (defaults to scanning all projects with one-click 7-day / 14-day stale build cleanup, orphan temp cache cleanup, process-lock protection, and two-step human confirmation).
-- **Ultra-Lean Built-in Stdio MCP Server (`helm.exe --mcp-server`), Headless CLI (`helm.exe --cli`), & Silent Runtime Hooks (`helm.exe --hook`)**: zero external server dependencies, no public HTTP/TCP ports; exposes just **4 high-density composite Tools (`helm_pulse`, `helm_query`, `helm_guard`, `helm_comm`)** (<2.4 KB total schema) and **3 subscribable hot Resources** (`helm://health/live`, `helm://signals/inbox`, `helm://comm/inbox`), plus 2 lean built-in `helm-*` skill packs (`helm-workspace`, `helm-handoff`). Single-call batched pulse replaces 5–6 round trips, with minified null-stripped wire payloads, default compact text summaries, strict `max_chars` budgets, `since` cursor short-circuiting, automatic `clientInfo` / `--agent` attribution, and 0-byte silent Hook pass-through.
-- **Dual-Channel Agent Comm Board & Unified Right Summary**: CLI + Editor channel directory, real-time read/write/alert feed, human-confirmed pending notices, expandable bottom manual notice (0-quota inbox by default plus explicit read-only CLI trigger for verified CLIs), and a unified shell-level right summary for Overview, Project Linkage, and Protected-Path Guard & Hook Rules — plus a restrained titlebar update pill.
-- **Dynamic 18-Agent MCP Adapters, JSONC Editing & 5 Hook Protocols**: declarative auto-discovery across all 18 built-in agents with comment-preserving JSONC patching, shadow legacy config repair, per-agent custom path overrides, and arbitrary third-party tool registration — plus project-level runtime hooks for Claude Code (strictly `.mcp.json` / `.claude/settings.local.json`, never touching `~/.claude.json`), Codex, Cursor, Gemini CLI, and Qoder.
+- **Focused Git / Worktree & Cross-Project Storage Workbench**: commit graph across branches, side-by-side diffs, project docs & tech-stack overview, per-project sessions & budgets, and a **cross-project cold-cache manager** (stale build cleanup, orphan temp cache cleanup, process-lock protection, and two-step human confirmation).
+- **Lean Public Build vs. Workbench Extensions (`workbench-extensions` Cargo feature)**: public Windows release builds pass `--no-default-features` (`-LeanPublic`) to disable the optional `helm-governance` and `helm-agent-mesh` IPC commands (`governance_*`, `mesh_*`) as well as `--mcp-server` and `--hook` CLI modes, keeping the default public attack surface focused on Usage, Cost, Quota, Sessions, and Project Workbench. Local source builds enable `workbench-extensions` by default for teams using the built-in Stdio MCP server (`helm.exe --mcp-server`), runtime hooks (`helm.exe --hook`), and governance/agent board.
 - Manage installed **Skills, MCP servers, Hooks, plugins, and instruction files** locally with a cross-agent **Alignment Matrix** and persistent **Restore History** (external-change detection + pre-rollback safety snapshot) — changes are previewed before applying.
 - **Source management**: per-source status, add local directories, disable or exclude locations. Disabling a source stops collection; history is kept.
 
@@ -77,13 +75,14 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 ## Download & Verification / 下载与校验
 
 - **Official downloads**: Windows x64 installers exclusively from [GitHub Releases](https://github.com/ydan120980-source/helm/releases). Never redistribute installers via messaging apps.
+- **Unsigned Windows binaries**: public Windows builds are currently **unsigned** (no Authenticode code-signing certificate). Windows SmartScreen may display an "Unknown publisher" warning on first launch — always verify the installer's SHA-256 against `nsis-receipt.json` before installing. See [docs/CODE-SIGNING-POLICY.md](docs/CODE-SIGNING-POLICY.md).
 - **Verify SHA-256**: every release ships `nsis-receipt.json` alongside the installer. Verify integrity before installing:
 
 ```powershell
-Get-FileHash .\Helm_0.1.18_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Helm_0.1.19_x64-setup.exe -Algorithm SHA256
 ```
 
-- Current release: **v0.1.18** (with signed Tauri updater manifest `latest-tauri.json`).
+- **Updater manifest**: when configured in release CI, `latest-tauri.json` carries a separate Ed25519 Tauri updater signature (independent of Windows Authenticode).
 
 ## Privacy & Security / 隐私与安全
 
@@ -94,7 +93,7 @@ Helm enforces four strict local-first invariants (see [SECURITY.md](SECURITY.md)
 3. **No telemetry or automatic uploads**: usage statistics and session transcripts stay on the local machine. Optional GitHub private-repo sync uploads only daily aggregate counts when explicitly triggered by the user.
 4. **No model inference calls**: account quota adapters query read-only billing/quota endpoints only and never send prompts or tool calls.
 
-The `@tokscale` native binary is verified against a fixed SHA-256 before every spawn and rejected with `NATIVE_BINARY_MISMATCH` on mismatch.
+The Rust desktop mainline compiles vendored `tokscale-core` in-process from `vendor/tokscale-core` without spawning an external binary; the legacy Node/Electron parity harness still verifies `@tokscale` against a pinned SHA-256 before every spawn.
 
 ## Supported Agents (18 Built-In + Custom JSONL)
 
@@ -121,7 +120,7 @@ The `@tokscale` native binary is verified against a fixed SHA-256 before every s
 
 ## Pricing Semantics / 计价口径
 
-Built-in pricing snapshots (`src/m1/models-dev-prices.json` and `src/m1/prices.json`) follow strict accounting rules:
+Built-in pricing snapshots (`catalog/models-dev-prices.json` and `catalog/prices.json`) follow strict accounting rules:
 
 - Unknown token fields stay `null` (never zero-filled).
 - Unpriced models are listed explicitly (never treated as free).
@@ -130,21 +129,23 @@ Built-in pricing snapshots (`src/m1/models-dev-prices.json` and `src/m1/prices.j
 ## Architecture / 架构
 
 ```text
+catalog/                    Canonical shared JSON catalogs (prices, models-dev-prices, model-rules, provider-catalog, protocol-defaults, release-repo)
 crates/usage-engine/        Rust usage collector, pricing, transcript reader
                             — usage ledger stored in local SQLite (WAL) with an incremental snapshot cache
-crates/quota-engine/        Rust provider catalog, quota adapters, DPAPI vault, GitHub & update clients
+crates/quota-engine/        Rust provider catalog, quota adapters, DPAPI vault (with 3-generation rolling backups), GitHub & update clients
 crates/project-workspace/   Rust Git / worktree, storage scanner, GitHub PR & board derivation
-crates/helm-governance/     Rust multi-tier code governance, protected-paths guard, UI visual audit & breaker
-crates/helm-agent-mesh/     Rust independent review-loop engine, locked Agent Workspace Bus, controlled Style Profiles, 7-dimension scorecard & playbooks
-src-tauri/                  Tauri v2 Windows desktop host (`helm.exe`), built-in Stdio MCP server, hooks, tray & updater
-ui/                         React 19 + TypeScript + Tailwind v4 frontend source
+crates/helm-governance/     Optional (`workbench-extensions`) multi-tier code governance & protected-paths guard
+crates/helm-agent-mesh/     Optional (`workbench-extensions`) independent review-loop engine & Agent Workspace Bus
+vendor/tokscale-core/       Vendored Rust token-usage core compiled in-process
+src-tauri/                  Tauri v2 Windows desktop host (`helm.exe`), tray & updater (`withGlobalTauri: false`)
+ui/                         React 19 + TypeScript + Tailwind v4 frontend source (demo bridges stripped from Tauri prod builds)
 design/desktop-reference/   Renderer host assets & built UI bundle
-src/m1/, src/quota/         Reference JS implementation & parity baseline
+src/m1/, src/quota/         Frozen legacy Electron/Node parity & regression test harness
 scripts/m1/                 Build, staging, audit, and verification scripts
-tests/m1/                   Unit and contract tests
+tests/m1/                   Unit, UI logic, and architecture guard tests
 ```
 
-The Rust engine is the source of truth for collection and pricing; the JS implementation in `src/m1/` / `src/quota/` is the reference and parity baseline. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+The Rust engine is the source of truth for collection and pricing; `src/m1/` and `src/quota/` are frozen as the legacy Electron/Node parity and regression test baseline. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Development & Verification (Windows 10 / 11 x64)
 
@@ -157,16 +158,18 @@ node node_modules/electron/install.js
 npm run verify
 npm run audit:runtime
 
-# 2. Verify Rust workspace (usage-engine, quota-engine, src-tauri)
+# 2. Verify Rust workspace (full + lean public check)
 node scripts/m1/stage-tauri-reader.js
 cargo test --workspace --locked -j 1
+cargo check -p quotadock-desktop --no-default-features --locked -j 1
 
-# 3. Build Tauri Windows x64 NSIS installer
+# 3. Build Tauri Windows x64 NSIS installer (add -LeanPublic for lean public release)
 pwsh -NoProfile -File scripts/m1/package-tauri-release-windows.ps1 -CheckOnly
 ```
 
 ## Documentation / 文档
 
+- [Code Signing Policy](docs/CODE-SIGNING-POLICY.md)
 - [Privacy & Data Handling](docs/PRIVACY.md)
 - [Security Policy](SECURITY.md)
 - [Contributing Guide](CONTRIBUTING.md)

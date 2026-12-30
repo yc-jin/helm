@@ -83,6 +83,7 @@ pub enum TranscriptRequest {
 }
 
 /// An authorized lookup detached from the store so the host releases it before awaiting the reader.
+#[derive(Clone)]
 pub struct TranscriptTarget {
     agent: &'static str,
     id: String,
@@ -457,15 +458,43 @@ impl TranscriptScan {
 }
 
 impl TranscriptTarget {
-    /// Execute the request under the existing blocking lane; no transcript is retained by the store.
+    /// Zero-DOM preview read returning pre-serialized UTF-8 JSON bytes for direct Tauri binary IPC.
+    pub async fn read_preview_bytes(
+        self,
+        tasks: &TranscriptTasks,
+        proof: Option<Value>,
+    ) -> Result<std::sync::Arc<Vec<u8>>, ReaderError> {
+        tasks
+            .run(move |budget| {
+                transcript::preview_bytes(
+                    self.agent,
+                    self.id.as_str(),
+                    self.roots.as_slice(),
+                    proof.as_ref(),
+                    &TranscriptControl::with_budget(budget),
+                )
+            })
+            .await
+    }
+
+    /// Execute the request under the blocking executor; O(1) cached `Part`/`Stamp`/`Facts` use the concurrent fast lane.
     pub async fn read(
         self,
         tasks: &TranscriptTasks,
         request: TranscriptRequest,
     ) -> Result<Value, ReaderError> {
-        tasks
-            .run(move |budget| self.read_now(request, &TranscriptControl::with_budget(budget)))
-            .await
+        let fast = matches!(
+            request,
+            TranscriptRequest::Part(_) | TranscriptRequest::Stamp | TranscriptRequest::Facts
+        );
+        let work = move |budget: &crate::transcript_tasks::ReadBudget| {
+            self.read_now(request, &TranscriptControl::with_budget(budget))
+        };
+        if fast {
+            tasks.run_fast(work).await
+        } else {
+            tasks.run(work).await
+        }
     }
 
     fn read_now(

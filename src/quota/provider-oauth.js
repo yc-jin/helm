@@ -1,7 +1,7 @@
 'use strict';
 const https = require('node:https');
 const { httpsRequest } = require('./http-client');
-const { quotaUserAgent: QUOTA_USER_AGENT } = require('./protocol-defaults.json');
+const { quotaUserAgent: QUOTA_USER_AGENT } = require('../../catalog/protocol-defaults.json');
 const { normalizeCredential } = require('./provider-credentials');
 // OAuth renewal is distinct from quota GET. Only app-owned official CLI grants
 // enter here; imported external CLI refresh tokens are never copied or rotated.

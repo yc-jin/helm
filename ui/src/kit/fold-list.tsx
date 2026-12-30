@@ -191,7 +191,7 @@ export function OpenRow({ id, open, onToggle, title, aside, lines, cells, betwee
   return <div role="listitem" className="flex min-w-0 flex-col rounded-xl" data-open={open || undefined} {...attributes}>
     <div className="ff-open-grid cursor-pointer items-start rounded-xl p-3 hover:bg-hover" onClick={click}>
       <div className="flex min-w-0 flex-col gap-1">
-        <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="flex min-w-0 items-start gap-2 rounded-lg text-left outline-none focus-visible:ring-1 focus-visible:ring-ring">
+        <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="inline-flex w-fit max-w-full min-w-0 items-start gap-2 self-start rounded-lg text-left outline-none focus-visible:ring-1 focus-visible:ring-ring">
           <IconChevronRight size={16} aria-hidden="true" className={"mt-0.5 shrink-0 text-muted-foreground transition-transform duration-160 " + (open ? "rotate-90" : "")} />
           {title}{aside}
         </button>

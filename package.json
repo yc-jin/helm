@@ -1,7 +1,7 @@
 {
   "name": "agent-usage",
   "productName": "QuotaDock",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Windows-local usage statistics for local AI coding agents, provider-reported quota and explicit local configuration management",
   "main": "src/quota/main.js",
   "githubAppClientId": null,
@@ -70,13 +70,10 @@
       "output": "dist"
     },
     "files": [
+      "catalog/*.json",
       "src/quota/**/*",
       "src/m1/**/*.js",
       "!src/m1/crypto.js",
-      "src/m1/prices.json",
-      "src/m1/model-rules.json",
-      "src/m1/release-repo.json",
-      "src/m1/models-dev-prices.json",
       "src/m1/MODELS-DEV-LICENSE.txt",
       "design/desktop-reference/**/*",
       "!design/desktop-reference/serve.js",

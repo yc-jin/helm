@@ -163,6 +163,78 @@ fn counter(usage: &Value, paths: &[&[&str]]) -> Option<i64> {
     if seen { Some(0) } else { None }
 }
 
+/// Zero-allocation total token calculation matching `normalize()` semantics for transcript readers.
+pub fn total_tokens(agent: &str, usage: &Value, semantics: &str) -> Option<i64> {
+    let input = number(pick(
+        usage,
+        &[
+            &["input_tokens"],
+            &["prompt_tokens"],
+            &["inputTokens"],
+            &["input"],
+        ],
+    ));
+    let raw_output = number(pick(
+        usage,
+        &[
+            &["output_tokens"],
+            &["completion_tokens"],
+            &["outputTokens"],
+            &["output"],
+        ],
+    ));
+    let read = counter(
+        usage,
+        &[
+            &["cached_input_tokens"],
+            &["cache_read_input_tokens"],
+            &["cacheReadTokens"],
+            &["prompt_cache_hit_tokens"],
+            &["prompt_tokens_details", "cached_tokens"],
+            &["cache", "read"],
+        ],
+    );
+    let write = counter(
+        usage,
+        &[
+            &["cache_creation_input_tokens"],
+            &["cache_write_input_tokens"],
+            &["cache_write_tokens"],
+            &["cacheWriteTokens"],
+            &["prompt_tokens_details", "cache_write_tokens"],
+            &["cache", "write"],
+        ],
+    );
+    let reasoning = number(pick(
+        usage,
+        &[
+            &["reasoning_output_tokens"],
+            &["reasoningTokens"],
+            &["completion_tokens_details", "reasoning_tokens"],
+            &["reasoning"],
+        ],
+    ));
+    let disjoint_reasoning = agent == "opencode" || agent == "mimo";
+    let output = raw_output.map(|v| v + if disjoint_reasoning { reasoning.unwrap_or(0) } else { 0 });
+    let reported = number(pick(
+        usage,
+        &[&["total_tokens"], &["totalTokens"], &["total"]],
+    ));
+    let computed = match (input, output) {
+        (Some(i), Some(o)) => Some(
+            i + o
+                + if semantics == "exclusive" {
+                    read.unwrap_or(0) + write.unwrap_or(0)
+                } else {
+                    0
+                },
+        ),
+        _ => None,
+    };
+    let total = computed.or(reported)?;
+    (total <= MAX_SAFE).then_some(total)
+}
+
 pub fn normalize(agent: &str, usage: &Value, info: &Value, salt: &str, semantics: &str) -> Option<Value> {
     let input = number(pick(usage, &[&["input_tokens"], &["prompt_tokens"], &["inputTokens"], &["input"]]));
     let raw_output = number(pick(usage, &[&["output_tokens"], &["completion_tokens"], &["outputTokens"], &["output"]]));

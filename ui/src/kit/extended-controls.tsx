@@ -84,8 +84,8 @@ export function TextArea({
 type FilterAgent = { id: string; name: string; recorded: boolean };
 // How many choices fit a row before the Agents without records step aside.
 const AGENT_ROW = 8;
-export function AgentFilter({ agents, value, onChange, display, allLabel = "全部", scrollable = false, "aria-label": label }: {
-  agents: FilterAgent[]; value: string; onChange: (value: string) => void; display: "icon" | "chip"; allLabel?: string; scrollable?: boolean; "aria-label": string;
+export function AgentFilter({ agents, value, onChange, display, allLabel = "全部", scrollable = false, size = "default", "aria-label": label }: {
+  agents: FilterAgent[]; value: string; onChange: (value: string) => void; display: "icon" | "chip"; allLabel?: string; scrollable?: boolean; size?: "default" | "compact"; "aria-label": string;
 }) {
   const root = useRef<HTMLDivElement>(null), { full } = useKitMotion();
   const [rect, setRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -174,6 +174,7 @@ export function AgentFilter({ agents, value, onChange, display, allLabel = "全�
     if (["ArrowLeft", "ArrowUp"].includes(event.key)) next = (index - 1 + buttons.length) % buttons.length;
     if (next !== undefined) { event.preventDefault(); buttons[next].focus(); onChange(buttons[next].dataset.agent!); }
   };
+  const compact = size === "compact";
   // One Agent picker for every page (owner 2026-10-28): a tray holding the marks in their own colours,
   // the chosen one raised on a card-coloured tile that springs between choices.
   return <div className={(scrollable ? "flex w-full " : "inline-flex ") + "min-w-0 max-w-full items-center gap-1 rounded-xl bg-track p-1"} data-agent-filter-tray data-scrollable={scrollable ? "true" : undefined}>
@@ -183,13 +184,13 @@ export function AgentFilter({ agents, value, onChange, display, allLabel = "全�
     {options.map(agent => <button key={agent.id} type="button" role="radio" aria-checked={value === agent.id}
       aria-label={agent.name} title={agent.name + (agent.recorded ? "" : " · 暂无记录")} data-agent={agent.id}
       tabIndex={value === agent.id ? 0 : -1} onClick={() => onChange(agent.id)}
-      className={"relative inline-flex h-9 min-w-9 items-center justify-center gap-2 rounded-lg px-2 text-body outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring " + (value === agent.id ? "hover:bg-transparent " : "") + (agent.recorded ? "text-foreground" : "text-muted-foreground opacity-60")}>
-      <AgentMark agent={agent.id} variant="icon" size={20} />
+      className={"relative inline-flex items-center justify-center rounded-lg outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring " + (compact ? "h-7 min-w-7 gap-1.5 px-2 text-caption " : "h-9 min-w-9 gap-2 px-2 text-body ") + (value === agent.id ? "hover:bg-transparent " : "") + (agent.recorded ? "text-foreground" : "text-muted-foreground opacity-60")}>
+      <AgentMark agent={agent.id} variant="icon" size={compact ? 16 : 20} />
       {agent.id === "all" || display === "chip" ? <span className="inline-grid"><span className="invisible col-start-1 row-start-1 font-semibold" aria-hidden="true">{agent.name}</span><span className={"col-start-1 row-start-1 " + (value === agent.id ? "font-semibold" : "font-normal")}>{agent.name}</span></span> : null}
     </button>)}
     </div></div>
     {hideable && (hidden > 0 || shownAll) ? <button type="button" aria-expanded={shownAll} aria-label={shownAll ? "收起没有记录的 Agent" : "显示另外 " + hidden + " 个没有记录的 Agent"} title={shownAll ? "收起没有记录的 Agent" : "另外 " + hidden + " 个没有记录"} data-agent-more onClick={() => setShownAll(!shownAll)}
-      className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-caption text-muted-foreground tabular-nums outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring">
+      className={"inline-flex shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-caption text-muted-foreground tabular-nums outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring " + (compact ? "h-7" : "h-9")}>
       {shownAll ? <IconChevronLeft size={16} aria-hidden="true" /> : <><IconDots size={16} aria-hidden="true" />{hidden}</>}
     </button> : null}
   </div>;

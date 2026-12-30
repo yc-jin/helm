@@ -5,7 +5,7 @@
 - token-monitor：MIT，版权 Javis，固定 [v0.65.0](https://github.com/Javis603/token-monitor/tree/db325fdf46ea7f7328feeb47a4f2005fe339909f)，提交 `db325fdf46ea7f7328feeb47a4f2005fe339909f`。保留根 LICENSE、研究文档和 Windows 图标。2026-10-03 用户授权维护清理后，未使用的上游账号/同步/更新/Hub/Worker/macOS/site 实现及对应测试已移除；原始源码仍可从本仓库基线提交 `f156470` 恢复。上游 instruction 文件与 GitHub workflows 未导入为当前执行规则。
 - Tokscale：MIT，junhoyeo，官方 npm 4.17.0，tag 提交 `dcf8d3656bbcecf05d112c6f35f9be328e4f66b7`。Windows 原生程序从锁文件安装的 `@tokscale/cli-win32-x64-msvc` 获取；原生包的 LICENSE 随依赖保留。
 - 原上游 vendored Tokscale 指向另一个 fork，覆盖脚本已清理。本项目仅使用锁定的官方 npm 4.17.0。
-- 固定公共价格来源：[LiteLLM 公开 JSON](https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json)，属于 Tokscale 同类的公共定价输入；快照取得时间、原文件 SHA-256 和精确 provider/model 条目保存在 `src/m1/prices.json`。只提取明确 USD token 价格，不推测缺失缓存价格、不做模糊模型别名映射。
+- 固定公共价格来源：[LiteLLM 公开 JSON](https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json)，属于 Tokscale 同类的公共定价输入；快照取得时间、原文件 SHA-256 和精确 provider/model 条目保存在 `catalog/prices.json`。只提取明确 USD token 价格，不推测缺失缓存价格、不做模糊模型别名映射。
 - sql.js 1.14.2（MIT）：源 SQLite 字节及已提交 WAL 页读入内存；数据库引擎只在内存运行。
 - Playwright 1.63.0（Apache-2.0）仅用于开发验收；Electron 43.4.0 保留上游锁定版本。
 - CodexBar：MIT，Copyright (c) 2026 Peter Steinberger，固定提交 [9c16d285ff8f6a4078bbaef35de50585a2b6e92f](https://github.com/steipete/CodexBar/tree/9c16d285ff8f6a4078bbaef35de50585a2b6e92f)。2026-10-20 登录增量参考提供商协议、数据字段与生命周期，以 JS/Electron/Windows 独立实现；没有加载或执行其插件，也不把 macOS Keychain/Terminal 实现视为 Windows 验收。其授权与免责声明原文见 [MIT LICENSE](https://github.com/steipete/CodexBar/blob/9c16d285ff8f6a4078bbaef35de50585a2b6e92f/LICENSE)。

@@ -1,38 +1,30 @@
-# Code Signing Policy
+# Code Signing & Integrity Policy
 
-This project (**Helm**) uses **SignPath Foundation** to cryptographically sign official Windows release binaries so users can verify publisher authenticity and software integrity without Microsoft Defender SmartScreen unknown-publisher warnings.
+## Current Release Status
 
-> **Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).**
+- **Windows Authenticode (Layer 1): Currently Unsigned.** Official Windows x64 installers (`Helm_<version>_x64-setup.exe`) published on GitHub Releases are **not** currently signed with a Windows Authenticode certificate. Windows Defender SmartScreen may display an "Unknown publisher" warning during installation.
+- **Artifact Checksums (Always Provided):** Every release includes `nsis-receipt.json` containing the installer's exact byte size, SHA-256 hash, and measured `Get-AuthenticodeSignature` status (`NotSigned` for unsigned builds). Verify before installing:
+  ```powershell
+  Get-FileHash .\Helm_<version>_x64-setup.exe -Algorithm SHA256
+  ```
+- **In-App Updater Verification (Layer 2 · Optional Ed25519):** Release builds produced with repository-configured `TAURI_SIGNING_PRIVATE_KEY` and `QUOTADOCK_UPDATER_PUBLIC_KEY` sign the final installer with Tauri Ed25519 Minisign (`.sig` + `latest-tauri.json`) and verify signature + version match before in-app updates. Builds without a compiled updater public key run fail-closed and direct users to verify and download manually from GitHub Releases.
 
-## Scope of Signed Artifacts
+## Build Provenance & Release Controls
 
-- Only official tagged releases built from the protected `main` branch are signed.
-- Signed artifacts are limited to Helm's own Windows x64 Tauri desktop release installer (`Helm_<version>_x64-setup.exe`) and its accompanying Helm desktop binary.
-- Third-party executables, developer local builds, pull-request artifacts, and unreviewed branches are **never** signed.
-
-## Build Provenance & Security Controls
-
-- **Trusted Build Environment**: Release installers are built exclusively on GitHub-hosted `windows-latest` runners via [`.github/workflows/release-tauri.yml`](../.github/workflows/release-tauri.yml) from immutable Git tags.
-- **Verifiable Submission**: Unsigned build artifacts are uploaded to GitHub Actions storage and submitted to SignPath via `signpath/github-action-submit-signing-request` using `github-artifact-id`, allowing SignPath to independently verify repository, commit, and workflow origin metadata.
-- **Post-Signing Verification & Two-Layer Update Integrity**:
-  1. After SignPath completes Authenticode signing, the release workflow runs `Get-AuthenticodeSignature` and aborts immediately unless `Status == Valid`.
-  2. Only **after** the Authenticode-signed installer is verified does the workflow generate the Tauri Ed25519 updater signature (`.sig` with `--app-version`) and `latest-tauri.json`, ensuring exact byte consistency between the Authenticode-signed `.exe`, `nsis-receipt.json` (SHA-256), and in-app updater verification.
-  3. All releases are uploaded as **Draft** GitHub Releases and are published only after maintainer review.
-
-## Team Roles & Access Control
-
-- **Committers & Reviewers**: Project maintainers with write access to the repository. Changes targeting releases are verified by automated CI checks (`.github/workflows/ci.yml` — JS lint, TypeScript typecheck, unit tests, runtime audit, and full Rust workspace tests).
-- **Approvers**: Designated release maintainers who review and approve signing requests in SignPath. Multi-Factor Authentication (MFA) is enforced on both GitHub and SignPath accounts.
+- Official release installers are built on GitHub-hosted `windows-latest` runners via [`.github/workflows/release-tauri.yml`](../.github/workflows/release-tauri.yml) from Git tags on `main`.
+- Release runs verify TypeScript types and the Rust workspace test suite prior to packaging.
+- Releases are uploaded as **Draft** GitHub Releases by default and refuse to overwrite an already published release tag.
+- If a trusted Windows Authenticode certificate is integrated in the future, signing will follow the strict two-layer order: Authenticode-sign and verify `Status == Valid` first, then generate the Ed25519 updater `.sig` strictly over the finalized `.exe`.
 
 ## Privacy Policy
 
-Helm is local-first and does not collect telemetry, analytics, or crash reports. Local usage statistics and session transcripts remain on the user's machine; external network requests occur only for explicitly user-initiated actions (such as connected quota accounts, manual/configured GitHub private-repo aggregate sync, public price catalog sync, or update checks). See [docs/PRIVACY.md](PRIVACY.md) and [SECURITY.md](../SECURITY.md) for the complete privacy and security boundaries.
+Helm is local-first and does not collect telemetry, analytics, or crash reports. Local usage statistics and session transcripts remain on the user's machine; external network requests occur only for explicitly user-initiated actions. See [docs/PRIVACY.md](PRIVACY.md) and [SECURITY.md](../SECURITY.md).
 
 ---
 
-## 代码签名策略（中文摘要）
+## 代码签名与校验说明（中文摘要）
 
-- **免费代码签名服务**：由 [SignPath.io](https://signpath.io/) 提供，证书由 [SignPath Foundation](https://signpath.org/) 签发。
-- **签名范围**：仅限从受保护 `main` 分支标签经 GitHub Actions（`.github/workflows/release-tauri.yml`）构建的 Helm Windows x64 正式安装包；绝不签署本地临时包或第三方二进制。
-- **双重校验与发布门禁**：SignPath 完成 Authenticode 签名后，工作流强制校验证书状态为 `Valid`，随后再对该最终安装包生成 Tauri Ed25519 `.sig` 与 `latest-tauri.json`，并附带 `nsis-receipt.json`（SHA-256）以草稿 Release 形式交付维护者人工发布。
-- **隐私边界**：应用不收集遥测数据，详见 [docs/PRIVACY.md](PRIVACY.md) 与 [SECURITY.md](../SECURITY.md)。
+- **当前状态（未做 Windows Authenticode 签名）**：目前 GitHub Releases 分发的 Windows x64 安装包（`Helm_<version>_x64-setup.exe`）**未携带 Windows Authenticode 代码签名证书**，安装时 Microsoft Defender SmartScreen 可能提示未知发布者。
+- **完整性核验**：每次发布均附带 `nsis-receipt.json`（含字节数、SHA-256 与实际签名状态），安装前请对照核验 SHA-256。
+- **应用内更新（Ed25519）**：仅当发布流水线配置了 `TAURI_SIGNING_PRIVATE_KEY` 与编译期公钥 `QUOTADOCK_UPDATER_PUBLIC_KEY` 时启用签名更新；未配置公钥的构建采用 Fail-Closed 策略，仅引导前往 GitHub Releases 核验下载。
+- **草稿发布门禁**：tag 触发默认创建草稿 Release 且拒绝覆盖已发布标签；隐私边界见 [docs/PRIVACY.md](PRIVACY.md) 与 [SECURITY.md](../SECURITY.md)。

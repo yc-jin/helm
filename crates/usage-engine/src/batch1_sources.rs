@@ -30,7 +30,7 @@ fn add(parsed: &mut Parsed, agent: &str, usage: &Value, info: &Value, salt: &str
             return;
         }
     };
-    if usage.as_object().unwrap().values().any(|v| !v.is_null() && number(Some(v)).is_none()) {
+    if usage.as_object().is_some_and(|m| m.values().any(|v| !v.is_null() && number(Some(v)).is_none())) {
         record["quality"] = json!("partial");
         parsed.warn("SOURCE_ROW_INVALID");
     }
@@ -40,14 +40,19 @@ fn add(parsed: &mut Parsed, agent: &str, usage: &Value, info: &Value, salt: &str
 pub fn pi(objects: &[Value], salt: &str) -> Parsed {
     let mut parsed = Parsed::new();
     let header = objects.iter().find(|row| row.get("type").and_then(|v| v.as_str()) == Some("session"));
-    let header = match header {
-        Some(h) if h.get("version").and_then(|v| v.as_i64()) == Some(3) && identity(h.get("id")).is_some() => h,
-        _ => {
+    let (header, session) = match header.and_then(|h| {
+        if h.get("version").and_then(|v| v.as_i64()) == Some(3) && identity(h.get("id")).is_some() {
+            h.get("id").and_then(|v| v.as_str()).map(|s| (h, s))
+        } else {
+            None
+        }
+    }) {
+        Some(pair) => pair,
+        None => {
             parsed.warn("SOURCE_FORMAT_UNSUPPORTED");
             return parsed;
         }
     };
-    let session = header["id"].as_str().unwrap();
     let mut pi_title: Option<Value> = header.get("name").filter(|v| v.is_string()).cloned();
     for row in objects {
         if row.get("type").and_then(|v| v.as_str()) == Some("label") {
@@ -89,15 +94,14 @@ pub fn cline(objects: &[Value], salt: &str, file: &str, agent: &str) -> Parsed {
     let cli = file.ends_with(".messages.json");
     let session = if cli { identity(root.and_then(|r| r.get("sessionId"))) } else { identity(Some(&json!(path::basename(&path::dirname(file))))) };
     let messages = if cli { root.and_then(|r| r.get("messages")) } else { root };
-    let messages = match messages.and_then(|v| v.as_array()) {
-        Some(messages) if session.is_some() => messages,
+    let (messages, session) = match (messages.and_then(|v| v.as_array()), session) {
+        (Some(messages), Some(session)) => (messages, session),
         _ => {
             parsed.warn("SOURCE_FORMAT_UNSUPPORTED");
             return parsed;
         }
     };
-    let session = session.unwrap();
-    let cutoff = parse_iso("2025-11-02T00:00:00Z").unwrap();
+    let cutoff = parse_iso("2025-11-02T00:00:00Z").unwrap_or(1_762_041_600_000);
     for row in messages {
         if cli {
             let metrics = match row.get("metrics") {
@@ -195,25 +199,23 @@ pub fn copilot_state(objects: &[Value], salt: &str, file: &str) -> Parsed {
         if row_type != "session.shutdown" {
             continue;
         }
-        let metrics = row.get("data").and_then(|d| d.get("modelMetrics"));
-        if !object(metrics) {
+        let Some(metrics_map) = row.get("data").and_then(|d| d.get("modelMetrics")).and_then(|v| v.as_object()) else {
             parsed.warn("USAGE_UNREPORTED");
             continue;
-        }
-        for (model, metrics) in metrics.unwrap().as_object().unwrap() {
-            let u = metrics.get("usage");
-            if !object(u) {
+        };
+        for (model, metrics) in metrics_map {
+            let Some(u) = metrics.get("usage").filter(|v| v.is_object()) else {
                 parsed.warn("USAGE_UNREPORTED");
                 continue;
-            }
+            };
             let mut projected = Parsed::new();
             let id = identity(row.get("id")).map(|id| json!(stringify(&json!([session, model, id])))).unwrap_or(Value::Null);
             add(
                 &mut projected,
                 "copilot",
-                &json!({"inputTokens": u.unwrap().get("inputTokens"), "outputTokens": u.unwrap().get("outputTokens"),
-                    "cacheReadTokens": u.unwrap().get("cacheReadTokens"), "cacheWriteTokens": u.unwrap().get("cacheWriteTokens"),
-                    "reasoningTokens": u.unwrap().get("reasoningTokens")}),
+                &json!({"inputTokens": u.get("inputTokens"), "outputTokens": u.get("outputTokens"),
+                    "cacheReadTokens": u.get("cacheReadTokens"), "cacheWriteTokens": u.get("cacheWriteTokens"),
+                    "reasoningTokens": u.get("reasoningTokens")}),
                 &json!({"id": id, "session": session, "model": model, "time": row.get("timestamp"), "entry": "cli"}),
                 salt,
                 "inclusive",
@@ -225,7 +227,9 @@ pub fn copilot_state(objects: &[Value], salt: &str, file: &str) -> Parsed {
                 Some(current) => current.clone(),
                 None => continue,
             };
-            let id = current["id"].as_str().unwrap().to_string();
+            let Some(id) = current.get("id").and_then(|v| v.as_str()).map(str::to_string) else {
+                continue;
+            };
             let choice = select_usage_snapshot(snapshots.get(&id), &current);
             if let Some(issue) = choice.issue {
                 parsed.warn(issue);
@@ -311,8 +315,13 @@ pub fn copilot_intervals(records: &[Value]) -> Parsed {
 
 fn otel_ms(value: Option<&Value>) -> Option<f64> {
     if let Some(Value::Array(items)) = value {
-        if items.len() == 2 && items.iter().all(|v| v.as_f64().map(|f| f.is_finite()).unwrap_or(false)) {
-            return Some(items[0].as_f64().unwrap() * 1000.0 + items[1].as_f64().unwrap() / 1e6);
+        if let [first, second] = items.as_slice() {
+            if let (Some(sec), Some(ns)) = (
+                first.as_f64().filter(|f| f.is_finite()),
+                second.as_f64().filter(|f| f.is_finite()),
+            ) {
+                return Some(sec * 1000.0 + ns / 1e6);
+            }
         }
     }
     parse_ts_ms(value).map(|ms| ms as f64)
@@ -324,8 +333,13 @@ fn otel_time(row: &Value) -> Option<String> {
         .filter_map(|key| row.get(*key))
         .find(|v| !v.is_null());
     if let Some(Value::Array(items)) = value {
-        if items.len() == 2 && items.iter().all(|v| v.as_f64().map(|f| f.is_finite()).unwrap_or(false)) {
-            return timestamp(Some(&json!(items[0].as_f64().unwrap() * 1000.0 + items[1].as_f64().unwrap() / 1e6)));
+        if let [first, second] = items.as_slice() {
+            if let (Some(sec), Some(ns)) = (
+                first.as_f64().filter(|f| f.is_finite()),
+                second.as_f64().filter(|f| f.is_finite()),
+            ) {
+                return timestamp(Some(&json!(sec * 1000.0 + ns / 1e6)));
+            }
         }
     }
     timestamp(value)
@@ -334,11 +348,14 @@ fn otel_time(row: &Value) -> Option<String> {
 pub fn copilot_otel(objects: &[Value], salt: &str) -> Parsed {
     let mut parsed = Parsed::new();
     for row in objects {
-        let a = row.get("attributes");
-        if row.get("type").and_then(|v| v.as_str()) != Some("span") || !object(a) || a.unwrap().get("gen_ai.operation.name").and_then(|v| v.as_str()) != Some("chat") {
+        let Some(a) = row.get("attributes").filter(|v| v.is_object()) else {
+            continue;
+        };
+        if row.get("type").and_then(|v| v.as_str()) != Some("span")
+            || a.get("gen_ai.operation.name").and_then(|v| v.as_str()) != Some("chat")
+        {
             continue;
         }
-        let a = a.unwrap();
         if a.get("gen_ai.usage.input_tokens").map(|v| v.is_null()).unwrap_or(true) && a.get("gen_ai.usage.output_tokens").map(|v| v.is_null()).unwrap_or(true) {
             parsed.warn("USAGE_UNREPORTED");
             continue;

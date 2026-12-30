@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const defaults = require('./protocol-defaults.json');
+const defaults = require('../../catalog/protocol-defaults.json');
 
 const SEMVER_RE = /\b(\d{1,3}\.\d{1,4}\.\d{1,4})\b/;
 let cachedClaudeVersion = null;

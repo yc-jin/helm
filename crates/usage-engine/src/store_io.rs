@@ -46,6 +46,24 @@ pub fn atomic(file: &Path, value: &Value, ledger: bool) -> std::io::Result<()> {
         }
         handle.sync_all()?;
         drop(handle);
+        #[cfg(windows)]
+        {
+            let mut last_err = None;
+            for attempt in 0..5u64 {
+                match fs::rename(&temporary, file) {
+                    Ok(()) => return Ok(()),
+                    Err(err)
+                        if matches!(err.raw_os_error(), Some(5 | 32 | 33)) && attempt < 4 =>
+                    {
+                        last_err = Some(err);
+                        std::thread::sleep(std::time::Duration::from_millis(12 * (attempt + 1)));
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            return Err(last_err.unwrap_or_else(|| std::io::Error::other("ATOMIC_RENAME_FAILED")));
+        }
+        #[cfg(not(windows))]
         fs::rename(&temporary, file)
     })();
     if result.is_err() {
@@ -69,7 +87,10 @@ pub fn quarantine_file(file: &Path, code: &str) -> Recovery {
     }
     match fs::rename(file, &target) {
         Ok(()) => Recovery {
-            quarantined: Some(format!("quarantine/{}", target.file_name().unwrap().to_string_lossy())),
+            quarantined: Some(format!(
+                "quarantine/{}",
+                target.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+            )),
             ..base
         },
         Err(_) => Recovery { code: if code == "INVALID_JSON" { "QUARANTINE_FAILED".to_string() } else { base.code }, ..base },

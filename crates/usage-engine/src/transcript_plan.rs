@@ -52,6 +52,48 @@ pub struct Plan {
     pub matched: bool,
 }
 
+const CALL_CACHE_CAP: usize = 64;
+const STREAM_WRITTEN_MEM_CAP: usize = 32 * 1024 * 1024;
+
+fn promote_or_insert_cache(
+    call_cache: &mut VecDeque<(LineSpan, Value)>,
+    span: LineSpan,
+    val: Value,
+) -> usize {
+    if let Some(pos) = call_cache.iter().position(|(s, _)| *s == span) {
+        if pos + 1 < call_cache.len() {
+            if let Some(entry) = call_cache.remove(pos) {
+                call_cache.push_back(entry);
+            }
+        }
+        return call_cache.len() - 1;
+    }
+    if call_cache.len() >= CALL_CACHE_CAP {
+        call_cache.pop_front();
+    }
+    call_cache.push_back((span, val));
+    call_cache.len() - 1
+}
+
+fn read_cached_span(
+    reader: &mut JsonlReader,
+    span: LineSpan,
+    call_cache: &mut VecDeque<(LineSpan, Value)>,
+) -> Result<Option<usize>, ReaderError> {
+    if let Some(pos) = call_cache.iter().position(|(s, _)| *s == span) {
+        if pos + 1 < call_cache.len() {
+            if let Some(entry) = call_cache.remove(pos) {
+                call_cache.push_back(entry);
+            }
+        }
+        return Ok(Some(call_cache.len() - 1));
+    }
+    let Some(val) = reader.read_indexed(span)? else {
+        return Ok(None);
+    };
+    Ok(Some(promote_or_insert_cache(call_cache, span, val)))
+}
+
 impl Plan {
     pub fn read(
         &self,
@@ -60,17 +102,28 @@ impl Plan {
         decode_row: impl FnOnce(&Value) -> RowEvents,
         reader: &mut JsonlReader,
         cache: &mut Option<(LineSpan, Value)>,
+        call_cache: &mut VecDeque<(LineSpan, Value)>,
         control: &TranscriptControl<'_>,
     ) -> Result<RowEvents, ReaderError> {
         control.check()?;
         let chosen = self.rows.get(index).copied().ok_or(ReaderError::Changed)?;
         if cache.as_ref().is_none_or(|(span, _)| *span != chosen.span) {
-            *cache = Some((
-                chosen.span,
-                reader
-                    .read_indexed(chosen.span)?
-                    .ok_or(ReaderError::Changed)?,
-            ));
+            // Retain outgoing line (typically PLANNER_RESPONSE) in LRU so immediately following tool results
+            // resolve in O(1) without backward disk seeks or BufReader buffer flushes.
+            if let Some((prev_span, prev_val)) = cache.take() {
+                promote_or_insert_cache(call_cache, prev_span, prev_val);
+            }
+            if let Some(pos) = call_cache.iter().position(|(s, _)| *s == chosen.span) {
+                let (_, val) = &call_cache[pos];
+                *cache = Some((chosen.span, val.clone()));
+            } else {
+                *cache = Some((
+                    chosen.span,
+                    reader
+                        .read_indexed(chosen.span)?
+                        .ok_or(ReaderError::Changed)?,
+                ));
+            }
         }
         let (_, raw) = cache.as_ref().ok_or(ReaderError::Changed)?;
         let row = chosen.select(raw);
@@ -80,16 +133,15 @@ impl Plan {
         let Some(links) = self.links.get(&index) else {
             return Ok(decode_row(row));
         };
-        let read = |reader: &mut JsonlReader, reference: Option<RowRef>| {
+        let mut read = |reader: &mut JsonlReader, reference: Option<RowRef>| {
             reference
                 .map(|reference| -> Result<Value, ReaderError> {
                     if reference.span == chosen.span {
                         Ok(reference.select(raw).to_owned())
                     } else {
-                        Ok(reader
-                            .read_indexed(reference.span)?
-                            .map(|row| reference.select(&row).to_owned())
-                            .ok_or(ReaderError::Changed)?)
+                        let pos = read_cached_span(reader, reference.span, call_cache)?
+                            .ok_or(ReaderError::Changed)?;
+                        Ok(reference.select(&call_cache[pos].1).to_owned())
                     }
                 })
                 .transpose()
@@ -173,6 +225,13 @@ fn branch(records: &[Record]) -> Option<Vec<usize>> {
     Some(chain)
 }
 
+struct AntigravityStepMeta {
+    row: RowRef,
+    calls: Vec<(RowRef, Option<String>)>,
+    is_result: bool,
+    created_path: Option<String>,
+}
+
 pub fn build(
     format: Format,
     reader: &mut JsonlReader,
@@ -181,7 +240,7 @@ pub fn build(
 ) -> Result<Plan, ReaderError> {
     let mut gemini = IndexMap::<String, RowRef>::new();
     let mut chain = Vec::<Record>::new();
-    let mut steps = BTreeMap::<i64, RowRef>::new();
+    let mut steps = BTreeMap::<i64, AntigravityStepMeta>::new();
     let mut rows = Vec::new();
     let mut links = HashMap::<usize, Links>::new();
     let mut pending_kimi = None;
@@ -269,7 +328,45 @@ pub fn build(
                     .as_f64()
                     .filter(|index| index.fract() == 0.0)
                 {
-                    steps.insert(index as i64, full);
+                    let kind = string(&row["type"]);
+                    let mut calls = Vec::new();
+                    let mut is_result = false;
+                    let mut created_path = None;
+                    if kind == "PLANNER_RESPONSE" {
+                        for (call_idx, call) in array(&row["tool_calls"]).iter().enumerate() {
+                            let Some(name) = call["name"].as_str() else {
+                                continue;
+                            };
+                            let reference = RowRef {
+                                span,
+                                pick: Pick::Call(call_idx),
+                            };
+                            let written_path = if name == "write_to_file" || name == "write_file" {
+                                transcript_more::extract_antigravity_written(call)
+                                    .map(|(path, _)| path.replace('\\', "/").to_lowercase())
+                            } else {
+                                None
+                            };
+                            calls.push((reference, written_path));
+                        }
+                    } else if transcript_more::antigravity_result(kind) {
+                        is_result = true;
+                        if kind == "CODE_ACTION"
+                            && !string(&row["content"]).contains("[diff_block_start]")
+                        {
+                            created_path = antigravity_created_path(string(&row["content"]))
+                                .map(|path| path.replace('\\', "/").to_lowercase());
+                        }
+                    }
+                    steps.insert(
+                        index as i64,
+                        AntigravityStepMeta {
+                            row: full,
+                            calls,
+                            is_result,
+                            created_path,
+                        },
+                    );
                 }
             }
             Format::Kimi => match string(&row["message"]["type"]) {
@@ -302,9 +399,11 @@ pub fn build(
         Format::Gemini => gemini.into_values().collect(),
         Format::Kimi => rows,
         Format::Antigravity => {
-            let mut steps: Vec<_> = steps.into_values().collect();
-            link_antigravity(&mut steps, &mut links, reader, control)?;
-            steps
+            let metas: Vec<_> = steps.into_values().collect();
+            let mut out = Vec::with_capacity(metas.len());
+            link_antigravity_in_memory(metas, &mut out, &mut links, control)?;
+            reader.verify()?;
+            out
         }
         Format::Pi | Format::Qwen => match branch(&chain) {
             None => chain.into_iter().map(|record| record.row).collect(),
@@ -331,55 +430,36 @@ pub fn build(
     })
 }
 
-fn link_antigravity(
+fn link_antigravity_in_memory(
+    metas: Vec<AntigravityStepMeta>,
     steps: &mut Vec<RowRef>,
     links: &mut HashMap<usize, Links>,
-    reader: &mut JsonlReader,
     control: &TranscriptControl<'_>,
 ) -> Result<(), ReaderError> {
     let mut pending = VecDeque::new();
     let mut written = HashMap::<String, RowRef>::new();
-    for (index, step) in steps.iter().enumerate() {
+    for (index, meta) in metas.into_iter().enumerate() {
         control.check()?;
-        let value = reader
-            .read_indexed(step.span)?
-            .ok_or(ReaderError::Changed)?;
-        let kind = string(&value["type"]);
-        if kind == "PLANNER_RESPONSE" {
-            for (index, call) in array(&value["tool_calls"]).iter().enumerate() {
-                let Some(name) = call["name"].as_str() else {
-                    continue;
-                };
-                let reference = RowRef {
-                    span: step.span,
-                    pick: Pick::Call(index),
-                };
+        steps.push(meta.row);
+        if !meta.calls.is_empty() {
+            for (reference, written_path) in meta.calls {
                 pending.push_back(reference);
-                if name == "write_to_file" || name == "write_file" {
-                    let wargs = transcript_more::decode_antigravity_args(&call["args"]);
-                    if wargs["CodeContent"].is_string() || wargs["Content"].is_string() {
-                        if let Some(path) = wargs["TargetFile"].as_str().or_else(|| wargs["Path"].as_str()) {
-                            written.insert(path.replace('\\', "/").to_lowercase(), reference);
-                        }
-                    }
+                if let Some(path) = written_path {
+                    written.insert(path, reference);
                 }
             }
-        } else if transcript_more::antigravity_result(kind) {
+        } else if meta.is_result {
             let call = pending.pop_front();
-            let written = if kind == "CODE_ACTION"
-                && !string(&value["content"]).contains("[diff_block_start]")
-            {
-                antigravity_created_path(string(&value["content"]))
-                    .and_then(|path| written.get(&path.to_lowercase()).copied())
-            } else {
-                None
-            };
-            if call.is_some() || written.is_some() {
+            let written_ref = meta
+                .created_path
+                .as_deref()
+                .and_then(|path| written.get(path).copied());
+            if call.is_some() || written_ref.is_some() {
                 links.insert(
                     index,
                     Links {
                         call,
-                        written,
+                        written: written_ref,
                         fragments: Vec::new(),
                     },
                 );
@@ -387,6 +467,171 @@ fn link_antigravity(
         }
     }
     steps.extend(pending);
-    reader.verify()?;
     Ok(())
+}
+
+/// Single-pass streaming decoder for monotonically ordered Antigravity logs:
+/// parses each JSONL line once, builds `Plan` (`rows` + `links`) AND emits decoded `RowEvents`
+/// in memory with zero Pass-2 seeks, zero `Value` clones, and pre-canonicalized image roots.
+/// Returns `Ok(None)` if duplicate or out-of-order `step_index` values appear so caller cleanly
+/// falls back to the two-pass `BTreeMap` path.
+pub fn stream_antigravity(
+    path: &Path,
+    reader: &mut JsonlReader,
+    control: &TranscriptControl<'_>,
+    mut on_row: impl FnMut(usize, RowEvents) -> bool,
+) -> Result<Option<Plan>, ReaderError> {
+    use crate::transcript_events::{antigravity_image_roots, ResolvedImageRoots};
+    let mut image_roots = ResolvedImageRoots::from_roots(&antigravity_image_roots(path));
+    let mut rows = Vec::new();
+    let mut links = HashMap::<usize, Links>::new();
+    let mut pending = VecDeque::<(RowRef, Value)>::new();
+    let mut written = HashMap::<String, (RowRef, Option<String>)>::new();
+    let mut written_mem = 0usize;
+    let mut last_step_index: Option<i64> = None;
+    let mut out_of_order = false;
+    let mut hit_full = false;
+
+    reader.visit_raw(|span, raw| {
+        if control.check().is_err() {
+            return ControlFlow::Break(());
+        }
+        let parsed: Option<Value> = serde_json::from_slice(raw)
+            .ok()
+            .or_else(|| serde_json::from_str(&String::from_utf8_lossy(raw)).ok());
+        let Some(mut row) = parsed.filter(Value::is_object) else {
+            return ControlFlow::Continue(());
+        };
+        let Some(index) = row["step_index"]
+            .as_f64()
+            .filter(|index| index.fract() == 0.0)
+        else {
+            return ControlFlow::Continue(());
+        };
+        let step_idx = index as i64;
+        if last_step_index.is_some_and(|prev| step_idx <= prev) {
+            out_of_order = true;
+            return ControlFlow::Break(());
+        }
+        last_step_index = Some(step_idx);
+        if hit_full {
+            return ControlFlow::Break(());
+        }
+
+        let full = RowRef {
+            span,
+            pick: Pick::Whole,
+        };
+        let offset = rows.len();
+        rows.push(full);
+        let kind = string(&row["type"]).to_owned();
+        if kind == "PLANNER_RESPONSE" {
+            let events =
+                transcript_more::antigravity_fast(&row, None, None, &mut image_roots, false);
+            if on_row(offset, events) {
+                hit_full = true;
+            }
+            if let Some(Value::Array(calls)) =
+                row.as_object_mut().and_then(|obj| obj.remove("tool_calls"))
+            {
+                for (call_idx, call_val) in calls.into_iter().enumerate() {
+                    let Some(name) = call_val["name"].as_str() else {
+                        continue;
+                    };
+                    let reference = RowRef {
+                        span,
+                        pick: Pick::Call(call_idx),
+                    };
+                    if name == "write_to_file" || name == "write_file" {
+                        if let Some((wpath, wbody)) =
+                            transcript_more::extract_antigravity_written(&call_val)
+                        {
+                            let key = wpath.replace('\\', "/").to_lowercase();
+                            let body_opt = if written_mem + wbody.len() <= STREAM_WRITTEN_MEM_CAP {
+                                written_mem += wbody.len();
+                                Some(wbody)
+                            } else {
+                                None
+                            };
+                            written.insert(key, (reference, body_opt));
+                        }
+                    }
+                    pending.push_back((reference, call_val));
+                }
+            }
+        } else if transcript_more::antigravity_result(&kind) {
+            let popped = pending.pop_front();
+            let (call_ref, call_val) = match popped {
+                Some((r, v)) => (Some(r), Some(v)),
+                None => (None, None),
+            };
+            let mut written_ref = None;
+            let mut written_pair: Option<(String, String)> = None;
+            if kind == "CODE_ACTION" && !string(&row["content"]).contains("[diff_block_start]") {
+                if let Some(created) = antigravity_created_path(string(&row["content"]))
+                    .map(|p| p.replace('\\', "/").to_lowercase())
+                {
+                    if let Some((wref, wbody)) = written.get(&created) {
+                        written_ref = Some(*wref);
+                        if let Some(body) = wbody {
+                            written_pair = Some((created, body.clone()));
+                        } else {
+                            // Exceeded 32MB written body cap; fall back to two-pass reader for exact diff length.
+                            out_of_order = true;
+                            return ControlFlow::Break(());
+                        }
+                    }
+                }
+            }
+            if call_ref.is_some() || written_ref.is_some() {
+                links.insert(
+                    offset,
+                    Links {
+                        call: call_ref,
+                        written: written_ref,
+                        fragments: Vec::new(),
+                    },
+                );
+            }
+            let wref_borrowed = written_pair
+                .as_ref()
+                .map(|(p, b)| (p.as_str(), b.as_str()));
+            let events = transcript_more::antigravity_fast(
+                &row,
+                call_val.as_ref(),
+                wref_borrowed,
+                &mut image_roots,
+                false,
+            );
+            if on_row(offset, events) {
+                hit_full = true;
+            }
+        } else {
+            let events =
+                transcript_more::antigravity_fast(&row, None, None, &mut image_roots, false);
+            if on_row(offset, events) {
+                hit_full = true;
+            }
+        }
+        ControlFlow::Continue(())
+    })?;
+    control.check()?;
+    if out_of_order {
+        return Ok(None);
+    }
+    if !hit_full {
+        for (reference, call_val) in pending {
+            control.check()?;
+            let offset = rows.len();
+            rows.push(reference);
+            if on_row(offset, transcript_more::antigravity_pending(&call_val)) {
+                break;
+            }
+        }
+    }
+    Ok(Some(Plan {
+        rows,
+        links,
+        matched: true,
+    }))
 }

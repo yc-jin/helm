@@ -23,7 +23,22 @@ export interface ReaderTurn {
 /** A turn's process as it reads: what the Agent said stays on the page, and the steps between folds into one line each. */
 export type TurnSegment = { kind: "note"; index: number } | { kind: "steps"; key: number; indices: number[]; tools: number; failures: number[] };
 const says = (item: TranscriptItem) => item.kind === "assistant" && !item.side;
+const segmentsCache = new WeakMap<TranscriptItem[], Map<number, TurnSegment[]>>();
+const labelCache = new WeakMap<TranscriptItem[], Map<number, string>>();
+const commandsCache = new WeakMap<TranscriptItem[], { index: number; text: string; failed: boolean }[]>();
+const changedFilesCache = new WeakMap<TranscriptItem[], ChangedFile[]>();
+const imagesCache = new WeakMap<TranscriptItem[], SessionImage[]>();
+const refFilesCache = new WeakMap<TranscriptItem[], ReferencedFile[]>();
+
 export function turnSegments(items: TranscriptItem[], turn: ReaderTurn): TurnSegment[] {
+  let byTurn = segmentsCache.get(items);
+  if (byTurn) {
+    const hit = byTurn.get(turn.index);
+    if (hit) return hit;
+  } else {
+    byTurn = new Map();
+    segmentsCache.set(items, byTurn);
+  }
   const segments: TurnSegment[] = [];
   let run: number[] = [];
   const flush = () => {
@@ -34,6 +49,7 @@ export function turnSegments(items: TranscriptItem[], turn: ReaderTurn): TurnSeg
   };
   for (const index of turn.process) { if (says(items[index])) { flush(); segments.push({ kind: "note", index }); } else run.push(index); }
   flush();
+  byTurn.set(turn.index, segments);
   return segments;
 }
 /** The fold that holds an item, or null when it stands on the page. */
@@ -130,9 +146,24 @@ export function processParts(items: TranscriptItem[], turn: Pick<ReaderTurn, "in
 
 /** The outline's line for a turn: the first line of its question. */
 export function turnLabel(items: TranscriptItem[], turn: ReaderTurn) {
+  let byTurn = labelCache.get(items);
+  if (byTurn) {
+    const hit = byTurn.get(turn.index);
+    if (hit !== undefined) return hit;
+  } else {
+    byTurn = new Map();
+    labelCache.set(items, byTurn);
+  }
   const first = turn.question.map(index => items[index]).find(item => item.kind === "user");
-  if (!first) return turn.question.length ? "图片" : "开头";
-  if (first.label) return first.label;
+  if (!first) {
+    const out = turn.question.length ? "图片" : "开头";
+    byTurn.set(turn.index, out);
+    return out;
+  }
+  if (first.label) {
+    byTurn.set(turn.index, first.label);
+    return first.label;
+  }
   let cleaned = (first.text ?? "").trim();
   for (let pass = 0; pass < 4; pass++) {
     const next = cleaned
@@ -144,7 +175,9 @@ export function turnLabel(items: TranscriptItem[], turn: ReaderTurn) {
   }
   const source = cleaned || (first.text ?? "");
   const line = source.split("\n").find(part => part.trim()) ?? "";
-  return line.trim().replace(/^#{1,6}\s+/, "").slice(0, 80) || "提问";
+  const out = line.trim().replace(/^#{1,6}\s+/, "").slice(0, 80) || "提问";
+  byTurn.set(turn.index, out);
+  return out;
 }
 
 /** A turn's opening time as the outline and the page show it, and the pause before it when it is a long one. */
@@ -191,13 +224,18 @@ export const isShell = (name: string) => /^(shell|bash|exec|local_shell|powershe
 export const shortTokens = (value: number) => value >= 1e6 ? (value / 1e6).toFixed(1) + "M" : value >= 1e3 ? (value / 1e3).toFixed(1) + "K" : String(value);
 /** The commands a session ran, each with the item it belongs to: one call may run several (Codex's code mode). */
 export function ranCommands(items: TranscriptItem[]) {
+  const cached = commandsCache.get(items);
+  if (cached) return cached;
   const list: { index: number; text: string; failed: boolean }[] = [];
   items.forEach((item, index) => { if (item.kind !== "tool" || !item.tool) return; for (const text of item.tool.commands ?? (isShell(item.tool.name) ? [item.tool.summary] : [])) list.push({ index, text, failed: item.tool.error }); });
+  commandsCache.set(items, list);
   return list;
 }
 /** The files a session changed through its edit tools, in first-touched order; a failed call changed nothing. */
 export interface ChangedFile { path: string; kind: "add" | "delete" | "edit"; added: number; removed: number; calls: number; indices: number[] }
 export function changedFiles(items: TranscriptItem[]) {
+  const cached = changedFilesCache.get(items);
+  if (cached) return cached;
   const files = new Map<string, ChangedFile>();
   items.forEach((item, index) => {
     if (item.kind !== "tool" || item.tool?.error) return;
@@ -209,7 +247,9 @@ export function changedFiles(items: TranscriptItem[]) {
       files.set(file.path, entry);
     }
   });
-  return [...files.values()];
+  const out = [...files.values()];
+  changedFilesCache.set(items, out);
+  return out;
 }
 /** Changed files as a tree under the session's working directory. A folder holding only one folder reads as one line. */
 export interface FileNode { key: string; name: string; file: ChangedFile | null; children: FileNode[]; added: number; removed: number; count: number }
@@ -262,12 +302,17 @@ export function referencedFiles(
   turnOf: Int32Array,
   changedPaths: Set<string>,
 ): ReferencedFile[] {
+  const cachedAll = refFilesCache.get(items);
+  if (cachedAll) {
+    return changedPaths.size
+      ? cachedAll.filter(entry => !changedPaths.has(entry.path.replace(/\\/g, "/").toLowerCase()))
+      : cachedAll;
+  }
   const byNorm = new Map<string, ReferencedFile>();
   const add = (rawPath: string, source: ReferencedFile["source"], itemIndex: number) => {
     const cleaned = rawPath.trim().replace(/^["'`(<[]+|["'`>),.;:\]]+$/g, "");
     if (!cleaned || cleaned.length > 300 || /^https?:\/\//i.test(cleaned)) return;
     const norm = cleaned.replace(/\\/g, "/").toLowerCase();
-    if (changedPaths.has(norm)) return;
     const existing = byNorm.get(norm);
     if (existing) {
       if (!existing.indices.includes(itemIndex)) existing.indices.push(itemIndex);
@@ -296,7 +341,11 @@ export function referencedFiles(
       }
     }
   });
-  return [...byNorm.values()];
+  const all = [...byNorm.values()];
+  refFilesCache.set(items, all);
+  return changedPaths.size
+    ? all.filter(entry => !changedPaths.has(entry.path.replace(/\\/g, "/").toLowerCase()))
+    : all;
 }
 
 /** An image item anywhere in the conversation, indexed for the unified media gallery & Lightbox. */
@@ -310,6 +359,8 @@ export interface SessionImage {
 }
 
 export function sessionImages(items: TranscriptItem[], turnOf: Int32Array): SessionImage[] {
+  const cached = imagesCache.get(items);
+  if (cached) return cached;
   const out: SessionImage[] = [];
   items.forEach((item, index) => {
     if (item.kind !== "image") return;
@@ -322,6 +373,7 @@ export function sessionImages(items: TranscriptItem[], turnOf: Int32Array): Sess
       time: item.time,
     });
   });
+  imagesCache.set(items, out);
   return out;
 }
 

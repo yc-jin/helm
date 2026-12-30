@@ -69,7 +69,7 @@ not presented as a system-level network capture.
 Fixed public price inputs: the
 [LiteLLM price file](https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json)
 and the models.dev public API. Snapshot time, source SHA-256 and the exact
-provider/model entries retained are recorded in `src/m1/prices.json`. Only
+provider/model entries retained are recorded in `catalog/prices.json`. Only
 explicit USD token prices are extracted; missing cache prices are never inferred
 and model aliases are never fuzzy-matched.
 

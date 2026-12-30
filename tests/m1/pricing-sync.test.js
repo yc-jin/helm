@@ -91,7 +91,7 @@ test('sync aborts when a table disagrees with itself rather than picking a winne
 });
 
 test('shipped catalog is internally consistent and reproducible from the reviewed snapshot', () => {
-  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'm1', 'prices.json'), 'utf8'));
+  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'catalog', 'prices.json'), 'utf8'));
   assert.equal(catalog.sha256, crypto.createHash('sha256').update(JSON.stringify(catalog.models)).digest('hex'));
   assert.match(catalog.version, /^official-review-\d{4}-\d{2}-\d{2}$/);
   assert.ok(Number.isFinite(Date.parse(catalog.obtainedAt)), 'obtainedAt must be a timestamp');
@@ -122,7 +122,7 @@ test('the sync workflow stays reachable from the documented entry points', () =>
 });
 
 test('check mode reports drift for an unchanged and a changed snapshot, and never writes', () => {
-  const out = path.join(ROOT, 'src', 'm1', 'prices.json');
+  const out = path.join(ROOT, 'catalog', 'prices.json');
   const before = fs.readFileSync(out);
   if (fs.existsSync(SNAPSHOT)) assert.equal(main(['--check', '--quiet']), 0, 'the shipped catalog matches the reviewed snapshot');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-sync-'));

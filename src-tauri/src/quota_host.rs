@@ -569,10 +569,7 @@ impl QuotaHost {
                     let _ = fs::create_dir_all(parent);
                 }
                 let body = format!("{}\n", lines.join("\n"));
-                let tmp = target.with_extension("csv.tmp");
-                if fs::write(&tmp, body).is_ok() {
-                    let _ = fs::rename(&tmp, &target);
-                }
+                let _ = usage_engine::fs_safe::write_bytes_atomic(&target, body.as_bytes());
             })
             .await;
         });

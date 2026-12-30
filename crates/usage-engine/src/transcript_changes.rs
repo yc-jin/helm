@@ -558,6 +558,7 @@ pub fn change(name: &str, input: &Value) -> Option<TranscriptChange> {
         value["patchText"].as_str(),
         value["patch_text"].as_str(),
         value["diff"].as_str(),
+        value["CommandLine"].as_str(),
         command,
     ]
     .into_iter()
@@ -725,10 +726,133 @@ fn decode_uri(value: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-pub fn from_antigravity(
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChangePayload {
+    Full(TranscriptChange),
+    Summary {
+        files: Vec<ChangedFile>,
+        diff_units: usize,
+        find_text: Option<String>,
+    },
+}
+
+impl ChangePayload {
+    pub fn files(&self) -> &[ChangedFile] {
+        match self {
+            Self::Full(change) => &change.files,
+            Self::Summary { files, .. } => files,
+        }
+    }
+
+    pub fn into_summary_and_find(self) -> (Vec<ChangedFile>, usize, Option<String>) {
+        match self {
+            Self::Full(change) => {
+                let len = if change.diff.is_ascii() {
+                    change.diff.len()
+                } else {
+                    change.diff.encode_utf16().count()
+                };
+                (change.files, len, Some(change.diff))
+            }
+            Self::Summary {
+                files,
+                diff_units,
+                find_text,
+            } => (files, diff_units, find_text),
+        }
+    }
+
+    pub fn as_full(&self) -> Option<&TranscriptChange> {
+        match self {
+            Self::Full(change) => Some(change),
+            Self::Summary { .. } => None,
+        }
+    }
+}
+
+fn utf16_len(text: &str) -> usize {
+    if text.is_ascii() {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    }
+}
+
+/// Fast O(1) check whether a tool name (including namespaced `namespace:tool` / `prefix.tool`)
+/// or raw args payload (e.g. shell command carrying `*** Begin Patch`) can produce a `TranscriptChange`.
+pub fn may_produce_change(name: &str, raw_args: &Value) -> bool {
+    let tool = normalize_tool_name(name);
+    if matches!(
+        tool.as_str(),
+        "apply_patch"
+            | "patch"
+            | "apply_edits"
+            | "fast_apply_edits"
+            | "multi_replace_string_in_file"
+            | "multiedit"
+            | "multi_edit"
+            | "replace_in_file"
+            | "apply_diff"
+            | "edit"
+            | "edit_file"
+            | "file_edit"
+            | "replace"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "replace_string_in_file"
+            | "str_replace"
+            | "strreplace"
+            | "search_replace"
+            | "patch_file"
+            | "update_file"
+            | "modify_file"
+            | "insert_edit_into_file"
+            | "write"
+            | "write_file"
+            | "write_to_file"
+            | "create_file"
+            | "save_file"
+            | "overwrite_file"
+            | "new_file"
+            | "notebook_edit"
+            | "edit_notebook_file"
+            | "edit_notebook"
+            | "str_replace_editor"
+            | "delete"
+            | "delete_file"
+            | "remove_file"
+    ) || tool.ends_with("_apply_edits")
+    {
+        return true;
+    }
+    if let Some(text) = raw_args.as_str() {
+        return text.contains(PATCH) || text.contains("--- ") && text.contains("+++ ");
+    }
+    if let Some(map) = raw_args.as_object() {
+        for key in ["CommandLine", "command", "cmd", "input", "patch", "patchText", "patch_text", "diff"] {
+            if let Some(val) = map.get(key) {
+                if val.as_str().is_some_and(|s| s.contains(PATCH)) {
+                    return true;
+                }
+                if val
+                    .as_array()
+                    .is_some_and(|arr| arr.iter().any(|p| p.as_str().is_some_and(|s| s.contains(PATCH))))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Zero-diff-allocation summary variant of `from_antigravity` for `preview()`/`index()`.
+/// Produces exact `ChangedFile` counts and exact UTF-16 `diff_units` matching `from_antigravity`.
+pub fn from_antigravity_payload(
     content: &str,
-    written: &HashMap<String, String>,
-) -> Option<TranscriptChange> {
+    written: Option<(&str, &str)>,
+    want_diff: bool,
+) -> Option<ChangePayload> {
     static NAMED: LazyLock<Option<Regex>> =
         LazyLock::new(|| Regex::new(r"\btool to: (.+?)(?:\.\s|\.?\n|$)").ok());
     if let Some((head, body)) = content.split_once("[diff_block_start]") {
@@ -742,27 +866,103 @@ pub fn from_antigravity(
         let body = body
             .split_once("[diff_block_end]")
             .map_or(body, |(body, _)| body);
-        let selected: Vec<_> = lines(body)
-            .filter(|line| diff_line(line))
-            .map(str::to_owned)
-            .collect();
-        return (!selected.is_empty()).then(|| {
-            assemble([Section {
+        if want_diff {
+            let selected: Vec<_> = lines(body)
+                .filter(|line| diff_line(line))
+                .map(str::to_owned)
+                .collect();
+            return (!selected.is_empty()).then(|| {
+                ChangePayload::Full(assemble([Section {
+                    path,
+                    kind: ChangeKind::Edit,
+                    to: None,
+                    lines: selected,
+                }]))
+            });
+        }
+        let (mut count, mut added, mut removed) = (0usize, 0usize, 0usize);
+        let mut diff_units = 4 + utf16_len(&path);
+        let mut find_buf = String::with_capacity(body.len().min(64 * 1024) + path.len() + 8);
+        find_buf.push_str("*** ");
+        find_buf.push_str(&path);
+        for line in lines(body).filter(|line| diff_line(line)) {
+            count += 1;
+            added += usize::from(line.starts_with('+'));
+            removed += usize::from(line.starts_with('-'));
+            diff_units += 1 + utf16_len(line);
+            if find_buf.len() < 2 * 1024 * 1024 {
+                find_buf.push('\n');
+                find_buf.push_str(line);
+            }
+        }
+        return (count > 0).then(|| ChangePayload::Summary {
+            files: vec![ChangedFile {
                 path,
                 kind: ChangeKind::Edit,
+                added,
+                removed,
                 to: None,
-                lines: selected,
-            }])
+            }],
+            diff_units,
+            find_text: Some(find_buf),
         });
     }
     let path = antigravity_created_path(content)?;
-    let text = written.get(&path.to_lowercase())?;
-    Some(assemble([Section {
-        path,
-        kind: ChangeKind::Write,
-        to: None,
-        lines: lines(text).map(|line| format!("+{line}")).collect(),
-    }]))
+    let (wpath, text) = written?;
+    if !wpath.eq_ignore_ascii_case(&path.replace('\\', "/")) && wpath != path.to_lowercase() {
+        return None;
+    }
+    if want_diff {
+        return Some(ChangePayload::Full(assemble([Section {
+            path,
+            kind: ChangeKind::Write,
+            to: None,
+            lines: lines(text).map(|line| format!("+{line}")).collect(),
+        }])));
+    }
+    let mut added = 0usize;
+    let mut diff_units = 4 + utf16_len(&path);
+    let mut find_buf = String::with_capacity(text.len().min(64 * 1024) + path.len() + 32);
+    find_buf.push_str("*** ");
+    find_buf.push_str(&path);
+    for line in lines(text) {
+        added += 1;
+        diff_units += 2 + utf16_len(line);
+        if find_buf.len() < 2 * 1024 * 1024 {
+            find_buf.push_str("\n+");
+            find_buf.push_str(line);
+        }
+    }
+    Some(ChangePayload::Summary {
+        files: vec![ChangedFile {
+            path,
+            kind: ChangeKind::Write,
+            added,
+            removed: 0,
+            to: None,
+        }],
+        diff_units,
+        find_text: Some(find_buf),
+    })
+}
+
+pub fn from_antigravity(
+    content: &str,
+    written: &HashMap<String, String>,
+) -> Option<TranscriptChange> {
+    if content.contains("[diff_block_start]") {
+        return from_antigravity_payload(content, None, true).and_then(|p| match p {
+            ChangePayload::Full(c) => Some(c),
+            ChangePayload::Summary { .. } => None,
+        });
+    }
+    let path = antigravity_created_path(content)?;
+    let key = path.to_lowercase();
+    let text = written.get(&key)?;
+    from_antigravity_payload(content, Some((key.as_str(), text.as_str())), true).and_then(|p| match p {
+        ChangePayload::Full(c) => Some(c),
+        ChangePayload::Summary { .. } => None,
+    })
 }
 
 pub(super) fn antigravity_created_path(content: &str) -> Option<String> {

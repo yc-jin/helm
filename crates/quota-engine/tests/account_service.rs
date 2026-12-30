@@ -360,3 +360,94 @@ async fn client_account_change_retains_credential_manual_bypasses_cooldown_and_z
     service.close().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn rolling_backups_recover_corrupted_quota_accounts_file(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let service = AccountService::open(root.path())?;
+    service
+        .connect(manual(true), |_| async { observation() })
+        .await?;
+    let initial = service.provider_state(now_ms())?;
+    let id = initial["accounts"][0]["id"]
+        .as_str()
+        .expect("account ID")
+        .to_owned();
+    // Trigger multiple saves so rolling backups .bak.1..2 are created.
+    // Trigger 3 persisted saves (connect + 2 flushed close cycles) so .bak.1 and .bak.2 exist.
+    service.refresh_with_options(&id, true, |_| async { observation() }).await?;
+    service.close().await?;
+    let service = AccountService::open(root.path())?;
+    service.refresh_with_options(&id, true, |_| async { observation() }).await?;
+    service.close().await?;
+
+    assert!(root.path().join("quota-accounts.bak.1.json").is_file());
+    // Corrupt primary credential store on disk.
+    fs::write(root.path().join("quota-accounts.json"), b"{corrupt truncated")?;
+
+    let recovered = AccountService::open(root.path())?;
+    let state = recovered.provider_state(now_ms())?;
+    assert_eq!(state["accounts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(state["accounts"][0]["credentialReady"], json!(true));
+    let full_state = recovered.quota_state(true, now_ms())?;
+    assert_eq!(
+        full_state["recovered"]["code"],
+        json!("QUOTA_CACHE_RESTORED_FROM_BACKUP")
+    );
+    assert_eq!(
+        full_state["recovered"]["restoredFrom"],
+        json!("quota-accounts.bak.1.json")
+    );
+    recovered.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn rolling_backups_fallback_to_bak2_and_purge_on_account_remove(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let service = AccountService::open(root.path())?;
+    service
+        .connect(manual(true), |_| async { observation() })
+        .await?;
+    let id = service.provider_state(now_ms())?["accounts"][0]["id"]
+        .as_str()
+        .expect("account ID")
+        .to_owned();
+    // Trigger 3 persisted saves (connect + 2 flushed close cycles) so .bak.1 and .bak.2 exist.
+    service.refresh_with_options(&id, true, |_| async { observation() }).await?;
+    service.close().await?;
+    let service = AccountService::open(root.path())?;
+    service.refresh_with_options(&id, true, |_| async { observation() }).await?;
+    service.close().await?;
+
+    assert!(root.path().join("quota-accounts.bak.1.json").is_file());
+    assert!(root.path().join("quota-accounts.bak.2.json").is_file());
+    // Corrupt both primary and .bak.1 -> must recover cleanly from .bak.2.
+    fs::write(root.path().join("quota-accounts.json"), b"corrupt primary")?;
+    fs::write(root.path().join("quota-accounts.bak.1.json"), b"corrupt bak1")?;
+
+    let recovered = AccountService::open(root.path())?;
+    let full_state = recovered.quota_state(true, now_ms())?;
+    assert_eq!(
+        full_state["recovered"]["code"],
+        json!("QUOTA_CACHE_RESTORED_FROM_BACKUP")
+    );
+    assert_eq!(
+        full_state["recovered"]["restoredFrom"],
+        json!("quota-accounts.bak.2.json")
+    );
+    assert_eq!(
+        recovered.provider_state(now_ms())?["accounts"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // Explicitly removing the account must scrub rolling backups so removed credentials cannot resurrect.
+    recovered.remove(&id)?;
+    recovered.close().await?;
+    assert!(!root.path().join("quota-accounts.bak.1.json").exists());
+    assert!(!root.path().join("quota-accounts.bak.2.json").exists());
+    assert!(!root.path().join("quota-accounts.bak.3.json").exists());
+    Ok(())
+}

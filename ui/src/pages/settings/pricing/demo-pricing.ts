@@ -1,5 +1,5 @@
 import type { Billing, PriceCoverage, PriceEntry, PricePlan, PriceProbe, PriceRow, PriceTry, Pricing } from "@ui/data";
-import { isInteractiveDemoMode } from "../../sources/demo-agent-bridge";
+import { isInteractiveDemoMode } from "@ui/data/demo-mode";
 
 export interface DemoPricingBridge {
   pricing(): Promise<Pricing>;

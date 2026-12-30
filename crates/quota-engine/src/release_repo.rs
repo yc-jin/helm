@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::sync::OnceLock;
 
-const DEFAULT_JSON: &str = include_str!("../../../src/m1/release-repo.json");
+const DEFAULT_JSON: &str = include_str!("../../../catalog/release-repo.json");
 
 #[derive(Debug, Clone)]
 pub struct ReleaseRepo {

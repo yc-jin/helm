@@ -1,7 +1,7 @@
 'use strict';
 // Suggestions only. No edit, network, or implicit price resolution occurs here.
 const {isIdentifier}=require('./pricing');
-const ALIAS_RULES=require('./model-rules.json').aliasRules;
+const ALIAS_RULES=require('../../catalog/model-rules.json').aliasRules;
 const VENDORS=new Set(ALIAS_RULES.vendors);
 const EXTRA_VENDORS=new Set(ALIAS_RULES.extraVendors);
 const ANTIGRAVITY_FAMILIES=ALIAS_RULES.antigravityFamilies;

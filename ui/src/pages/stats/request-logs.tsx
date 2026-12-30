@@ -533,6 +533,7 @@ export function RequestLogsPane({ active }: { active: boolean }) {
     <div className="flex min-w-0 flex-col gap-4" data-request-logs>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <AgentFilter
+          size="compact"
           display="icon"
           aria-label="按 Agent 筛选请求日志"
           value={uState.agent}

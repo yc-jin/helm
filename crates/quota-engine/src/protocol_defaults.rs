@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::{env, fs, path::PathBuf, sync::OnceLock};
 
-const DEFAULTS_JSON: &str = include_str!("../../../src/quota/protocol-defaults.json");
+const DEFAULTS_JSON: &str = include_str!("../../../catalog/protocol-defaults.json");
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

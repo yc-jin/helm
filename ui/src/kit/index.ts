@@ -1,5 +1,5 @@
 export { Button, IconButton, Segmented, SubTabs, Select, Combobox, Menu, Switch, CheckboxGroup, RadioGroup, Slider, TextField, SearchField, Form, FileButton, CarouselDots } from "./controls";
-export { Sheet, Disclosure, Badge, Banner, DataTable, ListRow, ResultRow, OutlineNav, SettingRow, Card, PageHeader, SectionHeader, Value, EmptyState, CodeBlock, ScrollArea } from "./surfaces";
+export { Sheet, Disclosure, Badge, Banner, DataTable, ListRow, ResultRow, OutlineNav, SettingRow, Card, PageHeader, SectionHeader, Value, EmptyState, CodeBlock, ScrollArea, VirtualRows } from "./surfaces";
 export type { Column } from "./surfaces";
 export { TreeBranch } from "./surfaces";
 export { Figure, ValueButton, AgentMark, Toast, toast, Avatar, Meter } from "./data-display";

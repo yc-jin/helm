@@ -179,19 +179,22 @@ function AgentsPane({ section, admin, pageActive, bridge }: { section: AdminSect
       </div>
       {fileProblems.length ? <div className="flex flex-col gap-1" data-agent-file-problems>{fileProblems.map(item => <Banner key={item.id} tone="warn" action={<Locate bridge={bridge} item={item} onError={code => setMessage(failed(code))} />}>{item.file + "：" + item.problems.map(entry => entry.text).join("；")}</Banner>)}</div> : null}
       {inventory.notes.filter(note => section === "mcp" && (only === "all" || note.agent === only)).map(note => <p key={note.text} className="text-caption text-muted-foreground" data-agent-note>{note.text}</p>)}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="w-64"><SearchField value={query} onChange={setQuery} placeholder="搜索名称、路径或问题" aria-label="搜索配置项" /></div>
-        <Segmented value={show} onChange={setShow} aria-label="按状态看" items={[{ value: "all", label: "全部" }, { value: "look", label: "要看的 " + look }, { value: "off", label: "已停用 " + tally.off }]} />
+      <div className="flex flex-wrap items-center justify-between gap-2.5" data-agent-toolbar>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="w-56 sm:w-64"><SearchField value={query} onChange={setQuery} placeholder="搜索名称、路径或问题" aria-label="搜索配置项" variant="filled" /></div>
+          <Segmented value={show} onChange={setShow} aria-label="按状态看" items={[{ value: "all", label: "全部" }, { value: "look", label: "要看的 " + look }, { value: "off", label: "已停用 " + tally.off }]} />
+          {found.length > 1 && viewMode === "list" ? <div className="min-w-0 max-w-full"><AgentFilter size="compact" display="icon" allLabel="全部 Agent" value={only} onChange={setOnly} aria-label="按 Agent 看" agents={found.map(agent => ({ id: agent.id, name: agent.name, recorded: true }))} /></div> : null}
+        </div>
         {found.length > 1 ? (
-          <Segmented
-            size="compact"
-            value={viewMode}
-            onChange={setViewMode}
-            aria-label="切换列表或对齐矩阵"
-            items={[{ value: "list", label: "列表" }, { value: "matrix", label: "对齐矩阵" }]}
-          />
+          <div className="shrink-0">
+            <Segmented
+              value={viewMode}
+              onChange={setViewMode}
+              aria-label="切换列表或对齐矩阵"
+              items={[{ value: "list", label: "列表" }, { value: "matrix", label: "对齐矩阵" }]}
+            />
+          </div>
         ) : null}
-        {found.length > 1 && viewMode === "list" ? <div className="min-w-0 max-w-full flex-1"><AgentFilter scrollable display="icon" allLabel="全部 Agent" value={only} onChange={setOnly} aria-label="按 Agent 看" agents={found.map(agent => ({ id: agent.id, name: agent.name, recorded: true }))} /></div> : null}
       </div>
       {pending && viewMode === "matrix" ? <PreviewBar pending={pending} busy={busy} onCancel={() => setPending(null)} onApply={() => void apply()} /> : null}
       {groups.length ? (

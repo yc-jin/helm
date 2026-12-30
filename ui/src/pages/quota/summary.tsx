@@ -2,7 +2,7 @@ import { useState } from "react";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { AgentMark, Badge, Button } from "@ui/kit";
 import { showView } from "@ui/data";
-import { isInteractiveDemoMode } from "../sources/demo-agent-bridge";
+import { isInteractiveDemoMode } from "@ui/data/demo-mode";
 import type { QuotaGrid, QuotaHost } from "@ui/data/quota-host";
 import { QuotaFix, nameOf, quotaUi } from "./shared";
 

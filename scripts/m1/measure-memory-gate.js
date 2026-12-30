@@ -227,7 +227,7 @@ async function readPane(count) {
 async function closeMain() {
   if (runtime === 'tauri') {
     await page.evaluate(() => {
-      setTimeout(() => void window.__TAURI__.core.invoke('probe_close').catch(() => {}), 25);
+      setTimeout(() => { const inv = window.__TAURI__?.core?.invoke ?? window.__TAURI_INTERNALS__?.invoke; if (inv) void inv('probe_close').catch(() => {}); }, 25);
     });
     await waitFor(async () => {
       const web = await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(500) }).catch(() => null);

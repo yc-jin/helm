@@ -13,7 +13,7 @@ bundles or depends on the following third-party work.
 | Noto Sans SC (思源黑体) | subset WOFF2 | SIL Open Font License 1.1 | `design/desktop-reference/assets/fonts/` — full text in `NotoSansSC-LICENSE.txt` |
 | React layer: React, Radix UI, Motion, Tailwind CSS, Tabler and Lucide icons | see the built notices | MIT and others | built into `design/desktop-reference/ui/`; full texts in `agent-ui.LICENSES.txt` |
 | fluid-functionalism components | upstream commit 7387f36 | MIT | `ui/src/vendor/fluid/` — `LICENSE`, local changes in `VENDOR.md` |
-| models.dev price snapshot | 2026-10-04 | see `src/m1/MODELS-DEV-LICENSE.txt` | `src/m1/models-dev-prices.json` |
+| models.dev price snapshot | 2026-10-04 | see `src/m1/MODELS-DEV-LICENSE.txt` | `catalog/models-dev-prices.json` |
 | Agent brand icons | — | retained under the upstream MIT baseline | `design/desktop-reference/assets/agents/` — see `docs/m1/UPSTREAM.md` |
 
 Additional attribution, including the design reference that informed the
@@ -50,7 +50,7 @@ update service and release pipeline are not inherited.
 The built-in USD token price catalog is derived from the public
 [LiteLLM price file](https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json)
 and the models.dev public API. Snapshot time, source SHA-256 and the exact
-provider/model entries retained are recorded in `src/m1/prices.json`;
+provider/model entries retained are recorded in `catalog/prices.json`;
 `docs/m1/PRICING-SYNC-20261004.md` documents the sync contract. Only explicit USD
 token prices are extracted; missing cache prices are never inferred and model
 aliases are never fuzzy-matched.

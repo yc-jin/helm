@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { IconClock, IconColumns2, IconDots, IconFilter2, IconFolder, IconFolderOpen, IconListTree, IconMessages, IconPinFilled } from "@tabler/icons-react";
 import { AgentFilter, AgentMark, Collapse, EmptyState, IconButton, Marquee, Menu, SearchField, Segmented, SideRow, StatusDot, TipCard, useHoverCard, Value } from "@ui/kit";
 import { createSessionsModel, getGlobals, useSessionsHost, type SessionGroup, type SessionRow, type SessionsViewModel } from "@ui/data";
@@ -17,17 +17,19 @@ const groupIcon = (group: SessionGroup, open: boolean) => {
   return <Icon size={16} className="text-muted-foreground" aria-hidden />;
 };
 const Row = memo(function Row({ session, group, model, current, elsewhere, canAdd, onOpen, onBeside, onPress, bind }: { session: SessionRow; group: SessionGroup; model: SessionsViewModel; current: boolean; elsewhere: boolean; canAdd: boolean; onOpen: (session: SessionRow) => void; onBeside: (session: SessionRow) => void; onPress: (event: PointerEvent<Element>, session: SessionRow) => void; bind: ReturnType<typeof useHoverCard>["bind"] }) {
+  const [armed, setArmed] = useState(false);
   // A session without a name reads as its time under its project, and as its project in a list by time.
   const host = window.sessionsHost, view = model.sessionView(session, group), name = session.name || (group.kind === "project" ? view.time : session.project || view.time);
   // The row says the time today and the date before that; the card has the rest.
   const when = view.ended.split(" ")[0];
-  const card = <TipCard title={name} aside={view.meta.name} note={view.timeTip} rows={[
+  const card = () => <TipCard title={name} aside={view.meta.name} note={view.timeTip} rows={[
     ...(session.project && session.project !== name ? [{ key: "project", label: "项目", value: session.project }] : []),
     ...(view.models.length ? [{ key: "model", label: "模型", value: view.models[0] + (view.models.length > 1 ? " +" + (view.models.length - 1) : "") }] : []),
     { key: "tokens", label: "Token", value: <Value value={view.tokens} /> },
     { key: "cost", label: "估算", value: <Estimate value={view.estimate} /> },
   ]} />;
-  return <SideRow selected={current} onClick={() => onOpen(session)} aria-label={name + "，" + view.meta.name + "，" + view.ended} attributes={{ "data-nav-open": session.key }} rowProps={{ ...bind(session.key, card, "right"), onPointerDown: event => onPress(event, session), "data-nav-session": session.key }}
+  const hoverProps = bind(session.key, card, "right");
+  return <SideRow selected={current} onClick={() => onOpen(session)} aria-label={name + "，" + view.meta.name + "，" + view.ended} attributes={{ "data-nav-open": session.key }} rowProps={{ ...hoverProps, onPointerEnter: event => { if (!armed) setArmed(true); hoverProps.onPointerEnter(event); }, onFocus: event => { if (!armed) setArmed(true); hoverProps.onFocus(event); }, onPointerDown: event => onPress(event, session), "data-nav-session": session.key }}
     lead={<AgentMark agent={session.agent} variant="icon" size={16} />}
     tail={<>{session.pinned ? <IconPinFilled size={12} aria-label="已置顶" data-nav-pinned /> : null}{elsewhere ? <IconColumns2 size={12} aria-label="已在旁边打开" data-nav-elsewhere /> : null}<span data-nav-time>{when}</span></>}
     below={<span className="flex min-w-0 items-center gap-1 whitespace-nowrap text-micro text-muted-foreground" data-nav-meta>
@@ -35,10 +37,10 @@ const Row = memo(function Row({ session, group, model, current, elsewhere, canAd
       <span className="tabular-nums"><Value value={view.tokens} /></span><span aria-hidden>{"·"}</span><span className="tabular-nums"><Estimate value={view.estimate} /></span>
       {view.badge ? <><span aria-hidden>{"·"}</span><span className="truncate tabular-nums">{view.badge}</span></> : null}
     </span>}
-    actions={<span data-nav-menu><Menu trigger={<IconButton icon={IconDots} size="compact" label={name + " 的操作"} onClick={() => {}} />} items={[
+    actions={<span data-nav-menu>{armed ? <Menu trigger={<IconButton icon={IconDots} size="compact" label={name + " 的操作"} onClick={() => {}} />} items={[
       { label: session.pinned ? "取消置顶" : "置顶", onSelect: () => { void host.label(session.key, { pinned: !session.pinned }); } },
       ...(current || elsewhere ? [] : [{ label: canAdd ? "并排打开" : "并排打开（窗口放不下）", disabled: !canAdd, onSelect: () => onBeside(session) }]),
-    ]} /></span>}>
+    ]} /> : <IconButton icon={IconDots} size="compact" label={name + " 的操作"} onClick={() => setArmed(true)} />}</span>}>
     <span className="font-medium"><Marquee text={name} title="" /></span>
   </SideRow>;
 });
@@ -102,7 +104,7 @@ export const SessionNav = memo(function SessionNav({ current, open, canAdd, ask,
 /** The column: which of the two it shows, at its top. */
 export function ReaderNav({ tab, onTab, outline, sessions }: { tab: NavTab; onTab: (tab: NavTab) => void; outline: ReactNode; sessions: ReactNode }) {
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2" data-reader-nav data-tab={tab}>
-    <div className="shrink-0" data-reader-nav-tabs><Segmented size="compact" value={tab} onChange={onTab} aria-label="左栏内容" items={[{ value: "outline", label: "目录", icon: IconListTree }, { value: "sessions", label: "会话", icon: IconMessages }]} /></div>
+    <div className="shrink-0" data-reader-nav-tabs><Segmented size="compact" value={tab} onChange={next => startTransition(() => onTab(next))} aria-label="左栏内容" items={[{ value: "outline", label: "目录", icon: IconListTree }, { value: "sessions", label: "会话", icon: IconMessages }]} /></div>
     {tab === "outline" ? outline : sessions}
   </div>;
 }

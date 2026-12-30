@@ -249,7 +249,7 @@ async function main() {
     if (app) await app.close();
     if (child?.pid && child.exitCode === null) {
       if (page && !page.isClosed()) {
-        await page.evaluate(() => { setTimeout(() => void window.__TAURI__.core.invoke('probe_close').catch(() => {}), 20); }).catch(() => {});
+        await page.evaluate(() => { const inv = window.__TAURI__?.core?.invoke ?? window.__TAURI_INTERNALS__?.invoke; setTimeout(() => void inv?.('probe_close')?.catch(() => {}), 20); }).catch(() => {});
         await Promise.race([page.waitForEvent('close', { timeout: 3000 }).catch(() => {}), delay(3200)]);
         if (browser?.isConnected()) await browser.close();
         await delay(2500);

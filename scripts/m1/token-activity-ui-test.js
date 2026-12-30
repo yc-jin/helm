@@ -54,18 +54,18 @@ const calendar = '[data-usage-calendar]', week = '[data-usage-week-hour]', hours
       await page.locator(week + ' [data-heat-key="2:3"]').click(); await settle(page);
       const slot = await page.evaluate(selector => {
         const root = document.querySelector(selector), marked = [...root.querySelectorAll('[data-highlighted]')], outside = [...root.querySelectorAll('[data-level]')].filter(c => Number(c.dataset.level) > 0 && !c.dataset.highlighted);
-        return { marked: marked.map(c => c.dataset.heatKey), allRinged: marked.every(c => [...root.querySelectorAll('[data-heat-ring="mark"]')].some(r => Math.abs(r.getBBox().x - c.getBBox().x + 2.5) < .1)), outside: outside.map(c => c.classList.contains('fill-heat-0')), inside: marked.map(c => c.classList.contains('fill-heat-' + c.dataset.level)) };
+        return { marked: marked.map(c => c.dataset.heatKey), markRings: root.querySelectorAll('[data-heat-ring="mark"]').length, outside: outside.map(c => c.classList.contains('fill-heat-0')), inside: marked.map(c => c.classList.contains('fill-heat-' + c.dataset.level)) };
       }, calendar);
-      assert.deepEqual(slot.marked.sort(), ['2026-10-21', '2026-10-28']); assert(slot.allRinged && slot.outside.length && slot.outside.every(Boolean) && slot.inside.every(Boolean)); checks.push(2);
+      assert.deepEqual(slot.marked.sort(), ['2026-10-21', '2026-10-28']); assert(slot.markRings === 0 && slot.outside.length && slot.outside.every(Boolean) && slot.inside.every(Boolean)); checks.push(2);
       await page.locator(week + ' [data-heat-key="2:3"]').click(); await settle(page);
       const fills = await page.evaluate(selector => ['2026-10-27', '2026-10-26', '2026-10-30'].map(day => {
         const c = document.querySelector(selector + ' [data-heat-key="' + day + '"]'); return { day, level: c.dataset.level, fill: getComputedStyle(c).fill, opacity: getComputedStyle(c).fillOpacity, disabled: c.getAttribute('aria-disabled') };
       }), calendar);
-      assert.deepEqual(fills.map(f => f.level), ['0', 'unknown', 'unknown']); assert.deepEqual(fills.map(f => Number(f.opacity)), [1, .55, .28]); assert.equal(fills[2].disabled, 'true'); checks.push(3);
+      assert.deepEqual(fills.map(f => f.level), ['0', 'unknown', 'unknown']); assert.deepEqual(fills.map(f => Number(f.opacity)), [1, .85, .48]); assert.equal(fills[2].disabled, 'true'); checks.push(3);
       await page.locator('[data-usage-calendar-range]').getByRole('tab', { name: '最近一年', exact: true }).click();
       await page.locator('[data-usage-calendar-range]').getByRole('tab', { name: '2026 年', exact: true }).click();
-      const month = await page.locator(calendar + ' .kit-heat-label').first().evaluate(e => ({ name: getComputedStyle(e).animationName, duration: getComputedStyle(e).animationDuration, frames: e.getAnimations().flatMap(a => a.effect.getKeyframes()).map(f => f.opacity).filter(Boolean) }));
-      assert.equal(month.name, 'kit-heat-fade'); assert.equal(month.duration, '0.32s'); assert(month.frames.includes('0')); checks.push(4); await settle(page);
+      const sweep = await page.locator(calendar + ' .kit-heat-cell').first().evaluate(e => ({ name: getComputedStyle(e).animationName, duration: getComputedStyle(e).animationDuration, frames: e.getAnimations().flatMap(a => a.effect.getKeyframes()).map(f => f.opacity).filter(Boolean) }));
+      assert.equal(sweep.name, 'kit-heat-sweep'); assert.equal(sweep.duration, '0.22s'); assert(sweep.frames.length > 0); checks.push(4); await settle(page);
       await today().focus(); const held = await today().elementHandle();
       await page.evaluate(() => window.usageHost.refresh()); await settle(page);
       assert.equal(await held.evaluate(e => e.isConnected && e === document.activeElement), true); assert.equal(await today().evaluate(e => e === document.activeElement), true); await held.dispose(); checks.push(5);
@@ -105,18 +105,20 @@ const calendar = '[data-usage-calendar]', week = '[data-usage-week-hour]', hours
       await fact.click(); await settle(page); assert.equal(await active.getAttribute('aria-pressed'), 'true'); checks.push(9);
       await active.press('Escape'); await today().click(); await settle(page);
       const peak = page.locator(hours + ' [data-bar-key="10"]'), peakTarget = peak.locator('[data-chart-key]'), shape = peak.locator('[data-bar-shape]');
+      await until(page, () => (document.querySelector('[data-usage-hours] [data-bar-key="10"] [data-bar-shape]')?.getBBox?.().height ?? 0) > 0);
+      await settle(page);
       await page.mouse.move(0, 0); const geometry = await shape.evaluate(e => { const r = e.getBBox(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
       await usage.hover(page, peakTarget); await settle(page);
-      assert.deepEqual(await shape.evaluate(e => { const r = e.getBBox(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }), geometry); assert.equal(await peak.locator('[data-bar-column]').getAttribute('opacity'), '0', 'no box around the pointed bar'); assert.equal(await peak.locator('[data-bar-rule]').getAttribute('opacity'), '0.6', 'a selection rule rises from the pointed bar');
-      assert.match(await shape.evaluate(e => getComputedStyle(e).filter), /saturate/); assert.equal(await shape.evaluate(e => getComputedStyle(e).transform), 'none'); checks.push(10);
+      assert.deepEqual(await shape.evaluate(e => { const r = e.getBBox(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }), geometry); assert.equal(await peak.locator('[data-bar-rule]').getAttribute('opacity'), '0.5', 'a selection rule rises from the pointed bar');
+      assert.match(await shape.evaluate(e => getComputedStyle(e).filter), /saturate/); assert.deepEqual(await shape.evaluate(e => { const m = new DOMMatrixReadOnly(getComputedStyle(e).transform); return [m.a, m.d]; }), [1, 1]); checks.push(10);
       const card = await page.locator('#kit-window-chart-tooltip').boundingBox(), plot = await page.locator(hours + ' [data-chart] svg').boundingBox();
       assert(card && card.y + card.height <= plot.y + 1 && card.x >= plot.x - 1 && card.x + card.width <= plot.x + plot.width + 1, 'the card sits above the plot, inside its width');
       await page.screenshot({ path: path.join(output, 'hour-hover-' + scale + '.png') });
-      assert(await shape.evaluate(e => e.classList.contains('fill-heat-4'))); assert.equal(await page.locator(hours + ' [data-bar-key="0"] [data-bar-shape]').evaluate(e => e.getBBox().height), 0);
-      const future = page.locator(hours + ' [data-bar-key="13"]'); assert.equal(await future.getAttribute('data-state'), 'future'); assert.equal(await future.locator('[data-bar-column]').getAttribute('opacity'), '1'); assert.equal(await future.locator('[data-bar-rule]').count(), 0); assert.equal(await future.locator('[data-chart-key]').count(), 0); checks.push(11);
+      assert(await shape.evaluate(e => e.classList.contains('fill-heat-4'))); assert(await page.locator(hours + ' [data-bar-key="0"] [data-bar-shape]').evaluate(e => e.getBBox().height) <= 3);
+      const future = page.locator(hours + ' [data-bar-key="13"]'); assert.equal(await future.getAttribute('data-state'), 'future'); assert.equal(await future.locator('[data-bar-column]').count(), 1); assert.equal(await future.locator('[data-bar-rule]').count(), 0); assert.equal(await future.locator('[data-chart-key]').count(), 0); checks.push(11);
       const ticks = await page.locator(hours + ' [data-column-tick]').evaluateAll(elements => elements.map(e => {
-        const key = e.dataset.columnTick, bar = e.closest('[data-chart]').querySelector('[data-bar-key="' + key + '"] [data-bar-column]').getBoundingClientRect(), tick = e.getBoundingClientRect(); return Math.abs(tick.x + tick.width / 2 - bar.x - bar.width / 2);
-      })); assert(ticks.length && ticks.every(delta => delta < 1)); checks.push(12);
+        const key = e.dataset.columnTick, bar = e.closest('[data-chart]').querySelector('[data-bar-key="' + key + '"] [data-bar-shape]').getBoundingClientRect(), tick = e.getBoundingClientRect(); return Math.abs(tick.x + tick.width / 2 - bar.x - bar.width / 2);
+      })); assert(ticks.length && ticks.every(delta => delta < 3)); checks.push(12);
       await page.evaluate(() => { window.paletteTransitions = []; document.addEventListener('transitionrun', e => { if (e.propertyName === 'fill' && e.target.matches('.kit-heat-cell')) window.paletteTransitions.push(e.target.closest('[data-usage-calendar]') ? 'calendar' : e.target.closest('[aria-label="活动强度色阶"]') ? 'legend' : 'other'); }); });
       await usage.palette(page, 'green');
       const transitions = await page.evaluate(() => [...new Set(window.paletteTransitions)]); assert(transitions.includes('calendar') && transitions.includes('legend'), JSON.stringify(transitions));

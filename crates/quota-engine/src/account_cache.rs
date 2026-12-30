@@ -7,14 +7,73 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
-    fmt, fs,
-    io::{self, Write},
+    fmt, fs, io,
     path::{Path, PathBuf},
 };
 
 const STORAGE_LIMIT: usize = 32 * 1024 * 1024;
 const ACCOUNT_LIMIT: usize = 20;
+const ROLLING_BACKUPS: usize = 3;
 pub(crate) const SECRET_LIMIT: usize = 65_536;
+
+fn backup_path(file: &Path, generation: usize) -> PathBuf {
+    let stem = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("quota-accounts");
+    let ext = file
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("json");
+    file.with_file_name(format!("{stem}.bak.{generation}.{ext}"))
+}
+
+fn write_bytes_synced(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    usage_engine::fs_safe::write_bytes_atomic(file, bytes)
+}
+
+fn purge_rolling_backups(file: &Path) {
+    for gen in 1..=ROLLING_BACKUPS {
+        let _ = fs::remove_file(backup_path(file, gen));
+    }
+}
+
+/// Preserves up to `ROLLING_BACKUPS` prior valid sealed copies of `quota-accounts.json`
+/// before overwriting it so a sudden crash or disk corruption never loses saved credentials.
+fn rotate_valid_backup(file: &Path) {
+    let Ok(Some(existing)) = read_bounded(file, STORAGE_LIMIT) else {
+        return;
+    };
+    if decode_cache(&existing).is_err() {
+        return;
+    }
+    for gen in (1..ROLLING_BACKUPS).rev() {
+        let src = backup_path(file, gen);
+        let dst = backup_path(file, gen + 1);
+        if let Ok(Some(prev)) = read_bounded(&src, STORAGE_LIMIT) {
+            let _ = write_bytes_synced(&dst, &prev);
+        }
+    }
+    let _ = write_bytes_synced(&backup_path(file, 1), &existing);
+}
+
+fn try_restore_from_backup(file: &Path) -> Option<(Cache, Vec<u8>, String)> {
+    for gen in 1..=ROLLING_BACKUPS {
+        let candidate = backup_path(file, gen);
+        let Ok(Some(bytes)) = read_bounded(&candidate, STORAGE_LIMIT) else {
+            continue;
+        };
+        if let Ok(cache) = decode_cache(&bytes) {
+            let name = candidate
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("quota-accounts.bak.1.json")
+                .to_owned();
+            return Some((cache, bytes, name));
+        }
+    }
+    None
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheError {
@@ -168,9 +227,36 @@ impl AccountCache {
                             directory.file_name()?.to_str()?
                         ))
                     });
+                    let mut restore_write_failed = false;
+                    let restored_from = if result.writable {
+                        if let Some((cache, bytes, backup_name)) = try_restore_from_backup(&result.file) {
+                            result.accounts = cache.accounts;
+                            result.experimental_enabled = cache.experimental_enabled;
+                            if write_bytes_synced(&result.file, &bytes).is_ok() {
+                                Some(backup_name)
+                            } else {
+                                restore_write_failed = true;
+                                result.writable = false;
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
                     result.recovered = Some(json!({"file":"quota-accounts.json",
                         "quarantined":quarantined,
-                        "code": if result.writable { "QUOTA_CACHE_INVALID" } else { "QUARANTINE_FAILED" }}));
+                        "restoredFrom":restored_from,
+                        "code": if restore_write_failed {
+                            "QUOTA_CACHE_RESTORE_WRITE_FAILED"
+                        } else if !result.writable {
+                            "QUARANTINE_FAILED"
+                        } else if restored_from.is_some() {
+                            "QUOTA_CACHE_RESTORED_FROM_BACKUP"
+                        } else {
+                            "QUOTA_CACHE_INVALID"
+                        }}));
                 }
             },
             Err(_) => {
@@ -217,11 +303,38 @@ impl AccountCache {
         Self::save_to_file(&self.file, self.writable, accounts, experimental_enabled)
     }
 
+    /// Persist after explicit account removal without preserving the removed credential in rolling backups.
+    pub fn save_and_purge_backups(
+        &self,
+        accounts: &[StoredAccount],
+        experimental_enabled: bool,
+    ) -> Result<(), CacheError> {
+        Self::save_to_file_with_rotation(
+            &self.file,
+            self.writable,
+            accounts,
+            experimental_enabled,
+            false,
+        )?;
+        purge_rolling_backups(&self.file);
+        Ok(())
+    }
+
     pub fn save_to_file(
         file: &Path,
         writable: bool,
         accounts: &[StoredAccount],
         experimental_enabled: bool,
+    ) -> Result<(), CacheError> {
+        Self::save_to_file_with_rotation(file, writable, accounts, experimental_enabled, true)
+    }
+
+    fn save_to_file_with_rotation(
+        file: &Path,
+        writable: bool,
+        accounts: &[StoredAccount],
+        experimental_enabled: bool,
+        rotate: bool,
     ) -> Result<(), CacheError> {
         if !writable {
             return Err(CacheError::Invalid);
@@ -242,16 +355,10 @@ impl AccountCache {
         if bytes.len() > STORAGE_LIMIT {
             return Err(CacheError::Storage);
         }
-        let parent = file.parent().ok_or(CacheError::Storage)?;
-        let save = || -> io::Result<()> {
-            fs::create_dir_all(parent)?;
-            let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-            temporary.write_all(&bytes)?;
-            temporary.as_file().sync_all()?;
-            temporary.persist(file).map_err(|error| error.error)?;
-            Ok(())
-        };
-        save().map_err(|_| CacheError::Storage)
+        if rotate {
+            rotate_valid_backup(file);
+        }
+        write_bytes_synced(file, &bytes).map_err(|_| CacheError::Storage)
     }
 }
 

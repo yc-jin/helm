@@ -21,7 +21,7 @@ pub fn hash(value: &Value) -> String {
 }
 
 pub fn embedded() -> Value {
-    serde_json::from_str(include_str!("../../../src/m1/models-dev-prices.json")).expect("embedded models-dev prices")
+    serde_json::from_str(include_str!("../../../catalog/models-dev-prices.json")).expect("embedded models-dev prices")
 }
 
 pub struct EmbeddedCatalogBundle {

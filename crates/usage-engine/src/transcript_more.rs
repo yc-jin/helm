@@ -1,6 +1,7 @@
 use super::transcript_events::{
     antigravity_image_roots, array, canonical_image_mime, cursor_image_roots, mark, pieces,
-    render, safe_local_attachment_label, string, time, workbuddy_image_roots, RowEvents,
+    render, safe_local_attachment_label_cached, string, time, workbuddy_image_roots,
+    ResolvedImageRoots, RowEvents,
 };
 use crate::{js_json, sessions::js_trim, transcript_marks::prefix};
 use serde_json::{json, Value};
@@ -238,15 +239,77 @@ pub(super) fn decode_antigravity_args(args: &Value) -> Value {
     Value::Object(out)
 }
 
+pub(super) fn extract_antigravity_written(call: &Value) -> Option<(String, String)> {
+    let args = &call["args"];
+    let decode_key = |keys: &[&str]| -> Option<String> {
+        for key in keys {
+            let val = &args[*key];
+            if val.is_null() {
+                continue;
+            }
+            if let Some(raw) = val.as_str() {
+                let trimmed = raw.trim();
+                if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+                    if let Ok(inner) = serde_json::from_str::<String>(trimmed) {
+                        return Some(inner);
+                    }
+                }
+                return Some(raw.to_owned());
+            }
+        }
+        None
+    };
+    let path = decode_key(&["TargetFile", "Path"])?;
+    let body = decode_key(&["CodeContent", "Content"])?;
+    Some((path, body))
+}
+
+fn extract_antigravity_summary_arg(args: &Value) -> Option<String> {
+    const SUMMARY_KEYS: &[&str] = &[
+        "CommandLine",
+        "TargetFile",
+        "Path",
+        "path",
+        "file_path",
+        "AbsolutePath",
+        "Query",
+        "query",
+        "DirectoryPath",
+        "toolSummary",
+    ];
+    let map = args.as_object()?;
+    for key in SUMMARY_KEYS {
+        let Some(val) = map.get(*key) else {
+            continue;
+        };
+        let Some(raw) = val.as_str() else {
+            continue;
+        };
+        let trimmed = raw.trim();
+        let candidate = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+            serde_json::from_str::<String>(trimmed).unwrap_or_else(|_| raw.to_owned())
+        } else {
+            raw.to_owned()
+        };
+        if !js_trim(&candidate).is_empty() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn emit_antigravity_media(
     out: &mut RowEvents,
     media: &Value,
     speaker: &'static str,
-    source_path: Option<&Path>,
+    roots: &mut ResolvedImageRoots,
     attachments: &mut Vec<String>,
 ) {
-    let roots = source_path.map(antigravity_image_roots).unwrap_or_default();
-    for item in array(media) {
+    let items = array(media);
+    if items.is_empty() {
+        return;
+    }
+    for item in items {
         let inline = coalesce([&item["dataUrl"], &item["url"], &item["uri"]]);
         if out.url_image(speaker, inline) {
             continue;
@@ -263,15 +326,15 @@ fn emit_antigravity_media(
             .or(item["path"].as_str())
             .unwrap_or_default();
         let declared = item["mime_type"].as_str();
-        if !raw.is_empty() && !roots.is_empty() && out.image_file(speaker, &roots, raw, declared) {
+        if !raw.is_empty() && !roots.is_empty() && out.image_file_cached(speaker, roots, raw, declared) {
             continue;
         }
         let mime = string(&item["mime_type"]);
         if mime.to_ascii_lowercase().starts_with("image/") {
             out.text(speaker, "[图片]");
         } else {
-            attachments.push(safe_local_attachment_label(
-                &roots,
+            attachments.push(safe_local_attachment_label_cached(
+                roots,
                 (!raw.is_empty()).then_some(raw),
             ));
         }
@@ -290,8 +353,25 @@ pub(super) fn antigravity(
     written: Option<&Value>,
     source_path: Option<&Path>,
 ) -> RowEvents {
+    let mut roots = source_path
+        .map(antigravity_image_roots)
+        .map(|r| ResolvedImageRoots::from_roots(&r))
+        .unwrap_or_default();
+    let written_owned = written.and_then(extract_antigravity_written);
+    let written_ref = written_owned
+        .as_ref()
+        .map(|(p, b)| (p.as_str(), b.as_str()));
+    antigravity_fast(step, call, written_ref, &mut roots, true)
+}
+
+pub(super) fn antigravity_fast(
+    step: &Value,
+    call: Option<&Value>,
+    written: Option<(&str, &str)>,
+    roots: &mut ResolvedImageRoots,
+    want_diff: bool,
+) -> RowEvents {
     use crate::{transcript_changes, transcript_events::line};
-    use std::collections::HashMap;
     let at = time(&step["created_at"]);
     let mut out = RowEvents {
         at,
@@ -311,11 +391,11 @@ pub(super) fn antigravity(
                 .filter(|(_, request, _)| !request.is_empty());
             if let Some((prefix, request, suffix)) = request {
                 out.text("user", request);
-                emit_antigravity_media(&mut out, &step["media"], "user", source_path, &mut attachments);
+                emit_antigravity_media(&mut out, &step["media"], "user", roots, &mut attachments);
                 out.text("context", js_trim(&format!("{prefix}{suffix}")));
             } else {
                 out.user(content);
-                emit_antigravity_media(&mut out, &step["media"], "user", source_path, &mut attachments);
+                emit_antigravity_media(&mut out, &step["media"], "user", roots, &mut attachments);
             }
             flush_antigravity_attachments(&mut out, attachments);
         }
@@ -324,17 +404,27 @@ pub(super) fn antigravity(
                 out.text("thinking", thinking);
             }
             out.text("assistant", content);
-            emit_antigravity_media(&mut out, &step["media"], "assistant", source_path, &mut attachments);
+            emit_antigravity_media(&mut out, &step["media"], "assistant", roots, &mut attachments);
             flush_antigravity_attachments(&mut out, attachments);
-            out.usage("antigravity",&json!({
-                "input_tokens":step["input_tokens"],"output_tokens":step["output_tokens"],"cached_input_tokens":step["cache_read_tokens"]
-            }), "exclusive", None,None);
+            // Direct zero-alloc exclusive token total matching normalize::number / normalize::total_tokens exactly.
+            let total = match (
+                crate::normalize::number(Some(&step["input_tokens"])),
+                crate::normalize::number(Some(&step["output_tokens"])),
+            ) {
+                (Some(i), Some(o)) => {
+                    let c = crate::normalize::number(Some(&step["cache_read_tokens"])).unwrap_or(0);
+                    let sum = i.saturating_add(o).saturating_add(c);
+                    (sum <= 9_007_199_254_740_991).then_some(sum)
+                }
+                _ => None,
+            };
+            out.usage_total(total, None, None);
         }
         "SYSTEM_MESSAGE" => {
             if !js_trim(content).is_empty() {
                 out.marked("context", content, mark("系统消息"), false);
             }
-            emit_antigravity_media(&mut out, &step["media"], "context", source_path, &mut attachments);
+            emit_antigravity_media(&mut out, &step["media"], "context", roots, &mut attachments);
             flush_antigravity_attachments(&mut out, attachments);
         }
         "ERROR_MESSAGE" => {
@@ -350,75 +440,46 @@ pub(super) fn antigravity(
             if !js_trim(&text).is_empty() {
                 out.marked("context", text, mark("错误消息"), false);
             }
-            emit_antigravity_media(&mut out, &step["media"], "context", source_path, &mut attachments);
+            emit_antigravity_media(&mut out, &step["media"], "context", roots, &mut attachments);
             flush_antigravity_attachments(&mut out, attachments);
         }
         _ if step["source"] == "MODEL" && !antigravity_result(kind) => {
             out.text("assistant", content);
-            emit_antigravity_media(&mut out, &step["media"], "assistant", source_path, &mut attachments);
+            emit_antigravity_media(&mut out, &step["media"], "assistant", roots, &mut attachments);
             flush_antigravity_attachments(&mut out, attachments);
         }
         _ => {
             let call = call.unwrap_or(&Value::Null);
-            let decoded_args = decode_antigravity_args(&call["args"]);
-            let written = written.and_then(|call| {
-                let wargs = decode_antigravity_args(&call["args"]);
-                wargs["TargetFile"]
-                    .as_str()
-                    .or_else(|| wargs["Path"].as_str())
-                    .map(str::to_owned)
-                    .zip(
-                        wargs["CodeContent"]
-                            .as_str()
-                            .or_else(|| wargs["Content"].as_str())
-                            .map(str::to_owned),
-                    )
-            });
             let name = call["name"]
                 .as_str()
                 .map(str::to_owned)
                 .or_else(|| step["type"].as_str().map(str::to_lowercase))
                 .unwrap_or_else(|| "step".to_owned());
             let changes = (kind == "CODE_ACTION")
-                .then(|| {
-                    let files = written
-                        .into_iter()
-                        .map(|(path, text)| (path.replace('\\', "/").to_lowercase(), text))
-                        .collect::<HashMap<_, _>>();
-                    transcript_changes::from_antigravity(content, &files)
-                })
+                .then(|| transcript_changes::from_antigravity_payload(content, written, want_diff))
                 .flatten()
                 .or_else(|| {
-                    if !call.is_null() && step["status"] != "ERROR" {
+                    if !call.is_null()
+                        && step["status"] != "ERROR"
+                        && transcript_changes::may_produce_change(&name, &call["args"])
+                    {
+                        let decoded_args = decode_antigravity_args(&call["args"]);
                         transcript_changes::change(&name, &decoded_args)
+                            .map(transcript_changes::ChangePayload::Full)
                     } else {
                         None
                     }
                 });
             let summary = changes.is_none().then(|| {
-                let provided = [
-                    "CommandLine",
-                    "TargetFile",
-                    "Path",
-                    "path",
-                    "file_path",
-                    "AbsolutePath",
-                    "Query",
-                    "query",
-                    "DirectoryPath",
-                    "toolSummary",
-                ]
-                .iter()
-                .filter_map(|key| decoded_args[*key].as_str())
-                .find(|value| !js_trim(value).is_empty());
+                let provided = extract_antigravity_summary_arg(&call["args"]);
                 match provided {
-                    Some(text) => line(text, 240),
+                    Some(text) => line(&text, 240),
                     None if !content.is_empty() => line(content, 240),
                     None => line(&js_json::stringify(step), 240),
                 }
             });
             let id = json!("\0antigravity-step");
-            out.tool(&id, &name, &Value::Null, summary, changes, None);
+            out.tool_payload(&id, &name, &Value::Null, summary, changes, None);
             let failed = step["status"] == "ERROR"
                 || kind == "RUN_COMMAND"
                     && content
@@ -431,8 +492,8 @@ pub(super) fn antigravity(
             } else {
                 content.to_owned()
             };
-            out.result(&id, &json!(output), failed);
-            emit_antigravity_media(&mut out, &step["media"], "context", source_path, &mut attachments);
+            out.result_text("\0antigravity-step", output, failed);
+            emit_antigravity_media(&mut out, &step["media"], "context", roots, &mut attachments);
             flush_antigravity_attachments(&mut out, attachments);
         }
     }

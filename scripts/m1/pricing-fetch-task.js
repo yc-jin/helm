@@ -10,7 +10,7 @@
  * 
  * Capabilities:
  *   - Fetches and parses live JSON payload with strict schema and SHA-256 validation.
- *   - Atomic write to `src/m1/models-dev-prices.json` on verification pass.
+ *   - Atomic write to `catalog/models-dev-prices.json` on verification pass.
  *   - CLI Modes:
  *       --now             Execute a single live sync immediately (default)
  *       --check           Check whether live prices differ from local cache without writing
@@ -27,7 +27,7 @@ const path = require('node:path');
 const { parse, verify, URL } = require('../../src/m1/runtime-catalog');
 
 const ROOT = path.resolve(__dirname, '../..');
-const LOCAL_CATALOG_PATH = path.join(ROOT, 'src/m1/models-dev-prices.json');
+const LOCAL_CATALOG_PATH = path.join(ROOT, 'catalog/models-dev-prices.json');
 
 const args = process.argv.slice(2);
 const isCheckOnly = args.includes('--check');

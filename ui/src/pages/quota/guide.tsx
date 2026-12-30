@@ -5,7 +5,7 @@ import { getProjectBridge, showView, useSourcesHost, type AgentMcpStatus } from 
 import { useDesktopShell } from "@ui/data/shell-host";
 import { useUsage } from "@ui/data/widget-data";
 import { useQuotaHost, type QuotaCapability, type QuotaHost } from "@ui/data/quota-host";
-import { isInteractiveDemoMode } from "../sources/demo-agent-bridge";
+import { isInteractiveDemoMode } from "@ui/data/demo-mode";
 import { openProductTour } from "../tour/trigger";
 import { CodexConnectionBody, ProviderConnectionBody, type ConnectionSuccessInfo } from "./connections";
 

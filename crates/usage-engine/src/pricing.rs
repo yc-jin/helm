@@ -6,7 +6,7 @@ const UNVERIFIED: [&str; 2] = ["reference-unverified", "official-thirdparty-unve
 
 pub fn catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
-    CATALOG.get_or_init(|| serde_json::from_str(include_str!("../../../src/m1/prices.json")).expect("embedded prices.json"))
+    CATALOG.get_or_init(|| serde_json::from_str(include_str!("../../../catalog/prices.json")).expect("embedded prices.json"))
 }
 
 pub fn is_identifier(value: &Value) -> bool {

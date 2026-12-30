@@ -198,11 +198,42 @@ pub fn sync_git_approval_mirror(worktree: &Path, worktree_id: &str, approvals: &
         content.push_str(&line);
         content.push('\n');
     }
-    let tmp = git_dir.join(format!("{GIT_APPROVAL_MIRROR_FILE}.{}.tmp", std::process::id()));
-    if fs::write(&tmp, content).is_ok() {
-        if fs::rename(&tmp, &target).is_err() {
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = git_dir.join(format!(
+        "{GIT_APPROVAL_MIRROR_FILE}.{}.{}.tmp",
+        std::process::id(),
+        seq
+    ));
+    let Ok(mut handle) = fs::OpenOptions::new().write(true).create_new(true).open(&tmp) else {
+        return;
+    };
+    let write_ok = {
+        use std::io::Write;
+        handle
+            .write_all(content.as_bytes())
+            .and_then(|_| handle.sync_all())
+    };
+    drop(handle);
+    if write_ok.is_ok() {
+        let mut renamed = false;
+        for attempt in 0..6u32 {
+            match fs::rename(&tmp, &target) {
+                Ok(()) => {
+                    renamed = true;
+                    break;
+                }
+                Err(err) if cfg!(windows) && matches!(err.raw_os_error(), Some(5 | 32 | 33)) && attempt < 5 => {
+                    std::thread::sleep(Duration::from_millis(12 * (attempt as u64 + 1)));
+                }
+                Err(_) => break,
+            }
+        }
+        if !renamed {
             let _ = fs::remove_file(&tmp);
         }
+    } else {
+        let _ = fs::remove_file(&tmp);
     }
 }
 

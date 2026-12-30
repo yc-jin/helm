@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * Regenerate the built-in price catalog (src/m1/prices.json) from an OpenAI
+ * Regenerate the built-in price catalog (catalog/prices.json) from an OpenAI
  * pricing snapshot that is already on disk.
  *
- *   fetch (human / CI)  ->  research/agent-usage/pricing/openai-pricing-20261004.md  ->  src/m1/prices.json
+ *   fetch (human / CI)  ->  research/agent-usage/pricing/openai-pricing-20261004.md  ->  catalog/prices.json
  *
  * The fetch step is deliberately outside this script: the catalog is built from
  * a reviewed snapshot, so the running application never needs the network, and a
@@ -34,7 +34,7 @@ const BASIS = 'Current Standard API equivalent; no invoice, historical tier, too
 const PROVIDER = 'openai';
 const FIELDS = ['inputUncached', 'cacheRead', 'cacheWrite', 'output'];
 const DEFAULT_SOURCE = path.join('research', 'agent-usage', 'pricing', 'openai-pricing-20261004.md');
-const DEFAULT_OUT = path.join('src', 'm1', 'prices.json');
+const DEFAULT_OUT = path.join('catalog', 'prices.json');
 
 /** Flagship tables: short-context rates then the long-context rates used above 272K request tokens. */
 const FLAGSHIP_HEADER = ['Model', 'Short context input', 'Short context cached input', 'Short context cache writes', 'Short context output', 'Long context input', 'Long context cached input', 'Long context cache writes', 'Long context output'];

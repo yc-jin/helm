@@ -7,7 +7,7 @@ import { useQuotaGrid } from "./shared";
 import { WidgetBoard } from "../widgets";
 import { AttentionList, IdleList, QuotaFootnote } from "./summary";
 import { QuotaDetails } from "./details";
-import { isInteractiveDemoMode } from "../sources/demo-agent-bridge";
+import { isInteractiveDemoMode } from "@ui/data/demo-mode";
 import { CodexConnection, ProviderConnection } from "./connections";
 
 const FLASH_MS = 1800;

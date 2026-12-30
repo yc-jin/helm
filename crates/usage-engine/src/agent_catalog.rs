@@ -23,6 +23,8 @@ const DEFINITIONS: [(&str, &str, &str, &str); 18] = [
     ("qoder", "Qoder", "Qoder IDE / CLI", "项目会话 JSONL · IDE 本地数据库"),
 ];
 
+// Built-in sources without a built-in agent-setup/installer flow.
+// Real-time quota adapters live in catalog/provider-catalog.json and override usageOnly via hasRoute.
 const USAGE_ONLY: [&str; 7] = ["copilot", "cline", "pi", "continue", "kilo", "qwen", "kimi"];
 
 pub fn is_builtin(id: &str) -> bool {

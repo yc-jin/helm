@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { IconCheck, IconSparkles } from "@tabler/icons-react";
 import { Button, CheckboxGroup, Disclosure, Form, Select, Sheet, TextField, toast } from "@ui/kit";
 import type { QuotaCapability, QuotaHost, QuotaRoute } from "@ui/data/quota-host";
-import { isInteractiveDemoMode } from "../sources/demo-agent-bridge";
+import { isInteractiveDemoMode } from "@ui/data/demo-mode";
 
 export interface ConnectionSuccessInfo {
   agent: string;

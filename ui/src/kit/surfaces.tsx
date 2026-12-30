@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { animate, useMotionValue } from "motion/react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Badge as FluidBadge } from "@/components/ui/badge";
@@ -217,20 +217,103 @@ const OutlineRow = memo(function OutlineRow({ item, selected, onSelect, mono }: 
     </button></Fragment>;
 });
 const OUTLINE_FOLLOW_MS = 80;
-export function OutlineNav({ items, active, onSelect, fill = true, mono = false, "aria-label": label }: { items: OutlineEntry[]; active: string | null; onSelect: (key: string) => void; fill?: boolean; mono?: boolean; "aria-label": string }) {
+const OUTLINE_VIRTUAL_THRESHOLD = 48;
+const OUTLINE_ROW_EST = 42;
+const OUTLINE_GAP_EST = 26;
+const OUTLINE_OVERSCAN = 10;
+
+export const OutlineNav = memo(function OutlineNav({ items, active, onSelect, fill = true, mono = false, "aria-label": label }: { items: OutlineEntry[]; active: string | null; onSelect: (key: string) => void; fill?: boolean; mono?: boolean; "aria-label": string }) {
   const root = useRef<HTMLElement>(null);
   const latestSelect = useRef(onSelect);
   const lastFollowAt = useRef(0);
   useLayoutEffect(() => { latestSelect.current = onSelect; });
   const select = useCallback((key: string) => latestSelect.current(key), []);
-  // Keep the active entry in view inside the outline via an 80ms leading+trailing throttle:
-  // avoids per-frame synchronous offsetTop flushes during rapid 300Hz scrolling while staying responsive to held j/k.
+  const virtual = fill && items.length > OUTLINE_VIRTUAL_THRESHOLD;
+  const [range, setRange] = useState<[number, number]>(() => [0, Math.min(items.length, 40)]);
+  const heightsRef = useRef<Map<string, number>>(new Map());
+  const [measureVersion, setMeasureVersion] = useState(0);
+  const offsets = useMemo(() => {
+    if (!virtual) return null;
+    const n = items.length;
+    const arr = new Float64Array(n + 1);
+    const heights = heightsRef.current;
+    let y = 0;
+    for (let i = 0; i < n; i++) {
+      arr[i] = y;
+      const entry = items[i];
+      const est = (entry.before ? OUTLINE_GAP_EST : 0) + (entry.label.length > 22 ? 48 : 30) + (entry.meta ? 16 : 0);
+      y += (heights.get(entry.key) ?? est) + 2;
+    }
+    arr[n] = y;
+    return arr;
+  }, [virtual, items, measureVersion]);
+
+  useLayoutEffect(() => {
+    if (!virtual || !offsets) return;
+    const nav = root.current;
+    if (!nav) return;
+    let raf = 0;
+    const compute = () => {
+      raf = 0;
+      const n = items.length;
+      if (!n || offsets.length !== n + 1) return;
+      const top = nav.scrollTop;
+      const bottom = top + (nav.clientHeight || 600);
+      let lo = 0, hi = n;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (offsets[mid + 1] <= top) lo = mid + 1; else hi = mid; }
+      const start = Math.max(0, lo - OUTLINE_OVERSCAN);
+      lo = start; hi = n;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (offsets[mid] < bottom) lo = mid + 1; else hi = mid; }
+      const end = Math.min(n, lo + OUTLINE_OVERSCAN);
+      setRange(prev => (prev[0] === start && prev[1] === end ? prev : [start, end]));
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(compute); };
+    compute();
+    nav.addEventListener("scroll", schedule, { passive: true });
+    const ro = new ResizeObserver(schedule);
+    ro.observe(nav);
+    return () => { if (raf) cancelAnimationFrame(raf); nav.removeEventListener("scroll", schedule); ro.disconnect(); };
+  }, [virtual, items, offsets]);
+
+  useLayoutEffect(() => {
+    if (!virtual) return;
+    const nav = root.current;
+    if (!nav) return;
+    const ro = new ResizeObserver(entries => {
+      let dirty = false;
+      for (const entry of entries) {
+        const key = (entry.target as HTMLElement).getAttribute("data-outline-row-key");
+        if (!key) continue;
+        const h = Math.round(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height);
+        if (h > 0 && Math.abs((heightsRef.current.get(key) ?? -1) - h) >= 1) {
+          heightsRef.current.set(key, h);
+          dirty = true;
+        }
+      }
+      if (dirty) setMeasureVersion(v => v + 1);
+    });
+    nav.querySelectorAll<HTMLElement>("[data-outline-row-key]").forEach(node => ro.observe(node));
+    return () => ro.disconnect();
+  }, [virtual, items, range]);
+
+  // Keep the active entry in view inside the outline via an 80ms leading+trailing throttle.
   useEffect(() => {
     if (active === null) return;
     const sync = () => {
       lastFollowAt.current = performance.now();
-      const nav = root.current, item = nav?.querySelector<HTMLElement>('[data-outline-item="' + CSS.escape(active) + '"]');
-      if (!nav || !item) return;
+      const nav = root.current;
+      if (!nav) return;
+      if (virtual && offsets && offsets.length === items.length + 1) {
+        const idx = items.findIndex(entry => entry.key === active);
+        if (idx < 0) return;
+        const itemTop = offsets[idx];
+        const itemBottom = offsets[idx + 1];
+        if (itemTop < nav.scrollTop) nav.scrollTop = itemTop;
+        else if (itemBottom > nav.scrollTop + nav.clientHeight) nav.scrollTop = Math.max(0, itemBottom - nav.clientHeight);
+        return;
+      }
+      const item = nav.querySelector<HTMLElement>('[data-outline-item="' + CSS.escape(active) + '"]');
+      if (!item) return;
       if (!fill || nav.scrollHeight <= nav.clientHeight) {
         item.scrollIntoView({ block: "nearest" });
         return;
@@ -245,11 +328,28 @@ export function OutlineNav({ items, active, onSelect, fill = true, mono = false,
     }
     const timer = setTimeout(sync, OUTLINE_FOLLOW_MS - elapsed);
     return () => clearTimeout(timer);
-  }, [active]);
+  }, [active, virtual, items, offsets, fill]);
+
+  if (virtual && offsets) {
+    const start = Math.min(range[0], items.length);
+    const end = Math.min(range[1], items.length);
+    const topPad = offsets[start] ?? 0;
+    const bottomPad = Math.max(0, (offsets[items.length] ?? 0) - (offsets[end] ?? 0));
+    const slice = items.slice(start, end);
+    return <nav ref={root} aria-label={label} className="ff-reader-outline flex flex-col gap-0.5" data-outline data-outline-virtual="true">
+      <div className="flex flex-col gap-0.5" style={{ paddingTop: topPad, paddingBottom: bottomPad }}>
+        {slice.map(item => (
+          <div key={item.key} data-outline-row-key={item.key} className="flex min-w-0 flex-col">
+            <OutlineRow item={item} selected={item.key === active} onSelect={select} mono={mono} />
+          </div>
+        ))}
+      </div>
+    </nav>;
+  }
   return <nav ref={root} aria-label={label} className={(fill ? "ff-reader-outline " : "") + "flex flex-col gap-0.5"} data-outline>
     {items.map(item => <OutlineRow key={item.key} item={item} selected={item.key === active} onSelect={select} mono={mono} />)}
   </nav>;
-}
+});
 /** A search result that opens what it found: a heading line (lead, title, meta, aside) over the matching
  * lines, each a label and the text around the match with the match marked. */
 export function ResultRow({ lead, title, meta, aside, lines, onClick, "aria-label": label }: {
@@ -338,4 +438,103 @@ export function ScrollArea({ children, maxHeight, "aria-label": label }: { child
     return () => { if (queued) cancelAnimationFrame(queued); resize.disconnect(); content.disconnect(); };
   }, []);
   return <FluidScrollArea ref={root} aria-label={label} className={maxHeight === "fill" ? "min-h-0 flex-1" : undefined} viewportClassName={"ff-scroll-fade ff-scroll-focus " + heights[maxHeight]}>{children}</FluidScrollArea>;
+}
+
+const VIRTUAL_ROWS_THRESHOLD = 36;
+const VIRTUAL_ROWS_OVERSCAN = 10;
+
+/** O(1) measured-height virtual scroller attached to an ancestor scroll container. */
+export function VirtualRows<T extends { key: string; height: number }>({
+  rows,
+  scrollRoot,
+  renderRow,
+}: {
+  rows: T[];
+  scrollRoot?: RefObject<HTMLDivElement | null>;
+  renderRow: (row: T) => ReactNode;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const heightsRef = useRef<Map<string, number>>(new Map());
+  const [measureVersion, setMeasureVersion] = useState(0);
+  const virtual = Boolean(scrollRoot) && rows.length > VIRTUAL_ROWS_THRESHOLD;
+  const offsets = useMemo(() => {
+    const arr = new Float64Array(rows.length + 1);
+    const heights = heightsRef.current;
+    let y = 0;
+    for (let i = 0; i < rows.length; i++) {
+      arr[i] = y;
+      y += heights.get(rows[i].key) ?? rows[i].height;
+    }
+    arr[rows.length] = y;
+    return arr;
+  }, [rows, measureVersion]);
+
+  const [range, setRange] = useState<[number, number]>(() => [0, Math.min(rows.length, 32)]);
+
+  useLayoutEffect(() => {
+    if (!virtual) return;
+    const scroller = scrollRoot?.current;
+    const host = hostRef.current;
+    if (!scroller || !host) return;
+    let raf = 0;
+    const compute = () => {
+      raf = 0;
+      const n = rows.length;
+      if (!n) return;
+      const hostTop = host.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      const viewTop = Math.max(0, scroller.scrollTop - hostTop);
+      const viewBottom = Math.max(0, scroller.scrollTop + (scroller.clientHeight || 640) - hostTop);
+      let lo = 0, hi = n;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (offsets[mid + 1] <= viewTop) lo = mid + 1; else hi = mid; }
+      const start = Math.max(0, lo - VIRTUAL_ROWS_OVERSCAN);
+      lo = start; hi = n;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (offsets[mid] < viewBottom) lo = mid + 1; else hi = mid; }
+      const end = Math.min(n, lo + VIRTUAL_ROWS_OVERSCAN);
+      setRange(prev => (prev[0] === start && prev[1] === end ? prev : [start, end]));
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(compute); };
+    compute();
+    scroller.addEventListener("scroll", schedule, { passive: true });
+    const ro = new ResizeObserver(schedule);
+    ro.observe(scroller);
+    return () => { if (raf) cancelAnimationFrame(raf); scroller.removeEventListener("scroll", schedule); ro.disconnect(); };
+  }, [virtual, rows, offsets, scrollRoot]);
+
+  useLayoutEffect(() => {
+    if (!virtual) return;
+    const host = hostRef.current;
+    if (!host) return;
+    const ro = new ResizeObserver(entries => {
+      let dirty = false;
+      for (const entry of entries) {
+        const key = (entry.target as HTMLElement).getAttribute("data-vrow-key");
+        if (!key) continue;
+        const h = Math.round(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height);
+        if (h > 0 && Math.abs((heightsRef.current.get(key) ?? -1) - h) >= 1) {
+          heightsRef.current.set(key, h);
+          dirty = true;
+        }
+      }
+      if (dirty) setMeasureVersion(v => v + 1);
+    });
+    host.querySelectorAll<HTMLElement>("[data-vrow-key]").forEach(node => ro.observe(node));
+    return () => ro.disconnect();
+  }, [virtual, rows, range]);
+
+  if (!virtual) {
+    return <div ref={hostRef} className="flex min-w-0 flex-col">{rows.map(renderRow)}</div>;
+  }
+  const start = Math.min(range[0], rows.length);
+  const end = Math.min(range[1], rows.length);
+  const topPad = offsets[start] ?? 0;
+  const bottomPad = Math.max(0, (offsets[rows.length] ?? 0) - (offsets[end] ?? 0));
+  return (
+    <div ref={hostRef} className="flex min-w-0 flex-col" data-side-virtual="true" style={{ paddingTop: topPad, paddingBottom: bottomPad }}>
+      {rows.slice(start, end).map(row => (
+        <div key={row.key} data-vrow-key={row.key} className="flex min-w-0 flex-col">
+          {renderRow(row)}
+        </div>
+      ))}
+    </div>
+  );
 }

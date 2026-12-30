@@ -60,7 +60,7 @@ fn data() -> Result<&'static Data, InvalidCatalog> {
     static CATALOG: OnceLock<Result<Data, InvalidCatalog>> = OnceLock::new();
     CATALOG
         .get_or_init(|| {
-            serde_json::from_str(include_str!("../../../src/quota/provider-catalog.json"))
+            serde_json::from_str(include_str!("../../../catalog/provider-catalog.json"))
                 .map_err(|_| InvalidCatalog)
         })
         .as_ref()

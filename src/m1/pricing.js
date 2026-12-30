@@ -1,5 +1,5 @@
 'use strict';
-const catalog = require('./prices.json');
+const catalog = require('../../catalog/prices.json');
 const FIELDS = ['inputUncached', 'output', 'cacheRead', 'cacheWrite'];
 function identifier(value) { if (!isIdentifier(value)) throw new Error('PRICE_IDENTIFIER_INVALID'); return value; }
 /** Non-throwing form: used to describe stored identifiers without rejecting them. */
@@ -35,7 +35,7 @@ function cacheWrite1hRate(record, rates, isManual = false) {
   }
   return rates.cacheWrite;
 }
-const modelRules = require('./model-rules.json');
+const modelRules = require('../../catalog/model-rules.json');
 const TIER_RULES = modelRules.serviceTierMultipliers;
 const FAST_MULTIPLIERS = new Map(Object.entries(TIER_RULES.fast.exact));
 const FAST_PREFIXES = TIER_RULES.fast.prefixes;

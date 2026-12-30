@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const RULES_JSON: &str = include_str!("../../../src/m1/model-rules.json");
+const RULES_JSON: &str = include_str!("../../../catalog/model-rules.json");
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

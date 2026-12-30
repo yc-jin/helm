@@ -236,7 +236,7 @@ export function SessionsPage() {
       </div>
       <div className="flex items-center justify-between gap-3" data-session-filter-bar>
         <div className="min-w-0 flex-1">
-          <AgentFilter scrollable display="icon" aria-label="会话 Agent 筛选" value={agent} onChange={id => { setAgent(id); reset(); }}
+          <AgentFilter scrollable size="compact" display="icon" aria-label="会话 Agent 筛选" value={agent} onChange={id => { setAgent(id); reset(); }}
             agents={agentOptions} />
         </div>
         {content ? null : <div className="flex shrink-0 items-center gap-2">

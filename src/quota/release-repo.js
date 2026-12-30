@@ -1,5 +1,5 @@
 'use strict';
-const defaults = require('../m1/release-repo.json');
+const defaults = require('../../catalog/release-repo.json');
 const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/;
 const validPart = value => typeof value === 'string' && REPO_PART.test(value) && value !== '.' && value !== '..';
 

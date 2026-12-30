@@ -553,7 +553,8 @@ impl<'a> CodexParser<'a> {
                     return;
                 }
             }
-            let canon_id = scalar_string(or(Some(&self.canonical_session), Some(&json!(self.session.clone()))).unwrap());
+            let fallback_session = json!(self.session.clone());
+            let canon_id = scalar_string(or(Some(&self.canonical_session), Some(&fallback_session)).unwrap_or(&fallback_session));
             let id = match response_id {
                 Some(rid) => format!("tur:{canon_id}:{rid}"),
                 None => stringify(&json!(["tur", or(Some(&self.canonical_session), Some(&json!(self.session.clone()))), obj.get("timestamp"), usage])),
@@ -591,14 +592,15 @@ impl<'a> CodexParser<'a> {
             return;
         }
         let info = &p["info"];
-        if truthy(info.get("model")) || truthy(info.get("model_name")) {
-            self.model = or(info.get("model"), info.get("model_name")).cloned().unwrap();
+        if let Some(model) = or(info.get("model"), info.get("model_name")).cloned() {
+            self.model = model;
         }
         let cumulative = info.get("total_token_usage").filter(|v| truthy(Some(v))).cloned();
         let last = info.get("last_token_usage").filter(|v| truthy(Some(v))).cloned();
         let signature = stringify(&json!([cumulative, last]));
+        let default_lane = json!("default");
         let lane = scalar_string(
-            or(p.get("rate_limits").and_then(|r| r.get("limit_id")), or(p.get("limit_id"), Some(&json!("default")))).unwrap(),
+            or(p.get("rate_limits").and_then(|r| r.get("limit_id")), p.get("limit_id")).unwrap_or(&default_lane),
         );
         if let Some(cumulative) = &cumulative {
             if self.previous_signature.as_deref() == Some(signature.as_str()) || self.lane_signatures.get(&lane).map(|s| s == &signature).unwrap_or(false) {
@@ -1465,7 +1467,9 @@ fn scan_worker_pool() -> &'static ScanWorkerPool {
                         };
                         match job {
                             Ok(task) => {
-                                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
+                                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(task)).is_err() {
+                                    eprintln!("[helm] scan worker task panicked (isolated)");
+                                }
                             }
                             Err(_) => break,
                         }
@@ -2111,6 +2115,27 @@ pub struct SurveyEntry {
 }
 
 fn survey_one_agent(agent: String, selected_roots: &Value, audit: &mut Audit) -> SurveyEntry {
+    let fallback_agent = agent.clone();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        survey_one_agent_inner(agent, selected_roots, audit)
+    })) {
+        Ok(entry) => entry,
+        Err(_) => {
+            eprintln!("[helm] source survey panicked for agent={fallback_agent} (isolated)");
+            SurveyEntry {
+                files: Vec::new(),
+                all: Vec::new(),
+                detected: false,
+                errors: vec!["SOURCE_PARSER_PANIC".to_string()],
+                index: Vec::new(),
+                stamps: HashMap::new(),
+                agent: fallback_agent,
+            }
+        }
+    }
+}
+
+fn survey_one_agent_inner(agent: String, selected_roots: &Value, audit: &mut Audit) -> SurveyEntry {
     let listed = list_files(&agent, selected_roots, audit);
     let mut stamps = HashMap::with_capacity(listed.files.len());
     for file in &listed.files {
@@ -2818,6 +2843,29 @@ fn parse_file_with_tail(
     prev_tail: Option<&TailCheckpoint>,
     prev_records: Option<&[Value]>,
 ) -> (Outcome, Option<TailCheckpoint>) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        parse_file_with_tail_inner(agent, file, salt, audit, prev_tail, prev_records)
+    })) {
+        Ok(res) => res,
+        Err(_) => {
+            eprintln!("[helm] source parser panicked for agent={agent} (isolated)");
+            let mut outcome = Outcome::default();
+            outcome.failure = Some("SOURCE_PARSER_PANIC".to_string());
+            outcome.errors.push("SOURCE_PARSER_PANIC".to_string());
+            outcome.partial = true;
+            (outcome, None)
+        }
+    }
+}
+
+fn parse_file_with_tail_inner(
+    agent: &str,
+    file: &str,
+    salt: &str,
+    audit: &mut Audit,
+    prev_tail: Option<&TailCheckpoint>,
+    prev_records: Option<&[Value]>,
+) -> (Outcome, Option<TailCheckpoint>) {
     let mut outcome = Outcome::default();
     let mut next_tail: Option<TailCheckpoint> = None;
     let result = (|| -> Result<Parsed, String> {
@@ -3499,7 +3547,9 @@ impl ScanCache {
     }
 
     fn remember(&mut self, key: &str, stamp: &str, signature: &str) {
-        let fingerprints = self.fingerprints.as_mut().unwrap();
+        let Some(fingerprints) = self.fingerprints.as_mut() else {
+            return;
+        };
         if fingerprints.len() >= 100000 && !fingerprints.contains_key(key) {
             if let Some(first) = self.fingerprint_order.first().cloned() {
                 fingerprints.remove(&first);
@@ -3645,7 +3695,7 @@ pub fn refresh_cache(selected_roots: &Value, salt: &str, audit: &mut Audit, cach
                 .map(|hit| (hit.tail.as_ref(), hit.outcome.records.as_deref()))
                 .unwrap_or((None, None));
             let (outcome, next_tail) = parse_file_with_tail(&entry.agent, file, salt, audit, prev_tail, prev_records);
-            if outcome.failure.is_some() || stamp.is_none() {
+            let Some(stamp) = stamp.as_ref().filter(|_| outcome.failure.is_none()) else {
                 cache.mark_remove(&key);
                 if let Some(fingerprints) = cache.fingerprints.as_mut() {
                     fingerprints.remove(&key);
@@ -3653,8 +3703,8 @@ pub fn refresh_cache(selected_roots: &Value, salt: &str, audit: &mut Audit, cach
                 report.failures += 1;
                 report.changed = true;
                 continue;
-            }
-            let stamp = stamp.clone().unwrap();
+            };
+            let stamp = stamp.clone();
             let serialized = outcome_signature(&outcome);
             let changed = match &fingerprint {
                 Some((_, old)) => old != &serialized,
@@ -3684,13 +3734,11 @@ pub fn refresh_cache(selected_roots: &Value, salt: &str, audit: &mut Audit, cach
             report.changed = true;
         }
     }
-    if cache.fingerprints.is_some() {
-        let keys: Vec<String> = cache.fingerprints.as_ref().unwrap().keys().cloned().collect();
-        for key in keys {
-            if !seen.contains(&key) {
-                cache.fingerprints.as_mut().unwrap().remove(&key);
-                report.changed = true;
-            }
+    if let Some(fingerprints) = cache.fingerprints.as_mut() {
+        let before = fingerprints.len();
+        fingerprints.retain(|key, _| seen.contains(key));
+        if fingerprints.len() != before {
+            report.changed = true;
         }
     }
     report
@@ -4139,7 +4187,7 @@ pub fn scan_sources_incremental_for_agents(
                 })
             });
 
-        if can_agent_delta {
+        if let Some(cache_ro) = can_agent_delta.then(|| cache.as_deref()).flatten() {
             let mut summary_override = AgentSummaryOverride::default();
             let mut delta_records: Vec<Value> = Vec::new();
             let mut seen_sessions = Map::new();
@@ -4147,7 +4195,6 @@ pub fn scan_sources_incremental_for_agents(
             let mut file_count = 0usize;
             let mut skipped = 0usize;
             let mut partial = false;
-            let cache_ro = cache.as_deref().unwrap();
 
             for (idx, (file, _)) in eligible_files.iter().enumerate() {
                 physical.insert(file.clone());
@@ -4540,13 +4587,8 @@ pub fn scan_sources_incremental_for_agents(
                     cache.mark_remove(&key);
                 }
             }
-            if cache.fingerprints.is_some() {
-                let keys: Vec<String> = cache.fingerprints.as_ref().unwrap().keys().cloned().collect();
-                for key in keys {
-                    if !cache.seen.contains(&key) {
-                        cache.fingerprints.as_mut().unwrap().remove(&key);
-                    }
-                }
+            if let Some(fingerprints) = cache.fingerprints.as_mut() {
+                fingerprints.retain(|key, _| cache.seen.contains(key));
             }
         }
     }
@@ -5098,5 +5140,141 @@ mod scan_cache_tests {
         assert!(!antigravity_descend_filter("X:/home/.gemini/antigravity/brain/conv-123", "browser_evidence"));
         assert!(antigravity_descend_filter("X:/home/.gemini/antigravity/brain/conv-123/.system_generated", "logs"));
         assert!(!antigravity_descend_filter("X:/home/.gemini/antigravity/brain/conv-123/.system_generated/logs", "sub"));
+    }
+
+    #[test]
+    fn malformed_logs_never_panic_across_parsers() {
+        let malformed = vec![
+            Value::Null,
+            json!(42),
+            json!("corrupt"),
+            json!({}),
+            json!({"type": "session", "version": 3, "id": 123}),
+            json!({"type": "session.shutdown", "data": {"modelMetrics": {"m": {"usage": "bad"}}}}),
+            json!({"type": "span", "attributes": {"gen_ai.operation.name": "chat"}, "startTime": [null, "bad"]}),
+            json!({"type": "assistant", "usageMetadata": {"promptTokenCount": "NaN"}, "sessionId": "s", "timestamp": null}),
+            json!({"role": "assistant", "tokens": {"input": "bad"}, "sessionID": "s", "id": "m"}),
+            json!({"message": {"type": "StatusUpdate", "payload": {"token_usage": {}}}, "timestamp": "bad"}),
+            json!({"type": "gemini", "id": 999, "tokens": {"input": 1}}),
+            json!({"type": "session", "id": 1, "isSeeded": "nope", "version": 4}),
+        ];
+        let _ = batch1::pi(&malformed, "salt");
+        let _ = batch1::cline(&malformed, "salt", "a/b/messages.json", "cline");
+        let _ = batch1::copilot_state(&malformed, "salt", "a/b/events.jsonl");
+        let _ = batch1::copilot_otel(&malformed, "salt");
+        let _ = extra::qwen(&malformed, "salt");
+        let _ = extra::kilo(&malformed, "salt");
+        let _ = extra::kimi(&malformed, "salt", "a/b/wire.jsonl");
+        let _ = extended::gemini(&malformed, "salt", "fallback");
+        let _ = extended::deepseek(&malformed, "salt", "session.v4.jsonl");
+
+        let dir = tempdir().unwrap();
+        let bad_jsonl = dir.path().join("bad.jsonl");
+        fs::write(&bad_jsonl, "{not json\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{}}}\n").unwrap();
+        let mut audit = Audit::new();
+        for agent in ["codex", "claude", "pi", "copilot", "qwen", "kilo", "kimi", "gemini", "deepseek"] {
+            let outcome = parse_file(agent, bad_jsonl.to_str().unwrap(), "salt", &mut audit);
+            assert_ne!(outcome.failure.as_deref(), Some("SOURCE_PARSER_PANIC"));
+        }
+    }
+
+    #[test]
+    fn antigravity_transcript_cache_reuses_index_and_detects_change() {
+        let dir = tempdir().unwrap();
+        let brain = dir.path().join("brain");
+        let conv_id = "11111111-2222-3333-4444-555555555555";
+        let logs_dir = brain.join(conv_id).join(".system_generated").join("logs");
+        fs::create_dir_all(&logs_dir).unwrap();
+        let transcript_file = logs_dir.join("transcript_full.jsonl");
+        let line1 = json!({
+            "step_index": 1,
+            "type": "USER_INPUT",
+            "content": "<USER_REQUEST>hello world</USER_REQUEST>",
+            "created_at": "2026-12-20T10:00:00Z"
+        });
+        let line2 = json!({
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "content": "hi there from antigravity",
+            "created_at": "2026-12-20T10:00:05Z",
+            "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "echo hi"}}
+            ]
+        });
+        let line3 = json!({
+            "step_index": 3,
+            "type": "RUN_COMMAND",
+            "content": "hi",
+            "created_at": "2026-12-20T10:00:06Z"
+        });
+        fs::write(&transcript_file, format!("{line1}\n{line2}\n{line3}\n")).unwrap();
+
+        let roots = vec![brain.to_string_lossy().to_string()];
+        let control = crate::transcript::TranscriptControl::default();
+        let view = crate::transcript::preview("antigravity", conv_id, &roots, None, &control).unwrap();
+        let stamp = view["stamp"].as_str().unwrap().to_string();
+        let items = view["items"].as_array().unwrap();
+        let assistant_idx = items
+            .iter()
+            .position(|it| it["kind"] == "assistant")
+            .expect("assistant item present");
+        let tool_idx = items
+            .iter()
+            .position(|it| it["kind"] == "tool")
+            .expect("linked tool item present");
+
+        // Second call hits SESSION_CACHE in O(1) seek time.
+        let part = crate::transcript::part(
+            "antigravity",
+            conv_id,
+            &roots,
+            &crate::transcript::PartRequest {
+                stamp: stamp.clone(),
+                index: assistant_idx,
+                field: crate::transcript::PartField::Text,
+                offset: 0,
+            },
+            &control,
+        )
+        .unwrap();
+        assert_eq!(part["text"].as_str(), Some("hi there from antigravity"));
+        let tool_out = crate::transcript::part(
+            "antigravity",
+            conv_id,
+            &roots,
+            &crate::transcript::PartRequest {
+                stamp: stamp.clone(),
+                index: tool_idx,
+                field: crate::transcript::PartField::Output,
+                offset: 0,
+            },
+            &control,
+        )
+        .unwrap();
+        assert_eq!(tool_out["text"].as_str(), Some("hi"));
+
+        // Modify file: cached session verification must detect change and reject stale stamp.
+        let line4 = json!({
+            "step_index": 4,
+            "type": "USER_INPUT",
+            "content": "<USER_REQUEST>second turn</USER_REQUEST>",
+            "created_at": "2026-12-20T10:01:00Z"
+        });
+        fs::write(&transcript_file, format!("{line1}\n{line2}\n{line3}\n{line4}\n")).unwrap();
+        let err = crate::transcript::part(
+            "antigravity",
+            conv_id,
+            &roots,
+            &crate::transcript::PartRequest {
+                stamp,
+                index: assistant_idx,
+                field: crate::transcript::PartField::Text,
+                offset: 0,
+            },
+            &control,
+        )
+        .unwrap_err();
+        assert_eq!(err, crate::transcript::ReaderError::Changed);
+        crate::transcript::clear_find_cache();
     }
 }

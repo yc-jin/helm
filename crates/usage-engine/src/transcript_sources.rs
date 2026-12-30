@@ -257,6 +257,33 @@ fn main_file(
     roots: &[String],
     control: &TranscriptControl<'_>,
 ) -> Result<PathBuf, ReaderError> {
+    if format == Format::Antigravity {
+        let mut compact_fallback: Option<PathBuf> = None;
+        for root in roots {
+            control.check()?;
+            let root_path = Path::new(root);
+            for base in [root_path.join(id), root_path.join("brain").join(id)] {
+                let logs = base.join(".system_generated").join("logs");
+                let full_candidate = logs.join("transcript_full.jsonl");
+                if crate::fs_safe::check_ancestors_no_reparse(&full_candidate).is_ok()
+                    && transcript_lines::epoch(&full_candidate).is_ok()
+                {
+                    return Ok(full_candidate);
+                }
+                if compact_fallback.is_none() {
+                    let compact_candidate = logs.join("transcript.jsonl");
+                    if crate::fs_safe::check_ancestors_no_reparse(&compact_candidate).is_ok()
+                        && transcript_lines::epoch(&compact_candidate).is_ok()
+                    {
+                        compact_fallback = Some(compact_candidate);
+                    }
+                }
+            }
+        }
+        if let Some(found) = compact_fallback {
+            return Ok(found);
+        }
+    }
     let mut paths = Vec::new();
     for root in roots {
         control.check()?;

@@ -32,12 +32,13 @@ export function TipCard({ title, aside, rows = [], note }: { title: ReactNode; a
  */
 export function useHoverCard() {
   const tip = useSharedChartTooltip();
-  const bind = (key: string, content: ReactNode, placement: "above" | "right" | "left" = "above") => ({
+  const resolve = (content: ReactNode | (() => ReactNode)) => typeof content === "function" ? content() : content;
+  const bind = (key: string, content: ReactNode | (() => ReactNode), placement: "above" | "right" | "left" = "above") => ({
     "data-hover-card": key,
-    onPointerEnter: (event: PointerEvent<Element>) => tip.show(key, content, event.currentTarget, null, placement),
-    onPointerMove: (event: PointerEvent<Element>) => { if (tip.active !== key) tip.show(key, content, event.currentTarget, null, placement); },
+    onPointerEnter: (event: PointerEvent<Element>) => tip.show(key, resolve(content), event.currentTarget, null, placement),
+    onPointerMove: (event: PointerEvent<Element>) => { if (tip.active !== key) tip.show(key, resolve(content), event.currentTarget, null, placement); },
     onPointerLeave: () => tip.hide(),
-    onFocus: (event: FocusEvent<Element>) => tip.show(key, content, event.currentTarget, null, placement),
+    onFocus: (event: FocusEvent<Element>) => tip.show(key, resolve(content), event.currentTarget, null, placement),
     onBlur: () => tip.hide(),
     onKeyDown: (event: KeyboardEvent<Element>) => { if (event.key === "Escape" && tip.open && !isComposing(event)) { event.preventDefault(); event.stopPropagation(); tip.hide(); } },
   });

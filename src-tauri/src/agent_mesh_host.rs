@@ -1786,6 +1786,7 @@ pub(super) async fn mesh_signals_list(
     include_resolved: Option<bool>,
 ) -> Value {
     run_task(&window, move |reader| {
+        #[cfg(feature = "workbench-extensions")]
         crate::mcp_server::refresh_observed_health_signals(&reader.usage_dir);
         let (revision, signals) = list_health_signals(
             &reader.usage_dir,

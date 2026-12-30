@@ -286,15 +286,15 @@ impl Pricing {
         }
         if let Some(candidate_key) = &candidate {
             if self.model_catalog.get(candidate_key).is_none() {
-                if self.case_catalog.is_none() {
+                let case_catalog = self.case_catalog.get_or_insert_with(|| {
                     let mut case_map: HashMap<String, Option<String>> = HashMap::new();
                     for id in self.model_catalog.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
                         let lower_id = id.to_ascii_lowercase();
                         case_map.entry(lower_id).and_modify(|e| *e = None).or_insert(Some(id.clone()));
                     }
-                    self.case_catalog = Some(Arc::new(case_map));
-                }
-                let looked = self.case_catalog.as_ref().unwrap().get(&candidate_key.to_ascii_lowercase()).cloned().flatten();
+                    Arc::new(case_map)
+                });
+                let looked = case_catalog.get(&candidate_key.to_ascii_lowercase()).cloned().flatten();
                 candidate = Some(looked.unwrap_or_else(|| candidate_key.clone()));
             }
         }
@@ -446,66 +446,67 @@ impl Pricing {
             let upper = eval.upper.unwrap_or(raw_lower) * multiplier;
             eval.lower = Some(lower);
             eval.upper = Some(upper);
-            let base_rates = resolved.rates.as_ref().unwrap();
-            let is_manual = resolved.is_manual;
-            let owned_eff;
-            let (eff_rates, r_in, r_out, r_cr, r_cw) = if resolved.has_tiers {
-                owned_eff = effective_rates_view(record, base_rates, is_manual);
-                let rate = |field: &str| {
-                    owned_eff
-                        .get(field)
-                        .and_then(|v| v.as_f64())
-                        .filter(|n| n.is_finite())
-                        .unwrap_or(0.0)
+            if let Some(base_rates) = resolved.rates.as_ref() {
+                let is_manual = resolved.is_manual;
+                let owned_eff;
+                let (eff_rates, r_in, r_out, r_cr, r_cw) = if resolved.has_tiers {
+                    owned_eff = effective_rates_view(record, base_rates, is_manual);
+                    let rate = |field: &str| {
+                        owned_eff
+                            .get(field)
+                            .and_then(|v| v.as_f64())
+                            .filter(|n| n.is_finite())
+                            .unwrap_or(0.0)
+                    };
+                    (
+                        &owned_eff,
+                        rate("inputUncached"),
+                        rate("output"),
+                        rate("cacheRead"),
+                        rate("cacheWrite"),
+                    )
+                } else {
+                    (
+                        base_rates,
+                        resolved.r_in,
+                        resolved.r_out,
+                        resolved.r_cr,
+                        resolved.r_cw,
+                    )
                 };
-                (
-                    &owned_eff,
-                    rate("inputUncached"),
-                    rate("output"),
-                    rate("cacheRead"),
-                    rate("cacheWrite"),
-                )
-            } else {
-                (
-                    base_rates,
-                    resolved.r_in,
-                    resolved.r_out,
-                    resolved.r_cr,
-                    resolved.r_cw,
-                )
-            };
-            let cw_tokens = record.cache_write.unwrap_or(0.0);
-            let write_1h = record
-                .cache_write_1h
-                .filter(|&v| v > 0)
-                .map(|v| (v as f64).min(cw_tokens))
-                .unwrap_or(0.0);
-            let write_5m = cw_tokens - write_1h;
-            let rate_1h = if write_1h > 0.0 {
-                cache_write_1h_rate_view(record, eff_rates, is_manual)
-                    .filter(|n| n.is_finite())
-                    .unwrap_or(r_cw)
-            } else {
-                r_cw
-            };
-            let cw_cost = write_5m * r_cw + write_1h * rate_1h;
-            let w0 = record.input_uncached.unwrap_or(0.0) * r_in;
-            let w1 = record.output.unwrap_or(0.0) * r_out;
-            let w2 = record.cache_read.unwrap_or(0.0) * r_cr;
-            let w3 = cw_cost;
-            let weight = w0 + w1 + w2 + w3;
-            if weight > 0.0 {
-                parts_arr = [
-                    lower * w0 / weight,
-                    lower * w1 / weight,
-                    lower * w2 / weight,
-                    lower * w3 / weight,
-                ];
+                let cw_tokens = record.cache_write.unwrap_or(0.0);
+                let write_1h = record
+                    .cache_write_1h
+                    .filter(|&v| v > 0)
+                    .map(|v| (v as f64).min(cw_tokens))
+                    .unwrap_or(0.0);
+                let write_5m = cw_tokens - write_1h;
+                let rate_1h = if write_1h > 0.0 {
+                    cache_write_1h_rate_view(record, eff_rates, is_manual)
+                        .filter(|n| n.is_finite())
+                        .unwrap_or(r_cw)
+                } else {
+                    r_cw
+                };
+                let cw_cost = write_5m * r_cw + write_1h * rate_1h;
+                let w0 = record.input_uncached.unwrap_or(0.0) * r_in;
+                let w1 = record.output.unwrap_or(0.0) * r_out;
+                let w2 = record.cache_read.unwrap_or(0.0) * r_cr;
+                let w3 = cw_cost;
+                let weight = w0 + w1 + w2 + w3;
+                if weight > 0.0 {
+                    parts_arr = [
+                        lower * w0 / weight,
+                        lower * w1 / weight,
+                        lower * w2 / weight,
+                        lower * w3 / weight,
+                    ];
+                }
+                let cr_save = record.cache_read.unwrap_or(0.0) * (r_in - r_cr).max(0.0);
+                let cw_premium = (cw_cost - cw_tokens * r_in).max(0.0);
+                let tier_mult = service_tier_multiplier_view(record, Some(base_rates), is_manual);
+                savings = (cr_save - cw_premium) * multiplier * tier_mult;
             }
-            let cr_save = record.cache_read.unwrap_or(0.0) * (r_in - r_cr).max(0.0);
-            let cw_premium = (cw_cost - cw_tokens * r_in).max(0.0);
-            let tier_mult = service_tier_multiplier_view(record, Some(base_rates), is_manual);
-            savings = (cr_save - cw_premium) * multiplier * tier_mult;
         }
         let has_lower = eval.lower.is_some();
         (
@@ -538,24 +539,25 @@ impl Pricing {
         let view = RecordView::from_value(record);
         let (full, is_fallback) = self.estimate_view_with_fallback(&view);
         let mut estimate = full.eval.to_value();
-        let object = estimate.as_object_mut().unwrap();
-        if full.lower_bound {
-            object.insert("lowerBound".into(), json!(true));
-        }
-        if is_fallback {
-            object.insert("fallback".into(), json!(true));
-        }
-        if full.eval.lower.is_some() {
-            object.insert(
-                "parts".into(),
-                json!({
-                    "inputUncached": full.parts[0],
-                    "output": full.parts[1],
-                    "cacheRead": full.parts[2],
-                    "cacheWrite": full.parts[3],
-                }),
-            );
-            object.insert("savings".into(), json!(full.savings));
+        if let Some(object) = estimate.as_object_mut() {
+            if full.lower_bound {
+                object.insert("lowerBound".into(), json!(true));
+            }
+            if is_fallback {
+                object.insert("fallback".into(), json!(true));
+            }
+            if full.eval.lower.is_some() {
+                object.insert(
+                    "parts".into(),
+                    json!({
+                        "inputUncached": full.parts[0],
+                        "output": full.parts[1],
+                        "cacheRead": full.parts[2],
+                        "cacheWrite": full.parts[3],
+                    }),
+                );
+                object.insert("savings".into(), json!(full.savings));
+            }
         }
         estimate
     }
@@ -633,7 +635,10 @@ pub fn validate_billing(value: &Value, overrides: &Value, model_catalog: &Value,
     };
     let mut defaults = Map::new();
     let mut mappings = Map::new();
-    for (agent, entry) in value.get("defaults").and_then(|d| d.as_object()).unwrap() {
+    let Some(raw_defaults) = value.get("defaults").and_then(|d| d.as_object()) else {
+        return Err(invalid());
+    };
+    for (agent, entry) in raw_defaults {
         let mode = entry.get("mode").and_then(|m| m.as_str()).unwrap_or("");
         let multiplier = entry.get("multiplier").and_then(|m| m.as_f64()).filter(|m| m.is_finite() && *m >= 0.0 && *m <= 1000.0);
         if agents.get(agent).is_none() || !["actual", "default"].contains(&mode) || multiplier.is_none() || (mode == "default" && !valid_target(entry.get("model").unwrap_or(&Value::Null))) {
@@ -641,7 +646,10 @@ pub fn validate_billing(value: &Value, overrides: &Value, model_catalog: &Value,
         }
         defaults.insert(agent.clone(), json!({"mode": mode, "multiplier": multiplier, "model": if mode == "default" { entry.get("model") } else { None }}));
     }
-    for (key, target) in value.get("mappings").and_then(|m| m.as_object()).unwrap() {
+    let Some(raw_mappings) = value.get("mappings").and_then(|m| m.as_object()) else {
+        return Err(invalid());
+    };
+    for (key, target) in raw_mappings {
         let cut = key.find('/').ok_or_else(|| "PRICE_MAPPING_INVALID".to_string())?;
         if !crate::pricing::is_identifier(&json!(&key[..cut])) || !crate::pricing::is_identifier(&json!(&key[cut + 1..])) || !valid_target(target) {
             return Err("PRICE_MAPPING_INVALID".to_string());
@@ -659,7 +667,7 @@ pub fn validate_billing(value: &Value, overrides: &Value, model_catalog: &Value,
         }
     }
     let mut out = Map::new();
-    out.insert("autoSync".into(), value.get("autoSync").cloned().unwrap());
+    out.insert("autoSync".into(), value.get("autoSync").cloned().unwrap_or(json!(false)));
     out.insert("defaults".into(), Value::Object(defaults));
     out.insert("mappings".into(), Value::Object(mappings));
     if let Some(fallback) = value.get("fallback").filter(|v| crate::normalize::truthy(v)) {
@@ -812,48 +820,74 @@ pub fn coverage_acc_compact(
 }
 
 pub fn coverage_of(pricing: &mut Pricing, records: &[Value]) -> Value {
-    let mut value = json!({"records": records.len(), "tokens": 0, "counted": 0, "lower": null, "upper": null, "fallbackTokens": 0, "fallbackUsd": 0, "floorTokens": 0, "floorUsd": 0});
-    let mut left: Map<String, Value> = Map::new();
+    let mut total_tokens = 0.0f64;
+    let mut counted = 0.0f64;
+    let mut lower_sum: Option<f64> = None;
+    let mut upper_sum: Option<f64> = None;
+    let mut fallback_tokens = 0.0f64;
+    let mut fallback_usd = 0.0f64;
+    let mut floor_tokens = 0.0f64;
+    let mut floor_usd = 0.0f64;
+    let mut left: HashMap<String, (String, Option<String>, f64, f64)> = HashMap::new();
     for record in records {
         let estimate = pricing.estimate(record);
         let total = record.get("totalTokens").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        value["tokens"] = json!(value["tokens"].as_f64().unwrap() + total);
+        total_tokens += total;
         let lower = estimate.get("lower").and_then(|v| v.as_f64());
         match lower {
             None => {
                 let reason = estimate.get("reason").and_then(|v| v.as_str()).unwrap_or("");
                 let cause = estimate.get("cause").and_then(|v| v.as_str());
                 let key = format!("{reason}|{}", cause.unwrap_or(""));
-                let row = left.entry(key).or_insert_with(|| json!({"reason": reason, "cause": cause, "tokens": 0, "records": 0}));
-                row["tokens"] = json!(row["tokens"].as_f64().unwrap() + total);
-                row["records"] = json!(row["records"].as_f64().unwrap() + 1.0);
+                let row = left
+                    .entry(key)
+                    .or_insert_with(|| (reason.to_string(), cause.map(str::to_string), 0.0, 0.0));
+                row.2 += total;
+                row.3 += 1.0;
             }
             Some(lower) => {
                 let upper = estimate.get("upper").and_then(|v| v.as_f64()).unwrap_or(lower);
-                value["counted"] = json!(value["counted"].as_f64().unwrap() + total);
-                value["lower"] = json!(value["lower"].as_f64().unwrap_or(0.0) + lower);
-                value["upper"] = json!(value["upper"].as_f64().unwrap_or(0.0) + upper);
+                counted += total;
+                lower_sum = Some(lower_sum.unwrap_or(0.0) + lower);
+                upper_sum = Some(upper_sum.unwrap_or(0.0) + upper);
                 if estimate.get("fallback") == Some(&json!(true)) {
-                    value["fallbackTokens"] = json!(value["fallbackTokens"].as_f64().unwrap() + total);
-                    value["fallbackUsd"] = json!(value["fallbackUsd"].as_f64().unwrap() + lower);
+                    fallback_tokens += total;
+                    fallback_usd += lower;
                 }
                 if estimate.get("lowerBound") == Some(&json!(true)) {
-                    value["floorTokens"] = json!(value["floorTokens"].as_f64().unwrap() + total);
-                    value["floorUsd"] = json!(value["floorUsd"].as_f64().unwrap() + lower);
+                    floor_tokens += total;
+                    floor_usd += lower;
                 }
             }
         }
     }
-    let mut rows: Vec<Value> = left.values().cloned().collect();
-    rows.sort_by(|a, b| b["tokens"].as_f64().unwrap().total_cmp(&a["tokens"].as_f64().unwrap()));
-    value.as_object_mut().unwrap().insert("left".into(), json!(rows));
-    value
+    let mut rows: Vec<(String, Option<String>, f64, f64)> = left.into_values().collect();
+    rows.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let left_rows: Vec<Value> = rows
+        .into_iter()
+        .map(|(reason, cause, tokens, count)| {
+            json!({"reason": reason, "cause": cause, "tokens": tokens, "records": count})
+        })
+        .collect();
+    json!({
+        "records": records.len(),
+        "tokens": total_tokens,
+        "counted": counted,
+        "lower": lower_sum,
+        "upper": upper_sum,
+        "fallbackTokens": fallback_tokens,
+        "fallbackUsd": fallback_usd,
+        "floorTokens": floor_tokens,
+        "floorUsd": floor_usd,
+        "left": left_rows
+    })
 }
 
 pub fn price_basis(model_catalog: &Value, overrides: &Value, remote_catalog: Option<&Value>, billing: &Value) -> Value {
     let base = crate::pricing::catalog();
+    let base_version = base.get("version").and_then(|v| v.as_str()).unwrap_or("unknown");
     json!({
-        "version": if remote_catalog.is_some() { format!("{}+models-dev/1", base["version"].as_str().unwrap()) } else { base["version"].as_str().unwrap().to_string() },
+        "version": if remote_catalog.is_some() { format!("{base_version}+models-dev/1") } else { base_version.to_string() },
         "obtainedAt": remote_catalog.and_then(|r| r.get("obtainedAt")).filter(|v| crate::normalize::truthy(v)).cloned().unwrap_or_else(|| base["obtainedAt"].clone()),
         "sha256": runtime_catalog::hash(model_catalog),
         "overrideSha256": runtime_catalog::hash(overrides),

@@ -1068,7 +1068,7 @@ impl AccountService {
         }
         let index = index(&state, id)?;
         let account = state.cache.accounts.remove(index);
-        if let Err(error) = save_sync(&mut state) {
+        if let Err(error) = save_sync_purging_backups(&mut state) {
             state.cache.accounts.insert(index, account);
             return Err(error.into());
         }
@@ -1396,6 +1396,15 @@ fn save_sync(state: &mut Inner) -> Result<(), CacheError> {
     state
         .cache
         .save(&state.cache.accounts, state.cache.experimental_enabled)?;
+    state.dirty_gen = state.dirty_gen.saturating_add(1);
+    state.persisted_gen = state.dirty_gen;
+    Ok(())
+}
+
+fn save_sync_purging_backups(state: &mut Inner) -> Result<(), CacheError> {
+    state
+        .cache
+        .save_and_purge_backups(&state.cache.accounts, state.cache.experimental_enabled)?;
     state.dirty_gen = state.dirty_gen.saturating_add(1);
     state.persisted_gen = state.dirty_gen;
     Ok(())

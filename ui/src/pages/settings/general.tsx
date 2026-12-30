@@ -3,7 +3,7 @@ import { Avatar, Button, Card, Segmented, Select, SettingRow, Switch } from "@ui
 import { useDesktopShell } from "@ui/data/shell-host";
 import { openGuide } from "../quota/guide";
 import { openProductTour } from "../tour/trigger";
-import { isInteractiveDemoMode } from "../sources/demo-agent-bridge";
+import { isInteractiveDemoMode } from "@ui/data/demo-mode";
 import { getGlobals, getSettingsHost, setMotionPreference, showView, useMotionPreference, useProfile, useTheme, useViewActive, type MotionPreference, type ThemePreference } from "@ui/data";
 import { Block, Section, useSettingsSectionActive } from "./search";
 import { WidgetLayouts } from "./widgets";

@@ -28,6 +28,14 @@ export function Heatmap({ variant, rows, cols, cells, colLabels = [], rowLabels 
       return cell ? tooltip?.(cell.key) ?? cell.label : null;
     }, key => Boolean(key !== null && cellByKey.get(key) && !cellByKey.get(key)!.disabled));
   }, [cellByKey, tooltip]);
+  useLayoutEffect(() => {
+    const el = plot.ref.current;
+    if (!el) return;
+    el.querySelectorAll<SVGElement>("[aria-describedby]").forEach(node => node.removeAttribute("aria-describedby"));
+    if (tip.open && tip.active != null && cellByKey.has(tip.active)) {
+      el.querySelector<SVGElement>('[data-heat-key="' + CSS.escape(tip.active) + '"]')?.setAttribute("aria-describedby", sharedTooltipId);
+    }
+  }, [tip.open, tip.active, cellByKey, plot.ref]);
   const gap = 3, labelWidth = variant === "weekHour" ? 22 : rowLabels.length ? 22 : 0, labelHeight = colLabels.length ? 20 : 0;
   // A pointable grid keeps room for the hover/selected ring (2.5px out, 1.5px wide) inside its frame, so the ring on an
   // edge cell is never clipped (owner 2026-11-01).
@@ -42,9 +50,8 @@ export function Heatmap({ variant, rows, cols, cells, colLabels = [], rowLabels 
   const height = labelHeight + rows * (cellHeight + gap) - gap + inset * 2;
   const gridTop = (colLabelsPosition === "top" ? labelHeight : 0) + inset, gridLeft = labelWidth + inset;
   const labelY = colLabelsPosition === "top" ? 14 : height - labelHeight + 14;
-  // As the old calendar (rhythm.css): with some cells marked (a chosen hour slot), every other recorded cell steps back
-  // to the lowest swatch and marked cells take a ring. A cell without records (unknown, not zero) is a lighter fill of
-  // that swatch, and a day not yet reached lighter still.
+  // When a week-hour slot highlights matching days across the calendar, non-matching cells dim softly while matching
+  // days keep their full heat-level fill — without drawing colliding white outlines around adjacent highlighted cells.
   const marking = cells.some(cell => cell.highlighted);
   const cellRx = variant === "calendar" ? Number(Math.min(3, Math.max(2, cellWidth * 0.24)).toFixed(2)) : 3.5;
   const ringRx = variant === "calendar" ? Number(Math.min(4.5, Math.max(3, cellWidth * 0.34)).toFixed(2)) : 5.5;
@@ -53,7 +60,8 @@ export function Heatmap({ variant, rows, cols, cells, colLabels = [], rowLabels 
   const fadeGradId = `${safeId}-edge-grad`;
   const fadeMaskId = `${safeId}-edge-mask`;
   const fillOf = (cell: Cell) => chartTone(cell.level === null ? "heat:0" : `heat:${marking && !cell.highlighted && cell.level > 0 ? 0 : cell.level}`).fill;
-  const ring = (cell: Cell, kind: "hover" | "mark") => <rect key={kind + cell.key} data-heat-ring={kind} aria-hidden="true" pointerEvents="none" x={gridLeft + cell.col * (cellWidth + gap) - 2.5} y={gridTop + cell.row * (cellHeight + gap) - 2.5} width={cellWidth + 5} height={cellHeight + 5} rx={ringRx} fill="none" strokeWidth={1.5} className={(kind === "mark" ? "stroke-foreground" : "stroke-muted-foreground") + " kit-heat-ring"}/>;
+  const ringPad = variant === "calendar" ? 2 : 2.5;
+  const ring = (cell: Cell, kind: "hover" | "mark") => <rect key={kind + cell.key} data-heat-ring={kind} aria-hidden="true" pointerEvents="none" x={gridLeft + cell.col * (cellWidth + gap) - ringPad} y={gridTop + cell.row * (cellHeight + gap) - ringPad} width={cellWidth + ringPad * 2} height={cellHeight + ringPad * 2} rx={ringRx} fill="none" strokeWidth={1.5} className={(kind === "mark" ? "stroke-foreground" : "stroke-muted-foreground") + " kit-heat-ring"}/>;
   const activeCell = active !== null ? (cellByKey.get(active)?.disabled ? undefined : cellByKey.get(active)) : undefined;
   const enabled = useMemo(() => cells.filter(cell => !cell.disabled), [cells]);
   const entryKey = focus ?? selected;
@@ -108,7 +116,9 @@ export function Heatmap({ variant, rows, cols, cells, colLabels = [], rowLabels 
         className={fillOf(cell) + " kit-heat-cell outline-none focus-visible:stroke-ring"}
         style={{
           ["--c" as string]: cell.col,
-          fillOpacity: cell.level !== null ? undefined : cell.disabled ? .48 : .85,
+          fillOpacity: cell.level !== null
+            ? (marking && !cell.highlighted ? .34 : undefined)
+            : cell.disabled ? .48 : (marking ? .34 : .85),
         }}
       />
     ));
@@ -174,8 +184,8 @@ export function Heatmap({ variant, rows, cols, cells, colLabels = [], rowLabels 
       >
         {renderedCells}
       </g>
-      {cells.filter(cell => cell.key === selected || cell.highlighted).map(cell => ring(cell, "mark"))}
-      {activeCell && activeCell.key !== selected && !activeCell.highlighted ? ring(activeCell, "hover") : null}
+      {selected ? (() => { const chosen = cellByKey.get(selected); return chosen ? ring(chosen, "mark") : null; })() : null}
+      {activeCell && activeCell.key !== selected ? ring(activeCell, "hover") : null}
     </svg>{tip.layer}
   </div>;
 }

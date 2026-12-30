@@ -7,9 +7,9 @@ assert package['main'] == 'src/quota/main.js'
 assert package['version'].startswith('0.1.') and package['private']
 assert package['dependencies']['tokscale'] == '4.17.0'
 assert package['build']['appId'] == 'local.agentusage.quota'
-# Application updates travel over electron-updater from the project's configured GitHub Releases (src/m1/release-repo.json);
+# Application updates travel over electron-updater from the project's configured GitHub Releases (catalog/release-repo.json);
 # package.json publish target must match the single release-repo manifest so forks update one config cleanly.
-release_repo = json.loads((root / 'src/m1/release-repo.json').read_text(encoding='utf-8'))
+release_repo = json.loads((root / 'catalog/release-repo.json').read_text(encoding='utf-8'))
 publish = package['build']['publish']
 assert isinstance(publish, list) and len(publish) == 1, publish
 assert publish[0]['provider'] == 'github' and publish[0]['owner'] == release_repo['owner'] and publish[0]['repo'] == release_repo['repo'], publish

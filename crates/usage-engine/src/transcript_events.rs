@@ -3,7 +3,7 @@ use crate::{
     sessions::js_trim,
     time::{iso_from_ms, parse_iso},
     transcript_model::ReaderError,
-    transcript_changes::{self, TranscriptChange},
+    transcript_changes::{self, ChangePayload, TranscriptChange},
     transcript_marks::{self, one_line, prefix, Citation},
 };
 use regex::Regex;
@@ -38,7 +38,7 @@ pub struct Call {
     pub once: bool,
     pub name: String,
     pub summary: String,
-    pub change: Option<TranscriptChange>,
+    pub change: Option<ChangePayload>,
     pub commands: Option<Vec<String>>,
 }
 
@@ -282,16 +282,16 @@ impl RowEvents {
         key: Option<&str>,
         signature: Option<String>,
     ) {
-        let report = normalize::normalize(
-            agent,
-            raw,
-            &json!({"id": "turn", "session": "turn", "model": "unknown", "time": 1e12}),
-            "turn",
-            semantics,
-        );
-        let total = report
-            .as_ref()
-            .and_then(|report| integer(&report["totalTokens"]));
+        let total = normalize::total_tokens(agent, raw, semantics);
+        self.usage_total(total, key, signature);
+    }
+
+    pub(super) fn usage_total(
+        &mut self,
+        total: Option<i64>,
+        key: Option<&str>,
+        signature: Option<String>,
+    ) {
         if total.is_some() || signature.is_some() {
             self.values.push(Event::Usage {
                 total,
@@ -343,12 +343,23 @@ impl RowEvents {
         raw_path_or_uri: &str,
         declared_mime: Option<&str>,
     ) -> bool {
+        let mut cached = ResolvedImageRoots::from_roots(allowed_roots);
+        self.image_file_cached(from, &mut cached, raw_path_or_uri, declared_mime)
+    }
+
+    pub(super) fn image_file_cached(
+        &mut self,
+        from: &str,
+        roots: &mut ResolvedImageRoots,
+        raw_path_or_uri: &str,
+        declared_mime: Option<&str>,
+    ) -> bool {
         let speaker = if from == "assistant" {
             "assistant"
         } else {
             "user"
         };
-        match resolve_local_image(allowed_roots, raw_path_or_uri, declared_mime) {
+        match resolve_local_image_cached(roots, raw_path_or_uri, declared_mime) {
             LocalImageResolution::Valid { path, mime, bytes } => {
                 self.values.push(Event::ImageFile {
                     from: speaker,
@@ -398,6 +409,25 @@ impl RowEvents {
         change: Option<TranscriptChange>,
         commands: Option<Vec<String>>,
     ) {
+        self.tool_payload(
+            id,
+            name,
+            input,
+            summary,
+            change.map(ChangePayload::Full),
+            commands,
+        );
+    }
+
+    pub(super) fn tool_payload(
+        &mut self,
+        id: &Value,
+        name: &str,
+        input: &Value,
+        summary: Option<String>,
+        change: Option<ChangePayload>,
+        commands: Option<Vec<String>>,
+    ) {
         let name = if name.is_empty() { "tool" } else { name };
         let summary = summary.unwrap_or_else(|| {
             change
@@ -405,7 +435,7 @@ impl RowEvents {
                 .map(|change| {
                     line(
                         &change
-                            .files
+                            .files()
                             .iter()
                             .map(|file| file.path.as_str())
                             .collect::<Vec<_>>()
@@ -427,6 +457,15 @@ impl RowEvents {
 
     pub(super) fn result(&mut self, id: &Value, output: &Value, failed: bool) {
         self.result_at(id, output, failed, false);
+    }
+
+    pub(super) fn result_text(&mut self, id: &str, output: String, failed: bool) {
+        self.values.push(Event::Output {
+            untimed: false,
+            id: Some(id.to_owned()),
+            text: Some(output),
+            failed,
+        });
     }
 
     pub(super) fn result_untimed(&mut self, id: &Value, output: &Value, failed: bool) {
@@ -1130,57 +1169,109 @@ fn is_strict_child(canon_child: &Path, canon_root: &Path) -> bool {
     }
 }
 
-fn contained_canonical_file(allowed_roots: &[PathBuf], raw: &str) -> Option<(PathBuf, u64)> {
+/// Lazy per-pass cache of canonicalized allowed roots and already-verified safe ancestor directories.
+/// Performs ZERO filesystem syscalls until the first actual local media item is inspected.
+#[derive(Default)]
+pub(crate) struct ResolvedImageRoots {
+    raw_roots: Vec<PathBuf>,
+    initialized: bool,
+    canon_roots: Vec<PathBuf>,
+    safe_dirs: std::collections::HashSet<PathBuf>,
+}
+
+impl ResolvedImageRoots {
+    pub(crate) fn from_roots(allowed_roots: &[PathBuf]) -> Self {
+        Self {
+            raw_roots: allowed_roots.to_vec(),
+            initialized: allowed_roots.is_empty(),
+            canon_roots: Vec::new(),
+            safe_dirs: std::collections::HashSet::new(),
+        }
+    }
+
+    fn ensure_initialized(&mut self) {
+        if self.initialized {
+            return;
+        }
+        self.initialized = true;
+        self.canon_roots.reserve(self.raw_roots.len());
+        for root in &self.raw_roots {
+            let Ok(root_meta) = fs::symlink_metadata(root) else {
+                continue;
+            };
+            if is_symlink_or_reparse(&root_meta) || !root_meta.file_type().is_dir() {
+                continue;
+            }
+            if let Ok(canon_root) = fs::canonicalize(root) {
+                self.canon_roots.push(canon_root);
+            }
+        }
+    }
+
+    pub(crate) fn is_empty(&mut self) -> bool {
+        self.ensure_initialized();
+        self.canon_roots.is_empty()
+    }
+}
+
+fn contained_canonical_file_cached(
+    roots: &mut ResolvedImageRoots,
+    raw: &str,
+) -> Option<(PathBuf, u64)> {
+    roots.ensure_initialized();
+    if roots.canon_roots.is_empty() {
+        return None;
+    }
     let candidate = local_path_from_raw(raw)?;
     let meta = fs::symlink_metadata(&candidate).ok()?;
     if is_symlink_or_reparse(&meta) || !meta.file_type().is_file() {
         return None;
     }
     let canon_file = fs::canonicalize(&candidate).ok()?;
-    let mut matched_root: Option<PathBuf> = None;
-    for root in allowed_roots {
-        let Ok(root_meta) = fs::symlink_metadata(root) else {
-            continue;
-        };
-        if is_symlink_or_reparse(&root_meta) || !root_meta.file_type().is_dir() {
-            continue;
-        }
-        let Ok(canon_root) = fs::canonicalize(root) else {
-            continue;
-        };
-        if is_strict_child(&canon_file, &canon_root) {
-            matched_root = Some(canon_root);
-            break;
-        }
-    }
-    let canon_root = matched_root?;
+    let matched_root = roots
+        .canon_roots
+        .iter()
+        .find(|canon_root| is_strict_child(&canon_file, canon_root))?
+        .clone();
+    let mut verified_chain = Vec::new();
     let mut cursor = candidate.parent();
     while let Some(dir) = cursor {
+        if roots.safe_dirs.contains(dir) {
+            for item in verified_chain {
+                roots.safe_dirs.insert(item);
+            }
+            return Some((canon_file, meta.len()));
+        }
         let dir_meta = fs::symlink_metadata(dir).ok()?;
         if is_symlink_or_reparse(&dir_meta) || !dir_meta.is_dir() {
             return None;
         }
         let canon_dir = fs::canonicalize(dir).ok()?;
-        if canon_dir == canon_root {
+        if canon_dir == matched_root {
+            roots.safe_dirs.insert(dir.to_path_buf());
+            for item in verified_chain {
+                roots.safe_dirs.insert(item);
+            }
             return Some((canon_file, meta.len()));
         }
-        if !is_strict_child(&canon_dir, &canon_root) {
+        if !is_strict_child(&canon_dir, &matched_root) {
             return None;
         }
+        verified_chain.push(dir.to_path_buf());
         cursor = dir.parent();
     }
     None
 }
 
-pub(crate) fn resolve_local_image(
-    allowed_roots: &[PathBuf],
+pub(crate) fn resolve_local_image_cached(
+    roots: &mut ResolvedImageRoots,
     raw_path_or_uri: &str,
     declared_mime: Option<&str>,
 ) -> LocalImageResolution {
-    if allowed_roots.is_empty() {
+    if roots.is_empty() {
         return LocalImageResolution::Invalid;
     }
-    let Some((canon_file, len)) = contained_canonical_file(allowed_roots, raw_path_or_uri) else {
+    let Some((canon_file, len)) = contained_canonical_file_cached(roots, raw_path_or_uri) else {
         return LocalImageResolution::Invalid;
     };
     if len == 0 {
@@ -1210,14 +1301,14 @@ pub(crate) fn resolve_local_image(
     }
 }
 
-pub(crate) fn safe_local_attachment_label(
-    allowed_roots: &[PathBuf],
+pub(crate) fn safe_local_attachment_label_cached(
+    roots: &mut ResolvedImageRoots,
     raw_path_or_uri: Option<&str>,
 ) -> String {
     let Some(raw) = raw_path_or_uri else {
         return "[附件]".to_owned();
     };
-    let Some((canon_file, _)) = contained_canonical_file(allowed_roots, raw) else {
+    let Some((canon_file, _)) = contained_canonical_file_cached(roots, raw) else {
         return "[附件]".to_owned();
     };
     canon_file
@@ -1296,26 +1387,30 @@ pub(crate) fn deepseek_object_path(source_path: &Path, attachment_id: &str) -> O
 
 pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = *chunk.get(1).unwrap_or(&0);
-        let b2 = *chunk.get(2).unwrap_or(&0);
-        let triple = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((triple >> 6) & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(triple & 0x3F) as usize] as char
-        } else {
-            '='
-        });
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut chunks = bytes.chunks_exact(3);
+    for chunk in &mut chunks {
+        let triple = ((chunk[0] as u32) << 16) | ((chunk[1] as u32) << 8) | (chunk[2] as u32);
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 6) & 0x3F) as usize]);
+        out.push(TABLE[(triple & 0x3F) as usize]);
     }
-    out
+    let rem = chunks.remainder();
+    if rem.len() == 1 {
+        let triple = (rem[0] as u32) << 16;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+        out.push(b'=');
+        out.push(b'=');
+    } else if rem.len() == 2 {
+        let triple = ((rem[0] as u32) << 16) | ((rem[1] as u32) << 8);
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 6) & 0x3F) as usize]);
+        out.push(b'=');
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 pub(crate) fn read_image_file_base64(path: &Path) -> Result<String, ReaderError> {

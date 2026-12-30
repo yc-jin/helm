@@ -9,6 +9,7 @@ param(
     [int]$BuildJobs = 1,
     [switch]$ManualPreview,
     [switch]$RequireAuthenticode,
+    [switch]$LeanPublic,
     [switch]$CheckOnly
 )
 
@@ -147,7 +148,11 @@ try {
         throw "RELEASE_TAURI_CLI_MISSING:$tauriBin"
     }
     $started = [DateTime]::UtcNow
-    & $tauriBin build --ci --bundles nsis --target $target --config $overlayPath -- @CargoArguments
+    $finalCargoArgs = @($CargoArguments)
+    if ($LeanPublic) {
+        $finalCargoArgs += '--no-default-features'
+    }
+    & $tauriBin build --ci --bundles nsis --target $target --config $overlayPath -- @finalCargoArgs
     if ($LASTEXITCODE) { throw 'RELEASE_NSIS_BUILD_FAILED' }
     $bundle = Join-Path $targetRoot "$target/release/bundle/nsis"
     $packages = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File |
@@ -170,6 +175,7 @@ try {
         identifier = $base.identifier
         installer = $installer.Name
         updateMode = $status.updateMode
+        extensionsEnabled = (-not [bool]$LeanPublic)
         authenticodeMode = $authenticodeMode
         authenticodeStatus = $authStatus
         authenticodeSubject = if ($authSig.SignerCertificate) { $authSig.SignerCertificate.Subject } else { $null }

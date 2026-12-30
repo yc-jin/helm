@@ -43,11 +43,14 @@ pub fn gemini(objects: &[Value], salt: &str, fallback: &str) -> Parsed {
     let mut order: Vec<String> = Vec::new();
     let mut session = fallback.to_string();
     let add = |message: &Value, session: &str, messages: &mut HashMap<String, Value>, order: &mut Vec<String>, parsed: &mut Parsed| {
-        if message.get("type").and_then(|v| v.as_str()) != Some("gemini") || !truthy(message.get("tokens")) || !message.get("id").map(|v| v.is_string()).unwrap_or(false) {
+        let Some(msg_id) = message.get("id").and_then(|v| v.as_str()) else {
+            return;
+        };
+        if message.get("type").and_then(|v| v.as_str()) != Some("gemini") || !truthy(message.get("tokens")) {
             return;
         }
         let t = &message["tokens"];
-        let id = format!("{}:{}", session, message["id"].as_str().unwrap());
+        let id = format!("{}:{}", session, msg_id);
         let record = normalize(
             "gemini",
             &json!({"input": t.get("input"), "output": t.get("output"), "cached_input_tokens": t.get("cached"), "reasoning": t.get("thoughts"), "total": t.get("total")}),
@@ -443,23 +446,20 @@ pub fn deepseek(objects: &[Value], salt: &str, file: &str) -> Result<Parsed, Str
     let mut parsed = Parsed::new();
     let header = objects.first();
     let version = generation(file);
-    let header_ok = header
-        .map(|h| {
-            h.get("type").and_then(|v| v.as_str()) == Some("session")
-                && h.get("id").map(|v| v.is_string()).unwrap_or(false)
-                && h.get("isSeeded").map(|v| v.is_boolean()).unwrap_or(false)
-                && version.map(|v| h.get("version").and_then(|x| x.as_i64()) == Some(v)).unwrap_or(false)
-                && version.map(|v| [2, 3, 4].contains(&v)).unwrap_or(false)
-        })
-        .unwrap_or(false);
-    if !header_ok {
-        return Err("DEEPSEEK_FORMAT_UNSUPPORTED".to_string());
-    }
-    let header = header.unwrap();
-    let header_id = header["id"].as_str().unwrap();
+    let (header_id, is_seeded) = match header.and_then(|h| {
+        let ok = h.get("type").and_then(|v| v.as_str()) == Some("session")
+            && version.is_some_and(|v| h.get("version").and_then(|x| x.as_i64()) == Some(v))
+            && version.is_some_and(|v| [2, 3, 4].contains(&v));
+        if !ok {
+            return None;
+        }
+        Some((h.get("id")?.as_str()?, h.get("isSeeded")?.as_bool()?))
+    }) {
+        Some(pair) => pair,
+        None => return Err("DEEPSEEK_FORMAT_UNSUPPORTED".to_string()),
+    };
     let events = &objects[1..];
     let mut cut: i64 = -1;
-    let is_seeded = header["isSeeded"].as_bool().unwrap();
     let end_seed = |event: &&Value| {
         event.get("type").and_then(|v| v.as_str()) == Some("session/end-seed") && event.get("data").and_then(|d| d.get("inherited")).and_then(|v| v.as_bool()) == Some(true)
     };
@@ -483,13 +483,12 @@ pub fn deepseek(objects: &[Value], salt: &str, file: &str) -> Result<Parsed, Str
     let mut first_stream: HashMap<String, i64> = HashMap::new();
     for event in events {
         let seq = event.get("seq").and_then(|v| v.as_i64());
-        let matches = seq == Some(expected);
+        let expected_seq = expected;
         expected += 1;
-        if !event.is_object() || !matches {
+        let Some(seq) = seq.filter(|&s| event.is_object() && s == expected_seq) else {
             parsed.warn("DEEPSEEK_LOG_INCOMPLETE");
             break;
-        }
-        let seq = seq.unwrap();
+        };
         let data = event.get("data").filter(|v| truthy(Some(v))).cloned().unwrap_or(json!({}));
         let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
         if event_type == "request/header" {

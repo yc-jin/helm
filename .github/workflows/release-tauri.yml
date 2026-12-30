@@ -1,6 +1,6 @@
 name: release-tauri
 
-# Helm Tauri Windows x64 NSIS release workflow with Tauri Ed25519 updater + optional SignPath Foundation Authenticode.
+# Helm Tauri Windows x64 NSIS release workflow (default unsigned Authenticode; optional custom signing + Tauri Ed25519 updater).
 # Supports both `v*` tag push (creates draft) and manual `workflow_dispatch` (with optional direct publish).
 on:
   push:
@@ -15,13 +15,16 @@ on:
         type: boolean
         default: false
       signing_provider:
-        description: 'Windows Authenticode provider: signpath (SignPath Foundation), custom (WINDOWS_SIGN_COMMAND/THUMBPRINT), or unsigned'
+        description: 'Windows Authenticode provider: unsigned (default) or custom (WINDOWS_SIGN_COMMAND/THUMBPRINT)'
         type: choice
         default: unsigned
         options:
           - unsigned
-          - signpath
           - custom
+      enable_extensions:
+        description: 'Include governance/mesh workbench extensions (false = lean public release disabling governance_*/mesh_* commands)'
+        type: boolean
+        default: false
       publish_release:
         description: 'Publish GitHub Release immediately (true) so Helm auto-updater sees it right away, or keep as Draft (false)'
         type: boolean
@@ -49,6 +52,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_MANUAL_PREVIEW: ${{ github.event.inputs.manual_preview }}
           INPUT_SIGNING_PROVIDER: ${{ github.event.inputs.signing_provider }}
+          INPUT_ENABLE_EXTENSIONS: ${{ github.event.inputs.enable_extensions }}
           INPUT_PUBLISH_RELEASE: ${{ github.event.inputs.publish_release }}
         run: |
           $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch') { $env:INPUT_TAG } else { $env:REF_NAME }
@@ -60,14 +64,18 @@ jobs:
           $signingProvider = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_SIGNING_PROVIDER) {
             $env:INPUT_SIGNING_PROVIDER
           } else { 'unsigned' }
+          $enableExtensions = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_ENABLE_EXTENSIONS -eq 'true') {
+            'true'
+          } else { 'false' }
           $publishRelease = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_PUBLISH_RELEASE -eq 'true') {
             'true'
           } else { 'false' }
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "manual_preview=$manualPreview" >> $env:GITHUB_OUTPUT
           "signing_provider=$signingProvider" >> $env:GITHUB_OUTPUT
+          "enable_extensions=$enableExtensions" >> $env:GITHUB_OUTPUT
           "publish_release=$publishRelease" >> $env:GITHUB_OUTPUT
-          Write-Host "Resolved release: tag=$tag manual_preview=$manualPreview signing_provider=$signingProvider publish_release=$publishRelease"
+          Write-Host "Resolved release: tag=$tag manual_preview=$manualPreview signing_provider=$signingProvider enable_extensions=$enableExtensions publish_release=$publishRelease"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -125,6 +133,7 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           MANUAL_PREVIEW: ${{ steps.meta.outputs.manual_preview }}
           SIGNING_PROVIDER: ${{ steps.meta.outputs.signing_provider }}
+          ENABLE_EXTENSIONS: ${{ steps.meta.outputs.enable_extensions }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           QUOTADOCK_UPDATER_PUBLIC_KEY: ${{ vars.QUOTADOCK_UPDATER_PUBLIC_KEY }}
@@ -149,6 +158,9 @@ jobs:
           if ($env:SIGNING_PROVIDER -eq 'custom') {
             $packageParams.RequireAuthenticode = $true
           }
+          if ($env:ENABLE_EXTENSIONS -ne 'true') {
+            $packageParams.LeanPublic = $true
+          }
           if ($env:MANUAL_PREVIEW -eq 'true') {
             $packageParams.ManualPreview = $true
             $tagVer = $env:RELEASE_TAG.TrimStart('v')
@@ -165,72 +177,11 @@ jobs:
           "installer_path=$installerPath" >> $env:GITHUB_OUTPUT
           "release_version=$($receipt.version)" >> $env:GITHUB_OUTPUT
 
-      - name: Upload unsigned installer artifact for SignPath
-        id: upload-unsigned
-        if: ${{ steps.meta.outputs.signing_provider == 'signpath' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: helm-unsigned-installer
-          path: ${{ steps.build.outputs.installer_path }}
-          retention-days: 7
-
-      - name: Sign installer via SignPath Foundation
-        if: ${{ steps.meta.outputs.signing_provider == 'signpath' }}
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'helm' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'nsis-installer' }}
-          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: ${{ runner.temp }}/helm-tauri-signed
-
-      - name: Verify SignPath signature and refresh receipt
-        if: ${{ steps.meta.outputs.signing_provider == 'signpath' }}
-        shell: pwsh
-        run: |
-          $outDir = Join-Path $env:RUNNER_TEMP 'helm-tauri-release'
-          $signedDir = Join-Path $env:RUNNER_TEMP 'helm-tauri-signed'
-          $receiptPath = Join-Path $outDir 'nsis-receipt.json'
-          $receipt = Get-Content $receiptPath -Raw | ConvertFrom-Json
-          $signedFiles = @(Get-ChildItem -LiteralPath $signedDir -Recurse -Filter '*-setup.exe' -File)
-          if ($signedFiles.Count -ne 1) {
-            Write-Error "Expected exactly 1 signed installer in $signedDir, found $($signedFiles.Count)"
-            exit 1
-          }
-          $destPath = Join-Path $outDir $receipt.installer
-          Copy-Item -LiteralPath $signedFiles[0].FullName -Destination $destPath -Force
-          $authSig = Get-AuthenticodeSignature -LiteralPath $destPath
-          if ([string]$authSig.Status -ne 'Valid') {
-            Write-Error "SignPath Authenticode verification failed: $($authSig.Status)"
-            exit 1
-          }
-          # Remove any pre-SignPath .sig so the final Tauri updater signature is computed strictly over the signed .exe.
-          $staleSig = "$destPath.sig"
-          if (Test-Path -LiteralPath $staleSig) { Remove-Item -LiteralPath $staleSig -Force }
-          $fileInfo = Get-Item -LiteralPath $destPath
-          $receipt.authenticodeMode = 'signpath'
-          $receipt.authenticodeStatus = [string]$authSig.Status
-          $receipt.authenticodeSubject = if ($authSig.SignerCertificate) { $authSig.SignerCertificate.Subject } else { $null }
-          $receipt.authenticodeThumbprint = if ($authSig.SignerCertificate) { $authSig.SignerCertificate.Thumbprint } else { $null }
-          $receipt.authenticodeTimestamped = [bool]($null -ne $authSig.TimeStamperCertificate)
-          $receipt.bytes = $fileInfo.Length
-          $receipt.sha256 = (Get-FileHash -LiteralPath $destPath).Hash.ToLowerInvariant()
-          $receipt.sizeGate = $fileInfo.Length -le 15MB
-          $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
-          if (-not $receipt.sizeGate) {
-            Write-Error "Signed installer exceeded 15 MB size gate: $($fileInfo.Length) bytes"
-            exit 1
-          }
-
       - name: Sign final installer for Tauri Updater and write latest-tauri.json
         if: ${{ steps.meta.outputs.manual_preview != 'true' }}
         shell: pwsh
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          SIGNING_PROVIDER: ${{ steps.meta.outputs.signing_provider }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
@@ -238,14 +189,13 @@ jobs:
           $receipt = Get-Content (Join-Path $outDir 'nsis-receipt.json') -Raw | ConvertFrom-Json
           $installerPath = Join-Path $outDir $receipt.installer
           $sigPath = "$installerPath.sig"
-          # After SignPath modifies the .exe bytes, re-sign the finalized binary with the locked local Tauri CLI
-          # (never invoke `npx --yes` in a step carrying `TAURI_SIGNING_PRIVATE_KEY`).
+          # Sign with the locked local Tauri CLI (never invoke `npx --yes` with `TAURI_SIGNING_PRIVATE_KEY`).
           $tauriBin = Join-Path (Get-Location).Path 'node_modules\.bin\tauri.cmd'
           if (-not (Test-Path -LiteralPath $tauriBin)) {
             Write-Error "Locked local Tauri CLI missing: $tauriBin (run npm ci first)"
             exit 1
           }
-          if ($env:SIGNING_PROVIDER -eq 'signpath' -or -not (Test-Path -LiteralPath $sigPath)) {
+          if (-not (Test-Path -LiteralPath $sigPath)) {
             & $tauriBin signer sign --app-version $receipt.version $installerPath
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -253,7 +203,7 @@ jobs:
             Write-Error "Missing or empty updater signature: $sigPath"
             exit 1
           }
-          $repoCfg = Get-Content src/m1/release-repo.json -Raw | ConvertFrom-Json
+          $repoCfg = Get-Content catalog/release-repo.json -Raw | ConvertFrom-Json
           $manifest = [ordered]@{
             version = $receipt.version
             notes = "Helm $($receipt.version) Windows x64"
@@ -298,9 +248,9 @@ jobs:
             }
           } else {
             $authNote = if ($receipt.authenticodeStatus -eq 'Valid') {
-              'Windows Authenticode signed and timestamped (Free code signing provided by SignPath.io, certificate by SignPath Foundation).'
+              'Windows Authenticode signed and timestamped.'
             } else {
-              'Unsigned build (SmartScreen may warn). Official signed releases use free code signing provided by SignPath.io, certificate by SignPath Foundation; see docs/CODE-SIGNING-POLICY.md.'
+              'Unsigned Windows x64 build (Microsoft Defender SmartScreen may warn). Verify SHA-256 in nsis-receipt.json before installing; see docs/CODE-SIGNING-POLICY.md.'
             }
             $notes = if ($env:MANUAL_PREVIEW -eq 'true') {
               "Helm Windows x64 preview build (Tauri NSIS). $authNote Verify SHA-256 in nsis-receipt.json before installing."

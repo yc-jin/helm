@@ -103,6 +103,7 @@ struct IndexedText {
     clipped: bool,
     preview: Option<String>,
     preview_units: usize,
+    preview_tight: bool,
 }
 
 impl IndexedText {
@@ -110,11 +111,11 @@ impl IndexedText {
         pointer: Pointer,
         length: usize,
         clipped: bool,
-        preview: Option<(String, usize)>,
+        preview: Option<(String, usize, bool)>,
     ) -> Self {
-        let (preview, preview_units) = match preview {
-            Some((s, u)) => (Some(s), u),
-            None => (None, 0),
+        let (preview, preview_units, preview_tight) = match preview {
+            Some((s, u, t)) => (Some(s), u, t),
+            None => (None, 0, false),
         };
         Self {
             first: Some(Piece { pointer, length }),
@@ -123,6 +124,7 @@ impl IndexedText {
             clipped,
             preview,
             preview_units,
+            preview_tight,
         }
     }
 
@@ -210,6 +212,7 @@ enum Body {
         from: &'static str,
         mime: String,
         bytes: usize,
+        resolved_path: Option<std::path::PathBuf>,
     },
 }
 
@@ -233,6 +236,11 @@ struct Builder {
     truncated: bool,
     capture_preview: bool,
     preview_budget: usize,
+    // Parallel in-flight search buffer seeded during single-pass preview() (bounded by FIND_CACHE_MAX_BYTES).
+    find_texts: Vec<Option<String>>,
+    find_tool_diffs: Vec<Option<String>>,
+    find_bytes: usize,
+    find_overflow: bool,
 }
 
 impl Builder {
@@ -240,6 +248,28 @@ impl Builder {
         Self {
             capture_preview,
             ..Self::default()
+        }
+    }
+
+    fn record_find_append(&mut self, index: usize, text: &str, sep: bool) {
+        if !self.capture_preview || self.find_overflow || text.is_empty() {
+            return;
+        }
+        if index >= self.find_texts.len() {
+            return;
+        }
+        let slot = self.find_texts[index].get_or_insert_with(String::new);
+        let before = slot.len();
+        if sep && !slot.is_empty() && slot.len() < FIND_CACHE_MAX_ITEM_BYTES {
+            slot.push_str("\n\n");
+        }
+        append_capped_raw(slot, text, FIND_CACHE_MAX_ITEM_BYTES);
+        let added = slot.len().saturating_sub(before);
+        self.find_bytes = self.find_bytes.saturating_add(added);
+        if self.find_bytes > FIND_CACHE_MAX_BYTES {
+            self.find_overflow = true;
+            self.find_texts.clear();
+            self.find_tool_diffs.clear();
         }
     }
 
@@ -267,6 +297,10 @@ impl Builder {
             marks,
             body,
         });
+        if self.capture_preview && !self.find_overflow {
+            self.find_texts.push(None);
+            self.find_tool_diffs.push(None);
+        }
         Some(index)
     }
 
@@ -351,32 +385,36 @@ impl Builder {
                             }
                         }
                     }
+                    let prev_index = self.items.len() - 1;
+                    let clipped_val = if clipped {
+                        prefix(&text.value, MAX_ITEM)
+                    } else {
+                        &text.value
+                    };
+                    self.record_find_append(prev_index, clipped_val, true);
                     return;
                 }
             }
         }
         let captured = if self.capture_preview {
-            let inline_cap = if self.preview_budget > MAX_PAYLOAD {
+            let tight_mode = self.preview_budget > MAX_PAYLOAD;
+            let inline_cap = if tight_mode {
                 TIGHT
             } else if matches!(text.kind, "user" | "assistant") {
                 SPOKEN
             } else {
                 INLINE
             };
-            let keep_cap = if self.preview_budget > MAX_PAYLOAD {
-                TIGHT
-            } else {
-                PREVIEW
-            };
+            let keep_cap = if tight_mode { TIGHT } else { PREVIEW };
             let wanted = if length <= inline_cap { length } else { keep_cap };
             let slice = prefix(&text.value, wanted);
             let slice_units = units(slice);
             self.preview_budget += slice_units + 96;
-            Some((slice.to_owned(), slice_units))
+            Some((slice.to_owned(), slice_units, tight_mode))
         } else {
             None
         };
-        self.push(
+        let pushed_idx = self.push(
             text.kind,
             row,
             text.marks,
@@ -384,6 +422,14 @@ impl Builder {
                 pointer, length, clipped, captured,
             )),
         );
+        if let Some(idx) = pushed_idx {
+            let clipped_val = if clipped {
+                prefix(&text.value, MAX_ITEM)
+            } else {
+                &text.value
+            };
+            self.record_find_append(idx, clipped_val, false);
+        }
     }
 
     fn tool(
@@ -481,9 +527,6 @@ impl Builder {
                 }
                 Event::Image {
                     from, mime, bytes, ..
-                }
-                | Event::ImageFile {
-                    from, mime, bytes, ..
                 } => {
                     self.push(
                         "image",
@@ -494,6 +537,26 @@ impl Builder {
                             from,
                             mime,
                             bytes,
+                            resolved_path: None,
+                        },
+                    );
+                }
+                Event::ImageFile {
+                    from,
+                    mime,
+                    path,
+                    bytes,
+                } => {
+                    self.push(
+                        "image",
+                        row,
+                        Map::new(),
+                        Body::Image {
+                            pointer,
+                            from,
+                            mime,
+                            bytes,
+                            resolved_path: Some(path),
                         },
                     );
                 }
@@ -506,10 +569,18 @@ impl Builder {
                     {
                         continue;
                     }
-                    let change = call
-                        .change
-                        .map(|change| (pointer, change.files, units(&change.diff)));
-                    self.tool(
+                    let mut find_diff: Option<String> = None;
+                    let change = call.change.map(|change| {
+                        let (files, diff_units, diff_text) = change.into_summary_and_find();
+                        if self.capture_preview && !self.find_overflow {
+                            find_diff = diff_text;
+                        }
+                        (pointer, files, diff_units)
+                    });
+                    if self.capture_preview {
+                        self.preview_budget += units(&call.summary) + 96;
+                    }
+                    let pushed_idx = self.tool(
                         call.id,
                         Tool {
                             name: call.name,
@@ -521,6 +592,18 @@ impl Builder {
                         },
                         row,
                     );
+                    if let (Some(idx), Some(diff_text)) = (pushed_idx, find_diff) {
+                        if self.capture_preview && !self.find_overflow && idx < self.find_tool_diffs.len() {
+                            self.find_bytes = self.find_bytes.saturating_add(diff_text.len());
+                            if self.find_bytes > FIND_CACHE_MAX_BYTES {
+                                self.find_overflow = true;
+                                self.find_texts.clear();
+                                self.find_tool_diffs.clear();
+                            } else {
+                                self.find_tool_diffs[idx] = Some(diff_text);
+                            }
+                        }
+                    }
                 }
                 Event::Output {
                     id,
@@ -552,16 +635,14 @@ impl Builder {
                         let clipped = size > MAX_ITEM
                             || tool.output.as_ref().is_some_and(|output| output.clipped);
                         let captured = if self.capture_preview {
-                            let keep_cap = if self.preview_budget > MAX_PAYLOAD {
-                                TIGHT
-                            } else {
-                                PREVIEW
-                            };
+                            let tight_mode = self.preview_budget > MAX_PAYLOAD;
+                            let keep_cap = if tight_mode { TIGHT } else { PREVIEW };
                             let raw = text.as_deref().unwrap_or_default();
                             let slice = prefix(raw, keep_cap.min(size.min(MAX_ITEM)));
-                            let slice_units = units(slice);
-                            self.preview_budget += slice_units + 96;
-                            Some((slice.to_owned(), slice_units))
+                            let trimmed_12 = slice.split('\n').take(12).collect::<Vec<_>>().join("\n");
+                            let slice_units = units(&trimmed_12);
+                            self.preview_budget += slice_units;
+                            Some((trimmed_12, slice_units, tight_mode))
                         } else {
                             None
                         };
@@ -572,6 +653,27 @@ impl Builder {
                             captured,
                         ));
                         tool.failed = failed;
+                        if let Some(target_idx) = index {
+                            if self.capture_preview && !self.find_overflow && target_idx < self.find_texts.len() {
+                                if let Some(raw_out) = text.as_deref() {
+                                    let clamped = if size > MAX_ITEM {
+                                        prefix(raw_out, MAX_ITEM)
+                                    } else {
+                                        raw_out
+                                    };
+                                    let mut buf = String::new();
+                                    append_capped_raw(&mut buf, clamped, FIND_CACHE_MAX_ITEM_BYTES);
+                                    self.find_bytes = self.find_bytes.saturating_add(buf.len());
+                                    if self.find_bytes > FIND_CACHE_MAX_BYTES {
+                                        self.find_overflow = true;
+                                        self.find_texts.clear();
+                                        self.find_tool_diffs.clear();
+                                    } else {
+                                        self.find_texts[target_idx] = Some(buf);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -584,6 +686,7 @@ struct Session {
     items: Vec<Item>,
     truncated: bool,
     turns: usize,
+    prewarm_find: Option<(Vec<CachedFindItem>, usize)>,
 }
 
 impl Session {
@@ -690,6 +793,8 @@ impl Session {
         }
         let mut items = Vec::new();
         let (mut truncated, mut turns) = (false, 0);
+        let single_source = sources.sources.len() == 1;
+        let mut prewarm_find: Option<(Vec<CachedFindItem>, usize)> = None;
         for (index, source) in sources.sources.iter_mut().enumerate() {
             control.check()?;
             if source
@@ -749,6 +854,34 @@ impl Session {
                     sources.format,
                     Format::Gemini | Format::Pi | Format::Qwen | Format::Kimi | Format::Antigravity
                 ) {
+                    if sources.format == Format::Antigravity && parse_prefilter.is_none() {
+                        let mut builder = Builder::with_preview(capture_preview);
+                        if let Some(plan) = crate::transcript_plan::stream_antigravity(
+                            &source.path,
+                            &mut reader,
+                            control,
+                            |offset, row_events| {
+                                builder.row(
+                                    row_events,
+                                    index,
+                                    LineSpan {
+                                        offset: offset as u64,
+                                        length: 0,
+                                    },
+                                );
+                                builder.full()
+                            },
+                        )? {
+                            if builder.full() {
+                                builder.truncated = true;
+                            }
+                            matched = true;
+                            source.plan = Some(plan);
+                            return Ok(builder);
+                        }
+                        // Out-of-order or duplicate step_index: rewind and run two-pass BTreeMap fallback.
+                        reader.rewind()?;
+                    }
                     let plan = crate::transcript_plan::build(
                         sources.format,
                         &mut reader,
@@ -757,6 +890,7 @@ impl Session {
                     )?;
                     let mut builder = Builder::with_preview(capture_preview);
                     let mut cached: Option<(LineSpan, Value)> = None;
+                    let mut call_cache = std::collections::VecDeque::new();
                     for offset in 0..plan.rows.len() {
                         control.check()?;
                         if builder.full() {
@@ -770,6 +904,7 @@ impl Session {
                                 |row| source.row(row),
                                 &mut reader,
                                 &mut cached,
+                                &mut call_cache,
                                 control,
                             )?,
                             index,
@@ -831,6 +966,67 @@ impl Session {
                     .filter(|item| item.kind == "user" && item.side.is_none())
                     .count();
                 truncated = builder.truncated;
+                if single_source && capture_preview && !builder.find_overflow && builder.find_texts.len() == builder.items.len() {
+                    let mut built = Vec::with_capacity(builder.items.len());
+                    let mut approx_bytes = 0usize;
+                    let mut turn_no = 0usize;
+                    let mut saw_body = false;
+                    let mut in_question = false;
+                    let mut find_texts = builder.find_texts;
+                    let mut find_diffs = builder.find_tool_diffs;
+                    for (idx, item) in builder.items.iter().enumerate() {
+                        if is_turn_question(item) {
+                            if saw_body || !in_question {
+                                turn_no += 1;
+                                saw_body = false;
+                                in_question = true;
+                            }
+                        } else {
+                            saw_body = true;
+                            in_question = false;
+                        }
+                        let text = match &item.body {
+                            Body::Text(_) => find_texts[idx].take().unwrap_or_default(),
+                            Body::Tool(tool) => {
+                                let mut out = String::new();
+                                append_capped_field(&mut out, &tool.summary, FIND_CACHE_MAX_ITEM_BYTES);
+                                if let Some(raw_out) = find_texts[idx].take() {
+                                    if !raw_out.is_empty() && out.len() < FIND_CACHE_MAX_ITEM_BYTES {
+                                        if !out.is_empty() {
+                                            out.push('\u{001f}');
+                                        }
+                                        append_capped_raw(&mut out, &raw_out, FIND_CACHE_MAX_ITEM_BYTES);
+                                    }
+                                }
+                                if out.len() < FIND_CACHE_MAX_ITEM_BYTES {
+                                    if let Some(diff_text) = find_diffs[idx].take() {
+                                        append_capped_field(&mut out, &diff_text, FIND_CACHE_MAX_ITEM_BYTES);
+                                    }
+                                }
+                                append_capped_field(&mut out, &tool.name, FIND_CACHE_MAX_ITEM_BYTES);
+                                out
+                            }
+                            Body::Image { .. } => String::new(),
+                        };
+                        if !text.is_empty() {
+                            approx_bytes = approx_bytes.saturating_add(text.len() + 32);
+                            if approx_bytes > FIND_CACHE_MAX_BYTES {
+                                built.clear();
+                                approx_bytes = usize::MAX;
+                                break;
+                            }
+                            built.push(CachedFindItem {
+                                index: idx,
+                                turn: turn_no,
+                                kind: item.kind,
+                                text,
+                            });
+                        }
+                    }
+                    if approx_bytes <= FIND_CACHE_MAX_BYTES {
+                        prewarm_find = Some((built, approx_bytes));
+                    }
+                }
                 items = builder.items;
             } else if !builder.items.is_empty() {
                 let insert = builder
@@ -859,6 +1055,7 @@ impl Session {
             items,
             turns,
             truncated,
+            prewarm_find,
         }))
     }
 
@@ -870,6 +1067,226 @@ impl Session {
                 _ => (count, failed),
             })
     }
+
+    /// Drop transient preview text slices before retaining the lightweight pointer index in LRU cache.
+    fn strip_previews(&mut self) {
+        self.prewarm_find = None;
+        for item in &mut self.items {
+            match &mut item.body {
+                Body::Text(text) => {
+                    text.preview = None;
+                    text.preview_units = 0;
+                }
+                Body::Tool(tool) => {
+                    if let Some(out) = &mut tool.output {
+                        out.preview = None;
+                        out.preview_units = 0;
+                    }
+                }
+                Body::Image { .. } => {}
+            }
+        }
+    }
+}
+
+const SESSION_CACHE_MAX: usize = 3;
+
+struct CachedSessionIndex {
+    agent: String,
+    id: String,
+    stamp: String,
+    roots: Vec<String>,
+    session: std::sync::Arc<Session>,
+}
+
+fn session_cache() -> &'static std::sync::Mutex<std::collections::VecDeque<CachedSessionIndex>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<CachedSessionIndex>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+}
+
+fn lookup_cached_session(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    stamp: &str,
+) -> Option<std::sync::Arc<Session>> {
+    let candidate = {
+        let mut guard = session_cache().lock().ok()?;
+        let pos = guard.iter().position(|e| {
+            e.agent == agent && e.id == id && e.stamp == stamp && e.roots.as_slice() == roots
+        })?;
+        let entry = guard.remove(pos)?;
+        let session = std::sync::Arc::clone(&entry.session);
+        guard.push_back(entry);
+        session
+    };
+    // Perform filesystem metadata verification OUTSIDE the cache mutex so 4 fast_gate workers run truly in parallel.
+    if candidate.sources.verify().is_ok() {
+        return Some(candidate);
+    }
+    if let Ok(mut guard) = session_cache().lock() {
+        guard.retain(|e| {
+            !(e.agent == agent && e.id == id && e.stamp == stamp && e.roots.as_slice() == roots)
+        });
+    }
+    None
+}
+
+const PREVIEW_CACHE_MAX: usize = 3;
+const PREVIEW_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+struct CachedPreviewEntry {
+    agent: String,
+    id: String,
+    stamp: String,
+    roots: Vec<String>,
+    session: std::sync::Arc<Session>,
+    bytes: std::sync::Arc<Vec<u8>>,
+    approx_bytes: usize,
+}
+
+fn preview_cache() -> &'static std::sync::Mutex<std::collections::VecDeque<CachedPreviewEntry>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::VecDeque<CachedPreviewEntry>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+}
+
+fn lookup_cached_preview_bytes(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    current_stamp: &str,
+) -> Option<std::sync::Arc<Vec<u8>>> {
+    let (session, bytes) = {
+        let mut guard = preview_cache().lock().ok()?;
+        let pos = guard.iter().position(|e| {
+            e.agent == agent
+                && e.id == id
+                && e.stamp == current_stamp
+                && e.roots.as_slice() == roots
+        })?;
+        let entry = guard.remove(pos)?;
+        let session = std::sync::Arc::clone(&entry.session);
+        let bytes = std::sync::Arc::clone(&entry.bytes);
+        guard.push_back(entry);
+        (session, bytes)
+    };
+    if session.sources.verify().is_ok() {
+        return Some(bytes);
+    }
+    if let Ok(mut guard) = preview_cache().lock() {
+        guard.retain(|e| {
+            !(e.agent == agent
+                && e.id == id
+                && e.stamp == current_stamp
+                && e.roots.as_slice() == roots)
+        });
+    }
+    None
+}
+
+fn store_cached_preview_bytes(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    session: std::sync::Arc<Session>,
+    bytes: std::sync::Arc<Vec<u8>>,
+) {
+    let approx_bytes = bytes.len();
+    if approx_bytes <= PREVIEW_CACHE_MAX_BYTES {
+        let stamp = session.sources.stamp();
+        if let Ok(mut guard) = preview_cache().lock() {
+            guard.retain(|e| !(e.agent == agent && e.id == id && e.roots.as_slice() == roots));
+            while guard.len() >= PREVIEW_CACHE_MAX
+                || guard.iter().map(|e| e.approx_bytes).sum::<usize>() + approx_bytes
+                    > PREVIEW_CACHE_MAX_BYTES
+            {
+                if guard.pop_front().is_none() {
+                    break;
+                }
+            }
+            guard.push_back(CachedPreviewEntry {
+                agent: agent.to_owned(),
+                id: id.to_owned(),
+                stamp,
+                roots: roots.to_vec(),
+                session,
+                bytes,
+                approx_bytes,
+            });
+        }
+    }
+}
+
+fn seed_find_cache(agent: &str, id: &str, stamp: &str, built: Vec<CachedFindItem>, approx_bytes: usize) {
+    if approx_bytes > FIND_CACHE_MAX_BYTES {
+        return;
+    }
+    let cache_key = format!("{agent}\0{id}\0{stamp}");
+    let shared = std::sync::Arc::new(built);
+    if let Ok(mut guard) = find_cache().lock() {
+        guard.retain(|e| e.cache_key != cache_key);
+        while guard.len() >= FIND_CACHE_MAX_SESSIONS
+            || guard.iter().map(|e| e.approx_bytes).sum::<usize>() + approx_bytes
+                > FIND_CACHE_MAX_BYTES
+        {
+            if guard.pop_front().is_none() {
+                break;
+            }
+        }
+        guard.push_back(CachedFindSession {
+            cache_key,
+            items: shared,
+            approx_bytes,
+        });
+    }
+}
+
+fn store_cached_session(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    mut session: Session,
+) -> std::sync::Arc<Session> {
+    let stamp = session.sources.stamp();
+    session.strip_previews();
+    let shared = std::sync::Arc::new(session);
+    if let Ok(mut guard) = session_cache().lock() {
+        guard.retain(|e| !(e.agent == agent && e.id == id && e.roots.as_slice() == roots));
+        while guard.len() >= SESSION_CACHE_MAX {
+            if guard.pop_front().is_none() {
+                break;
+            }
+        }
+        guard.push_back(CachedSessionIndex {
+            agent: agent.to_owned(),
+            id: id.to_owned(),
+            stamp,
+            roots: roots.to_vec(),
+            session: std::sync::Arc::clone(&shared),
+        });
+    }
+    shared
+}
+
+fn read_session_cached(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    expected_stamp: &str,
+    control: &TranscriptControl<'_>,
+) -> Result<std::sync::Arc<Session>, ReaderError> {
+    if units(expected_stamp) > 200 {
+        return Err(ReaderError::InvalidPart);
+    }
+    if let Some(hit) = lookup_cached_session(agent, id, roots, expected_stamp) {
+        control.check()?;
+        return Ok(hit);
+    }
+    let session = Session::read(agent, id, roots, Some(expected_stamp), control)?;
+    Ok(store_cached_session(agent, id, roots, session))
 }
 
 struct Replay<'a, 'b> {
@@ -878,6 +1295,7 @@ struct Replay<'a, 'b> {
     reader: Option<(usize, JsonlReader)>,
     row: Option<(usize, LineSpan, RowEvents)>,
     raw: Option<(LineSpan, Value)>,
+    call_cache: std::collections::VecDeque<(LineSpan, Value)>,
 }
 
 impl<'a, 'b> Replay<'a, 'b> {
@@ -888,6 +1306,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             reader: None,
             row: None,
             raw: None,
+            call_cache: std::collections::VecDeque::new(),
         }
     }
 
@@ -929,6 +1348,7 @@ impl<'a, 'b> Replay<'a, 'b> {
                         |row| source.row(row),
                         reader,
                         &mut self.raw,
+                        &mut self.call_cache,
                         self.control,
                     )?
                 } else {
@@ -956,7 +1376,11 @@ impl<'a, 'b> Replay<'a, 'b> {
 
     fn change(&mut self, pointer: Pointer) -> Result<&TranscriptChange, ReaderError> {
         match self.event(pointer)? {
-            Event::Call(call) => call.change.as_ref().ok_or(ReaderError::Changed),
+            Event::Call(call) => call
+                .change
+                .as_ref()
+                .and_then(|c| c.as_full())
+                .ok_or(ReaderError::Changed),
             _ => Err(ReaderError::Changed),
         }
     }
@@ -1072,7 +1496,7 @@ fn preview_item(
                 keep
             };
             let text = match &body.preview {
-                Some(cached) if body.preview_units >= wanted => {
+                Some(cached) if body.preview_units >= wanted || (body.preview_tight && tight) => {
                     utf16_slice(cached, 0, wanted).to_owned()
                 }
                 _ => body.range(replay, 0, wanted)?,
@@ -1085,21 +1509,27 @@ fn preview_item(
             length
         }
         Body::Tool(tool) => {
-            let output = tool
-                .output
-                .as_ref()
-                .map(|output| {
+            let (output, already_trimmed) = match tool.output.as_ref() {
+                Some(output) => {
                     let wanted = keep.min(output.length);
                     match &output.preview {
-                        Some(cached) if output.preview_units >= wanted => {
-                            Ok(utf16_slice(cached, 0, wanted).to_owned())
+                        Some(cached)
+                            if output.preview_units >= wanted
+                                || (output.preview_tight && tight)
+                                || cached.bytes().filter(|&b| b == b'\n').count() >= 11 =>
+                        {
+                            (Some(utf16_slice(cached, 0, wanted).to_owned()), true)
                         }
-                        _ => output.range(replay, 0, keep),
+                        _ => (Some(output.range(replay, 0, keep)?), false),
                     }
-                })
-                .transpose()?;
-            let output =
-                output.map(|text| text.split('\n').take(12).collect::<Vec<_>>().join("\n"));
+                }
+                None => (None, true),
+            };
+            let output = if already_trimmed {
+                output
+            } else {
+                output.map(|text| text.split('\n').take(12).collect::<Vec<_>>().join("\n"))
+            };
             let output_size = output.as_deref().map_or(0, units);
             let mut value = json!({"name": tool.name, "summary": tool.summary, "output": output, "error": tool.failed});
             if let Some(out) = tool.output.as_ref().filter(|out| out.length > output_size) {
@@ -1123,6 +1553,92 @@ fn preview_item(
     Ok((Value::Object(light), size + 96))
 }
 
+fn guard_panic<T>(f: impl FnOnce() -> Result<T, ReaderError>) -> Result<T, ReaderError> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(res) => res,
+        Err(_) => {
+            eprintln!("[helm] transcript reader panic isolated");
+            Err(ReaderError::Unreadable)
+        }
+    }
+}
+
+/// Build or retrieve a pre-serialized JSON UTF-8 `TranscriptV2` (or continuation delta) buffer.
+/// Warm hits on unchanged sessions return an `Arc<Vec<u8>>` directly with zero JSON DOM clone or re-serialization.
+pub fn preview_bytes(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    proof: Option<&Value>,
+    control: &TranscriptControl<'_>,
+) -> Result<std::sync::Arc<Vec<u8>>, ReaderError> {
+    guard_panic(|| {
+        if let Some(proof) = proof {
+            transcript_continuation::validate(proof)?;
+        }
+        if let Ok(current_stamp) = stamp(agent, id, roots, control) {
+            if let Some(cached_bytes) = lookup_cached_preview_bytes(agent, id, roots, &current_stamp)
+            {
+                if let Some(proof) = proof {
+                    let view: Value =
+                        serde_json::from_slice(&cached_bytes).map_err(|_| ReaderError::Unreadable)?;
+                    let delta = transcript_continuation::make(view, id, proof)?;
+                    let bytes = serde_json::to_vec(&delta).map_err(|_| ReaderError::Unreadable)?;
+                    return Ok(std::sync::Arc::new(bytes));
+                }
+                return Ok(cached_bytes);
+            }
+        }
+        let run = || {
+            let mut session = Session::read_for_preview(agent, id, roots, control)?;
+            let mut replay = Replay::new(&session.sources, control);
+            let mut items = Vec::with_capacity(session.items.len());
+            let mut size = 0;
+            for item in &session.items {
+                let (shown, increase) = preview_item(item, &mut replay, size > MAX_PAYLOAD)?;
+                size += increase;
+                items.push(shown);
+            }
+            replay.finish()?;
+            let (tools, failed) = session.count_tools();
+            let stamp_str = session.sources.stamp();
+            if let Some((built, approx_bytes)) = session.prewarm_find.take() {
+                seed_find_cache(agent, id, &stamp_str, built, approx_bytes);
+            }
+            let mut view = json!({
+                "schemaVersion": "TranscriptV2", "agent": agent, "stamp": stamp_str,
+                "items": null, "truncated": session.truncated, "turns": session.turns, "tools": tools, "failed": failed
+            });
+            view["items"] = Value::Array(items);
+            let shared_session = store_cached_session(agent, id, roots, session);
+            let serialized = std::sync::Arc::new(
+                serde_json::to_vec(&view).map_err(|_| ReaderError::Unreadable)?,
+            );
+            store_cached_preview_bytes(
+                agent,
+                id,
+                roots,
+                shared_session,
+                std::sync::Arc::clone(&serialized),
+            );
+            if let Some(proof) = proof {
+                let delta = transcript_continuation::make(view, id, proof)?;
+                let delta_bytes = serde_json::to_vec(&delta).map_err(|_| ReaderError::Unreadable)?;
+                Ok(std::sync::Arc::new(delta_bytes))
+            } else {
+                Ok(serialized)
+            }
+        };
+        match run() {
+            Err(ReaderError::Changed) => {
+                control.check()?;
+                run()
+            }
+            result => result,
+        }
+    })
+}
+
 /// Build a bounded preview for a supported record selected from its saved source roots.
 pub fn preview(
     agent: &str,
@@ -1131,40 +1647,8 @@ pub fn preview(
     proof: Option<&Value>,
     control: &TranscriptControl<'_>,
 ) -> Result<Value, ReaderError> {
-    if let Some(proof) = proof {
-        transcript_continuation::validate(proof)?;
-    }
-    let run = || {
-        let session = Session::read_for_preview(agent, id, roots, control)?;
-        let mut replay = Replay::new(&session.sources, control);
-        let mut items = Vec::with_capacity(session.items.len());
-        let mut size = 0;
-        for item in &session.items {
-            let (shown, increase) = preview_item(item, &mut replay, size > MAX_PAYLOAD)?;
-            size += increase;
-            items.push(shown);
-        }
-        replay.finish()?;
-        let (tools, failed) = session.count_tools();
-        let mut view = json!({
-            "schemaVersion": "TranscriptV2", "agent": agent, "stamp": session.sources.stamp(),
-            "items": null, "truncated": session.truncated, "turns": session.turns, "tools": tools, "failed": failed
-        });
-        view["items"] = Value::Array(items);
-        if let Some(proof) = proof {
-            let delta = transcript_continuation::make(view, id, proof)?;
-            serde_json::to_value(delta).map_err(|_| ReaderError::Unreadable)
-        } else {
-            Ok(view)
-        }
-    };
-    match run() {
-        Err(ReaderError::Changed) => {
-            control.check()?;
-            run()
-        }
-        result => result,
-    }
+    let bytes = preview_bytes(agent, id, roots, proof, control)?;
+    serde_json::from_slice(&bytes).map_err(|_| ReaderError::Unreadable)
 }
 
 /// Return the record stamp; a fallback name lookup may inspect bounded headers.
@@ -1196,7 +1680,17 @@ pub fn part(
     request: &PartRequest,
     control: &TranscriptControl<'_>,
 ) -> Result<Value, ReaderError> {
-    let session = Session::read(agent, id, roots, Some(&request.stamp), control)?;
+    guard_panic(|| part_inner(agent, id, roots, request, control))
+}
+
+fn part_inner(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    request: &PartRequest,
+    control: &TranscriptControl<'_>,
+) -> Result<Value, ReaderError> {
+    let session = read_session_cached(agent, id, roots, &request.stamp, control)?;
     let item = session
         .items
         .get(request.index)
@@ -1232,6 +1726,20 @@ pub fn part(
                 *length,
                 false,
             )
+        }
+        (
+            PartField::Image,
+            Body::Image {
+                resolved_path: Some(path),
+                mime,
+                ..
+            },
+        ) => {
+            // Fast path: resolved & containment-verified image file path is already cached on Body::Image;
+            // skips reopening/seeking/parsing transcript JSONL and sibling canonicalize storms completely.
+            let data = crate::transcript_events::read_image_file_base64(path)?;
+            session.sources.verify()?;
+            return Ok(json!({"image": format!("data:{mime};base64,{data}")}));
         }
         (PartField::Image, Body::Image { pointer, .. }) => match replay.event(*pointer)? {
             Event::Image { mime, data, .. } => {
@@ -1277,9 +1785,17 @@ fn find_cache() -> &'static std::sync::Mutex<std::collections::VecDeque<CachedFi
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
 }
 
-/// Releases cached in-session search text buffers when parking to tray or freeing memory.
+/// Releases cached in-session search text buffers & lightweight session/preview caches when parking to tray or freeing memory.
 pub fn clear_find_cache() {
     if let Ok(mut guard) = find_cache().lock() {
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+    if let Ok(mut guard) = session_cache().lock() {
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+    if let Ok(mut guard) = preview_cache().lock() {
         guard.clear();
         guard.shrink_to_fit();
     }
@@ -1381,7 +1897,7 @@ fn load_or_cache_find_session(
         }
     }
 
-    let session = Session::read(agent, id, roots, Some(stamp), control)?;
+    let session = read_session_cached(agent, id, roots, stamp, control)?;
     let mut replay = Replay::new(&session.sources, control);
     let mut built: Vec<CachedFindItem> = Vec::new();
     let mut approx_bytes = 0usize;
@@ -1504,7 +2020,22 @@ pub fn facts(
     roots: &[String],
     control: &TranscriptControl<'_>,
 ) -> Result<Value, ReaderError> {
-    let session = Session::read(agent, id, roots, None, control)?;
+    guard_panic(|| facts_inner(agent, id, roots, control))
+}
+
+fn facts_inner(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    control: &TranscriptControl<'_>,
+) -> Result<Value, ReaderError> {
+    let session = match stamp(agent, id, roots, control) {
+        Ok(current_stamp) => match lookup_cached_session(agent, id, roots, &current_stamp) {
+            Some(hit) => hit,
+            None => store_cached_session(agent, id, roots, Session::read(agent, id, roots, None, control)?),
+        },
+        Err(_) => std::sync::Arc::new(Session::read(agent, id, roots, None, control)?),
+    };
     let mut files: IndexMap<&str, FileFact<'_>> = IndexMap::new();
     let mut sides = HashSet::new();
     let (mut turns, mut commands, mut compactions, mut images) = (0, 0, 0, 0);
@@ -1593,7 +2124,17 @@ pub fn markdown(
     request: &MarkdownRequest,
     control: &TranscriptControl<'_>,
 ) -> Result<String, ReaderError> {
-    let session = Session::read(agent, id, roots, Some(&request.stamp), control)?;
+    guard_panic(|| markdown_inner(agent, id, roots, request, control))
+}
+
+fn markdown_inner(
+    agent: &str,
+    id: &str,
+    roots: &[String],
+    request: &MarkdownRequest,
+    control: &TranscriptControl<'_>,
+) -> Result<String, ReaderError> {
+    let session = read_session_cached(agent, id, roots, &request.stamp, control)?;
     let items = session
         .items
         .get(request.from..=request.to)

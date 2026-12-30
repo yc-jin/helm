@@ -438,6 +438,7 @@ struct Reader {
     start_in_tray: bool,
     probe_reads: [AtomicUsize; 6],
     tasks: TranscriptTasks,
+    transcript_targets: Mutex<std::collections::HashMap<String, usage_engine::transcript_store::TranscriptTarget>>,
     mini_cache: crate::mini_cache::MiniCache,
 }
 
@@ -978,6 +979,9 @@ impl Reader {
                 walk.take();
             }
             clear_ephemeral_caches();
+            if let Ok(mut targets) = self.transcript_targets.lock() {
+                targets.clear();
+            }
             crate::mini_cache::reclaim_process_memory();
         } else if matches!(result, Ok(CollectOutcome::Updated)) {
             crate::mini_cache::reclaim_idle_allocator_pages();
@@ -1037,6 +1041,10 @@ impl Reader {
         if let Ok(mut walk) = self.last_walk.lock() {
             *walk = None;
         }
+        if let Ok(mut targets) = self.transcript_targets.lock() {
+            targets.clear();
+        }
+        usage_engine::transcript::clear_find_cache();
         self.collection_wake.notify_one();
     }
 
@@ -1279,6 +1287,10 @@ fn import_legacy_usage(
     if let Ok(mut walk) = reader.last_walk.lock() {
         *walk = None;
     }
+    if let Ok(mut targets) = reader.transcript_targets.lock() {
+        targets.clear();
+    }
+    usage_engine::transcript::clear_find_cache();
     let _ = fs::remove_file(reader.usage_dir.join("scan-cache-v1.zst"));
     usage_engine::scan_cache_db::ScanCacheDb::remove_db_files(
         &reader.usage_dir.join(usage_engine::scan_cache_db::SCAN_CACHE_DB_FILE),
@@ -1985,19 +1997,48 @@ async fn usage_session_label(app: AppHandle, key: String, patch: Value) -> Resul
     .await
 }
 
-async fn read(app: AppHandle, key: String, request: TranscriptRequest) -> Result<Value, String> {
-    let target = blocking(app.clone(), move |reader| {
+async fn resolve_transcript_target(
+    app: &AppHandle,
+    key: &str,
+) -> Result<usage_engine::transcript_store::TranscriptTarget, String> {
+    if let Some(target) = app
+        .state::<Reader>()
+        .transcript_targets
+        .lock()
+        .ok()
+        .and_then(|map| map.get(key).cloned())
+    {
+        return Ok(target);
+    }
+    let key_for_lookup = key.to_owned();
+    let resolved = blocking(app.clone(), move |reader| {
         reader.with_store(|store| {
             store
-                .transcript_target(&key)
+                .transcript_target(&key_for_lookup)
                 .map_err(|error| error.to_string())
         })
     })
     .await?;
-    target
+    if let Ok(mut map) = app.state::<Reader>().transcript_targets.lock() {
+        if map.len() >= 64 {
+            map.clear();
+        }
+        map.insert(key.to_owned(), resolved.clone());
+    }
+    Ok(resolved)
+}
+
+async fn read(app: AppHandle, key: String, request: TranscriptRequest) -> Result<Value, String> {
+    let target = resolve_transcript_target(&app, &key).await?;
+    let result = target
         .read(&app.state::<Reader>().tasks, request)
-        .await
-        .map_err(|error| error.to_string())
+        .await;
+    if matches!(result, Err(usage_engine::transcript::ReaderError::NotFound)) {
+        if let Ok(mut map) = app.state::<Reader>().transcript_targets.lock() {
+            map.remove(&key);
+        }
+    }
+    result.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2005,9 +2046,19 @@ async fn usage_transcript(
     app: AppHandle,
     key: String,
     proof: Option<Value>,
-) -> Result<Value, String> {
+) -> Result<tauri::ipc::Response, String> {
     app.state::<Reader>().count_probe_read(3);
-    read(app, key, TranscriptRequest::Preview { proof }).await
+    let target = resolve_transcript_target(&app, &key).await?;
+    let result = target
+        .read_preview_bytes(&app.state::<Reader>().tasks, proof)
+        .await;
+    if matches!(result, Err(usage_engine::transcript::ReaderError::NotFound)) {
+        if let Ok(mut map) = app.state::<Reader>().transcript_targets.lock() {
+            map.remove(&key);
+        }
+    }
+    let bytes = result.map_err(|error| error.to_string())?;
+    Ok(tauri::ipc::Response::new((*bytes).clone()))
 }
 
 #[tauri::command]
@@ -2299,6 +2350,9 @@ fn release_store_inner(app: &AppHandle) {
             version.last_selected = None;
         }
         clear_ephemeral_caches();
+        if let Ok(mut targets) = reader.transcript_targets.lock() {
+            targets.clear();
+        }
         usage_engine::transcript::clear_find_cache();
         reader.projects.trim_caches();
         agent_mesh_host::trim_mesh_caches();
@@ -2849,8 +2903,16 @@ fn lock_ledger_directory(directory: &Path) -> Result<File, Box<dyn Error>> {
     Ok(lock)
 }
 
+fn is_extension_command(command: &str) -> bool {
+    command.starts_with("governance_") || command.starts_with("mesh_")
+}
+
 fn is_command_allowed_for_label(label: &str, command: &str) -> bool {
     if label == MAIN {
+        #[cfg(not(feature = "workbench-extensions"))]
+        if is_extension_command(command) {
+            return false;
+        }
         return true;
     }
     #[cfg(windows)]
@@ -3022,6 +3084,7 @@ pub fn run() -> Result<(), String> {
                 custom_protected,
                 price_sync: price_sync::PriceSync::default(),
                 tasks: TranscriptTasks::new(Duration::from_secs(30)),
+                transcript_targets: Mutex::default(),
                 mini_cache: crate::mini_cache::MiniCache::default(),
                 collection_status: Mutex::default(),
                 scan_cache: Mutex::new(None),
@@ -3487,6 +3550,7 @@ mod tests {
             start_in_tray: false,
             probe_reads: Default::default(),
             tasks: TranscriptTasks::new(Duration::from_secs(30)),
+            transcript_targets: Mutex::default(),
             mini_cache: crate::mini_cache::MiniCache::default(),
         }
     }
@@ -3872,6 +3936,66 @@ mod tests {
         assert_eq!(day0["output"], json!(300.0));
         assert_eq!(day0["cacheRead"], json!(600.0));
         assert_eq!(day0["cacheWrite"], Value::Null);
+        Ok(())
+    }
+
+    #[test]
+    fn extension_command_gate_respects_feature_flag() {
+        assert!(is_extension_command("governance_get_contract"));
+        assert!(is_extension_command("mesh_list_threads"));
+        assert!(!is_extension_command("usage_state"));
+        assert!(!is_extension_command("quota_state"));
+        assert!(!is_extension_command("project_list"));
+
+        assert!(is_command_allowed_for_label(MAIN, "usage_state"));
+        assert!(is_command_allowed_for_label(MAIN, "project_list"));
+        #[cfg(feature = "workbench-extensions")]
+        {
+            assert!(is_command_allowed_for_label(MAIN, "governance_get_contract"));
+            assert!(is_command_allowed_for_label(MAIN, "mesh_list_threads"));
+        }
+        #[cfg(not(feature = "workbench-extensions"))]
+        {
+            assert!(!is_command_allowed_for_label(MAIN, "governance_get_contract"));
+            assert!(!is_command_allowed_for_label(MAIN, "mesh_list_threads"));
+        }
+        #[cfg(windows)]
+        {
+            assert!(is_command_allowed_for_label(crate::app_bus::TRAY_CARD_WINDOW, "tray_status"));
+            assert!(!is_command_allowed_for_label(crate::app_bus::TRAY_CARD_WINDOW, "usage_state"));
+            assert!(!is_command_allowed_for_label(crate::app_bus::TRAY_CARD_WINDOW, "governance_get_contract"));
+        }
+    }
+
+    #[test]
+    fn invalidate_collection_scope_clears_transcript_target_cache() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let reader = test_reader(root.path());
+        let mut store = Store::new(reader.directory_name()?, &json!({}))?;
+        let key = "a".repeat(64);
+        let mut scan = Scan::new();
+        scan.insert(
+            "antigravity".into(),
+            AgentResult {
+                detected: true,
+                sessions: vec![json!({
+                    "key": key,
+                    "id": "conv-cache-test",
+                    "at": "2026-12-30T00:00:00Z"
+                })],
+                ..Default::default()
+            },
+        );
+        reader.commit_scan(&mut store, "stamp-cache".into(), Some(&scan))?;
+        let target = store.transcript_target(&key)?;
+        reader.transcript_targets.lock().unwrap().insert(key.clone(), target);
+        assert_eq!(reader.transcript_targets.lock().unwrap().len(), 1);
+
+        reader.invalidate_collection_scope();
+        assert!(
+            reader.transcript_targets.lock().unwrap().is_empty(),
+            "invalidate_collection_scope must evict cached transcript targets to prevent stale excluded roots"
+        );
         Ok(())
     }
 }

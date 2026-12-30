@@ -52,7 +52,7 @@ fn output_info(input: Option<&Value>, output: Option<&Value>, read: Option<&Valu
     };
     let r = number(reasoning);
     let t = number(total);
-    let separate = matches!(r, Some(r) if r > 0) && base.is_some() && matches!((t, base), (Some(t), Some(b)) if t == b + r.unwrap());
+    let separate = matches!((t, base, r), (Some(t), Some(b), Some(r)) if r > 0 && t == b + r);
     let known = r == Some(0) || matches!((t, base), (Some(t), Some(b)) if t == b) || separate;
     Evidence { separate, known, total: t }
 }
@@ -61,7 +61,9 @@ fn preserve_overlap(parsed: &mut Parsed, added: bool, evidence: &Evidence) {
     if !added || evidence.known {
         return;
     }
-    let record = parsed.records.last_mut().unwrap();
+    let Some(record) = parsed.records.last_mut() else {
+        return;
+    };
     record["output"] = Value::Null;
     if record.get("quality").and_then(|v| v.as_str()) == Some("measured") {
         record["quality"] = json!("partial");
@@ -143,12 +145,13 @@ pub fn kilo(objects: &[Value], salt: &str) -> Parsed {
         );
         preserve_overlap(&mut parsed, added, &evidence);
         if added {
-            let record = parsed.records.last_mut().unwrap();
-            record["sharedKey"] = json!(digest(salt, &stringify(&json!(["shared-opencode-schema/2", message, record["timestamp"], record["model"]]))));
-            let message_text = message.clone().unwrap_or_else(|| "null".to_string());
-            let mut ids: Vec<Value> = ["opencode", "mimo"].iter().map(|agent| json!(digest(salt, &format!("{agent}:{message_text}")))).collect();
-            ids.push(record["id"].clone());
-            record["sharedRecordIds"] = Value::Array(ids);
+            if let Some(record) = parsed.records.last_mut() {
+                record["sharedKey"] = json!(digest(salt, &stringify(&json!(["shared-opencode-schema/2", message, record["timestamp"], record["model"]]))));
+                let message_text = message.clone().unwrap_or_else(|| "null".to_string());
+                let mut ids: Vec<Value> = ["opencode", "mimo"].iter().map(|agent| json!(digest(salt, &format!("{agent}:{message_text}")))).collect();
+                ids.push(record["id"].clone());
+                record["sharedRecordIds"] = Value::Array(ids);
+            }
         }
         if let Some(meta) = observe("kilo", session.as_ref().map(|s| json!(s)).as_ref(), None, salt, None) {
             parsed.sessions.push(meta);
@@ -200,15 +203,13 @@ pub fn kimi(objects: &[Value], salt: &str, file: &str) -> Parsed {
             continue;
         }
         let payload = row.get("message").and_then(|m| m.get("payload"));
-        let u = if modern { row.get("usage") } else { payload.and_then(|p| p.get("token_usage")) };
-        if !object(u) {
+        let Some(u) = (if modern { row.get("usage") } else { payload.and_then(|p| p.get("token_usage")) }).filter(|v| v.is_object()) else {
             continue;
-        }
-        let u = u.unwrap();
+        };
         let time = if modern {
             timestamp(row.get("time"))
-        } else if row.get("timestamp").map(|v| v.is_number()).unwrap_or(false) {
-            timestamp(Some(&json!(row["timestamp"].as_f64().unwrap() * 1000.0)))
+        } else if let Some(ts) = row.get("timestamp").and_then(|v| v.as_f64()).filter(|f| f.is_finite()) {
+            timestamp(Some(&json!(ts * 1000.0)))
         } else {
             None
         };

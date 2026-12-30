@@ -1,5 +1,5 @@
 'use strict';
-const data = require('./provider-catalog.json');
+const data = require('../../catalog/provider-catalog.json');
 const { geminiWebQuerySignature } = require('./system-tools');
 const GEMINI_WEB_VARS = encodeURIComponent(JSON.stringify({ g1Request: { entrypoints: ['GEMINI_USAGE_SETTINGS_UPGRADE_BANNER'] }, workspaceRequest: { recommendationsForSurfaceRequests: [] } }));
 const routes = Object.freeze(Object.fromEntries(Object.entries(data.routes).map(([id, route]) => [

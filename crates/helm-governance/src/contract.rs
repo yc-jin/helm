@@ -58,7 +58,18 @@ pub(crate) fn atomic_write_json<T: serde::Serialize>(target: &Path, value: &T) -
         std::process::id(),
         seq
     ));
-    fs::write(&tmp, format!("{body}\n")).map_err(|_| "GOVERNANCE_WRITE_FAILED".to_owned())?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    let write_ok = opts.open(&tmp).and_then(|mut handle| {
+        use std::io::Write;
+        handle.write_all(body.as_bytes())?;
+        handle.write_all(b"\n")?;
+        handle.sync_all()
+    });
+    if write_ok.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("GOVERNANCE_WRITE_FAILED".to_owned());
+    }
     let mut renamed = false;
     for attempt in 0..6u32 {
         match fs::rename(&tmp, target) {

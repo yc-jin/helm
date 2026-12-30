@@ -99,7 +99,7 @@ function normalizeCodexServiceTier(value) {
   if (name === 'flex' || name === 'ultrafast') return name;
   return null;
 }
-const CODEX_AUTO_REVIEW_FALLBACKS = require('./model-rules.json').codexAutoReviewFallbacks;
+const CODEX_AUTO_REVIEW_FALLBACKS = require('../../catalog/model-rules.json').codexAutoReviewFallbacks;
 function resolveCodexModel(model, tsMs) {
   if (model !== 'codex-auto-review') return model;
   if (!Number.isFinite(tsMs)) return 'gpt-5';

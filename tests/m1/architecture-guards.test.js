@@ -331,21 +331,26 @@ test('protocol defaults and provider catalog stay single-sourced with zero hardc
   assert.equal(
     fs.existsSync(path.join(ROOT, 'crates/quota-engine/data/provider-catalog.json')),
     false,
-    'Duplicate crates/quota-engine/data/provider-catalog.json must not exist; use src/quota/provider-catalog.json'
+    'Duplicate crates/quota-engine/data/provider-catalog.json must not exist; use catalog/provider-catalog.json'
   );
   assert.equal(
     fs.existsSync(path.join(ROOT, 'src/quota/provider-catalog.json')),
+    false,
+    'Legacy src/quota/provider-catalog.json must not exist; use catalog/provider-catalog.json'
+  );
+  assert.equal(
+    fs.existsSync(path.join(ROOT, 'catalog/provider-catalog.json')),
     true,
-    'Canonical src/quota/provider-catalog.json must exist'
+    'Canonical catalog/provider-catalog.json must exist'
   );
 
-  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/quota/provider-catalog.json'), 'utf8'));
+  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'catalog/provider-catalog.json'), 'utf8'));
   const routedProviders = new Set(Object.values(catalog.routes || {}).map(route => route.provider));
   const stalePlanned = (catalog.planned || []).filter(provider => routedProviders.has(provider));
   assert.deepEqual(
     stalePlanned,
     [],
-    'src/quota/provider-catalog.json "planned" must only list providers with zero live routes (ADR-009)'
+    'catalog/provider-catalog.json "planned" must only list providers with zero live routes (ADR-009)'
   );
 
   const hardcodedUa = [];
@@ -360,7 +365,7 @@ test('protocol defaults and provider catalog stay single-sourced with zero hardc
   assert.deepEqual(
     hardcodedUa,
     [],
-    'Hardcoded "AgentUsage-Quota/1" literal found; read from src/quota/protocol-defaults.json / protocol_defaults::current()'
+    'Hardcoded "AgentUsage-Quota/1" literal found; read from catalog/protocol-defaults.json / protocol_defaults::current()'
   );
 });
 

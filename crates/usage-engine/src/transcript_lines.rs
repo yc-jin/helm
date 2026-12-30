@@ -364,8 +364,14 @@ impl JsonlReader {
     ) -> Result<(), LineError> {
         let result = (|| {
             while let Some(span) = self.next_line()? {
-                let line = String::from_utf8_lossy(&self.line);
-                let decoded = serde_json::from_str(&line).ok();
+                let (line, decoded) = match std::str::from_utf8(&self.line) {
+                    Ok(s) => (std::borrow::Cow::Borrowed(s), serde_json::from_slice(&self.line).ok()),
+                    Err(_) => {
+                        let lossy = String::from_utf8_lossy(&self.line);
+                        let parsed = serde_json::from_str(&lossy).ok();
+                        (lossy, parsed)
+                    }
+                };
                 if visitor(span, &line, decoded).is_break() {
                     break;
                 }
@@ -416,7 +422,9 @@ impl JsonlReader {
         if self.next_line()? != Some(span) {
             return Err(LineError::InvalidOffset);
         }
-        Ok(serde_json::from_str(&String::from_utf8_lossy(&self.line)).ok())
+        Ok(serde_json::from_slice(&self.line)
+            .ok()
+            .or_else(|| serde_json::from_str(&String::from_utf8_lossy(&self.line)).ok()))
     }
 
     fn seek_to(&mut self, target: u64) -> Result<(), LineError> {

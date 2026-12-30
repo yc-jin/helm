@@ -121,13 +121,56 @@ interface TauriApi {
   core: { invoke<Result>(command: string, args?: Record<string, unknown>): Promise<Result> };
   event: { listen<Result>(event: string, callback: (event: { payload: Result }) => void): Promise<T.Unsubscribe> };
 }
+interface TauriInternals {
+  invoke<Result>(command: string, args?: Record<string, unknown>): Promise<Result>;
+  transformCallback<T = unknown>(callback?: (response: T) => void, once?: boolean): number;
+}
+interface TauriEventInternals {
+  unregisterListener(event: string, eventId: number): void;
+}
 declare global {
   interface Window {
     usageBridge?: UsageBridge;
     quotaBridge?: QuotaBridge;
     windowBridge?: WindowBridge;
     __TAURI__?: TauriApi;
+    __TAURI_INTERNALS__?: TauriInternals;
+    __TAURI_EVENT_PLUGIN_INTERNALS__?: TauriEventInternals;
   }
+}
+
+function resolveTauriApi(): TauriApi | null {
+  if (typeof window === "undefined") return null;
+  if (window.__TAURI__) return window.__TAURI__;
+  const internals = window.__TAURI_INTERNALS__;
+  if (!internals) return null;
+  return {
+    core: {
+      invoke: <Result,>(command: string, args?: Record<string, unknown>) =>
+        internals.invoke<Result>(command, args),
+    },
+    event: {
+      listen: <Result,>(event: string, callback: (event: { payload: Result }) => void) => {
+        const handlerId = internals.transformCallback(callback);
+        return internals
+          .invoke<number>("plugin:event|listen", {
+            event,
+            target: { kind: "Any" },
+            handler: handlerId,
+          })
+          .then(
+            eventId => async () => {
+              window.__TAURI_EVENT_PLUGIN_INTERNALS__?.unregisterListener(event, eventId);
+              await internals.invoke("plugin:event|unlisten", { event, eventId }).catch(() => {});
+            },
+            error => {
+              (internals as unknown as { unregisterCallback?: (id: number) => void }).unregisterCallback?.(handlerId);
+              throw error;
+            },
+          );
+      },
+    },
+  };
 }
 
 function installTauriReader(api: TauriApi) {
@@ -190,7 +233,7 @@ function installTauriReader(api: TauriApi) {
         unlisten => {
           clearPending();
           if (stopped) {
-            unlisten();
+            void Promise.resolve(unlisten()).catch(() => {});
             return;
           }
           unlistenFn = unlisten;
@@ -311,7 +354,16 @@ function installTauriReader(api: TauriApi) {
     onInstallUpdate: (callback: () => void) => listen("usage:installUpdate", callback, undefined, callback),
     setSessionLabel: (key: string, patch: Parameters<UsageBridge["setSessionLabel"]>[1]) =>
       invoke<T.SessionLabels>("usage_session_label", { key, patch }),
-    transcript: (key: string, proof?: unknown) => invoke<T.Transcript>("usage_transcript", { key, proof }),
+    transcript: (key: string, proof?: unknown) =>
+      invoke<ArrayBuffer | ArrayBufferView | T.Transcript>("usage_transcript", { key, proof }).then(value => {
+        if (value instanceof ArrayBuffer) {
+          return JSON.parse(new TextDecoder().decode(new Uint8Array(value))) as T.Transcript;
+        }
+        if (ArrayBuffer.isView(value)) {
+          return JSON.parse(new TextDecoder().decode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))) as T.Transcript;
+        }
+        return value;
+      }),
     transcriptPart: (key: string, request: T.TranscriptPartRequest) =>
       invoke<T.TranscriptPart>("usage_transcript_part", { key, request }),
     transcriptFind: (key: string, request: Parameters<UsageBridge["transcriptFind"]>[1]) =>
@@ -956,8 +1008,9 @@ function installTauriReader(api: TauriApi) {
 }
 
 if (import.meta.env.VITE_QUOTADOCK_TAURI_READER === "1" && typeof window !== "undefined" &&
-    window.__TAURI__ && !Object.hasOwn(window, "usageTransport")) {
-  installTauriReader(window.__TAURI__);
+    !Object.hasOwn(window, "usageTransport")) {
+  const tauriApi = resolveTauriApi();
+  if (tauriApi) installTauriReader(tauriApi);
 }
 
 // These getters only return the existing objects.
