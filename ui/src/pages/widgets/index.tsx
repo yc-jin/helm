@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { IconPlus, IconSettings, IconX } from "@tabler/icons-react";
 import { AgentMark, Button, Segmented, Select, Sheet, Sortable, Switch, WidgetAddSlot, WidgetGrip, WidgetPlace, WidgetTool, WidgetTools } from "@ui/kit";
-import { getGlobals, projectNavigation, showView } from "@ui/data";
+import { getGlobals, projectNavigation, showView, useWorkbenchExtensions } from "@ui/data";
 import { changeWidgets, useWidgetState, widgetModel, type WidgetBackground, type WidgetColor, type WidgetConfig, type WidgetSize, type WidgetType } from "@ui/data/widgets";
 import { useWidgetQuota } from "@ui/data/widget-data";
 import { WIDGETS } from "./registry";
@@ -41,15 +41,25 @@ function WidgetSettings({ config, onClose }: { config: WidgetConfig | null; onCl
 
 /** The widget library by category; each preview is the widget itself with the current data. */
 function Gallery({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const model = widgetModel(), [category, setCategory] = useState<string>("all"), state = useWidgetState(), layout = model.activeLayout(state);
-  const types = (Object.keys(model.TYPES) as WidgetType[]).filter(type => category === "all" || model.TYPES[type].category === category), full = layout.widgets.length >= model.MAX_WIDGETS;
+  const model = widgetModel(), extensionsEnabled = useWorkbenchExtensions(), [category, setCategory] = useState<string>("all"), state = useWidgetState(), layout = model.activeLayout(state);
+  const visibleCount = extensionsEnabled ? layout.widgets.length : layout.widgets.filter(item => item.type !== "projects.comm").length;
+  const types = (Object.keys(model.TYPES) as WidgetType[]).filter(type => (extensionsEnabled || type !== "projects.comm") && (category === "all" || model.TYPES[type].category === category)), full = visibleCount >= model.MAX_WIDGETS;
   return <Sheet open={open} onOpenChange={value => { if (!value) onClose(); }} title="添加小组件" placement="right" size="lg" floating scrollable>
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {model.PRESETS?.length ? <div className="flex shrink-0 flex-col gap-2" data-widget-presets>
         <span className="text-caption font-medium text-muted-foreground">一键切换场景组合</span>
         <div className="grid grid-cols-2 gap-2">
           {model.PRESETS.map(preset => (
-            <Button key={preset.id} variant="secondary" size="compact" onClick={() => changeWidgets((m, s) => m.applyPreset ? m.applyPreset(s, preset.id) : s)}>
+            <Button key={preset.id} variant="secondary" size="compact" onClick={() => changeWidgets((m, s) => {
+              let next = m.applyPreset ? m.applyPreset(s, preset.id) : s;
+              if (!extensionsEnabled) {
+                const active = m.activeLayout(next);
+                for (const w of active.widgets) {
+                  if (w.type === "projects.comm") next = m.remove(next, w.key);
+                }
+              }
+              return next;
+            })}>
               {preset.name}
             </Button>
           ))}
@@ -101,9 +111,10 @@ function openFor(type: WidgetType) {
   else document.getElementById("quotaCards")?.scrollIntoView({ block: "start", behavior: document.body.dataset.motion === "full" ? "smooth" : "auto" });
 }
 export function WidgetBoard() {
-  const state = useWidgetState(), model = widgetModel(), layout = model.activeLayout(state), [editing, setEditing] = useState(false);
+  const state = useWidgetState(), extensionsEnabled = useWorkbenchExtensions(), model = widgetModel(), layout = model.activeLayout(state), [editing, setEditing] = useState(false);
+  const visibleWidgets = extensionsEnabled ? layout.widgets : layout.widgets.filter(item => item.type !== "projects.comm");
   const [settings, setSettings] = useState<string | null>(null), [gallery, setGallery] = useState(false);
-  const chosen = layout.widgets.find(item => item.key === settings) ?? null;
+  const chosen = visibleWidgets.find(item => item.key === settings) ?? null;
   // The tool strip lines up with the card's CONTENT, not its outer box: the card is p-4 on
   // every side, so the strip takes the same inline inset (px-4) to sit on the title's column.
   const slot = (config: WidgetConfig, index: number) => <div className="mb-4 flex min-w-0 break-inside-avoid flex-col gap-1" data-widget-slot={config.key}>
@@ -128,8 +139,8 @@ export function WidgetBoard() {
       <Sortable eager={!editing} immediate={editing} focusable={editing}
         aria-label={editing ? "小组件顺序（按住拖动，或 Alt + 方向键）" : "小组件（按住或拖动可调整顺序，Alt + 方向键）"}
         onReorder={keys => changeWidgets((m, s) => m.reorder(s, keys))}
-        items={layout.widgets.map((config, index) => ({ key: config.key, label: model.TYPES[config.type].name, node: slot(config, index) }))} />
-      {editing || !layout.widgets.length ? <WidgetAddSlot onClick={() => setGallery(true)}><IconPlus size={16} aria-hidden="true" />添加小组件</WidgetAddSlot> : null}
+        items={visibleWidgets.map((config, index) => ({ key: config.key, label: model.TYPES[config.type].name, node: slot(config, index) }))} />
+      {editing || !visibleWidgets.length ? <WidgetAddSlot onClick={() => setGallery(true)}><IconPlus size={16} aria-hidden="true" />添加小组件</WidgetAddSlot> : null}
     </div>
     <WidgetSettings config={chosen} onClose={() => setSettings(null)} />
     <Gallery open={gallery} onClose={() => setGallery(false)} />

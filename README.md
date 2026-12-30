@@ -66,7 +66,7 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 ### Project Workbench & Optional Extensions / 项目工作台与可选扩展
 
 - **Focused Git / Worktree & Cross-Project Storage Workbench**: commit graph across branches, side-by-side diffs, project docs & tech-stack overview, per-project sessions & budgets, and a **cross-project cold-cache manager** (stale build cleanup, orphan temp cache cleanup, process-lock protection, and two-step human confirmation).
-- **Lean Public Build vs. Workbench Extensions (`workbench-extensions` Cargo feature)**: public Windows release builds pass `--no-default-features` (`-LeanPublic`) to disable the optional `helm-governance` and `helm-agent-mesh` IPC commands (`governance_*`, `mesh_*`) as well as `--mcp-server` and `--hook` CLI modes, keeping the default public attack surface focused on Usage, Cost, Quota, Sessions, and Project Workbench. Local source builds enable `workbench-extensions` by default for teams using the built-in Stdio MCP server (`helm.exe --mcp-server`), runtime hooks (`helm.exe --hook`), and governance/agent board.
+- **Workbench Extensions (`workbench-extensions` Cargo feature, enabled by default in frozen maintenance)**: default Windows releases include the dual-channel Agent Comm Board, 4-tool Stdio MCP server (`helm.exe --mcp-server`), runtime hooks (`helm.exe --hook`), and protected-paths guard (`helm-governance` / `helm-agent-mesh`). Passing `--no-default-features` (`-LeanPublic` / `enable_extensions: false`) builds an optional lean binary that compiles out those 78 extension IPC commands and automatically hides all board/governance UI entry points.
 - Manage installed **Skills, MCP servers, Hooks, plugins, and instruction files** locally with a cross-agent **Alignment Matrix** and persistent **Restore History** (external-change detection + pre-rollback safety snapshot) — changes are previewed before applying.
 - **Source management**: per-source status, add local directories, disable or exclude locations. Disabling a source stops collection; history is kept.
 
@@ -79,7 +79,7 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 - **Verify SHA-256**: every release ships `nsis-receipt.json` alongside the installer. Verify integrity before installing:
 
 ```powershell
-Get-FileHash .\Helm_0.1.20_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Helm_0.1.21_x64-setup.exe -Algorithm SHA256
 ```
 
 - **Updater manifest**: when configured in release CI, `latest-tauri.json` carries a separate Ed25519 Tauri updater signature (independent of Windows Authenticode).
@@ -134,8 +134,8 @@ crates/usage-engine/        Rust usage collector, pricing, transcript reader
                             — usage ledger stored in local SQLite (WAL) with an incremental snapshot cache
 crates/quota-engine/        Rust provider catalog, quota adapters, DPAPI vault (with 3-generation rolling backups), GitHub & update clients
 crates/project-workspace/   Rust Git / worktree, storage scanner, GitHub PR & board derivation
-crates/helm-governance/     Optional (`workbench-extensions`) multi-tier code governance & protected-paths guard
-crates/helm-agent-mesh/     Optional (`workbench-extensions`) independent review-loop engine & Agent Workspace Bus
+crates/helm-governance/     Default-on (`workbench-extensions`, frozen maintenance) multi-tier code governance & protected-paths guard
+crates/helm-agent-mesh/     Default-on (`workbench-extensions`, frozen maintenance) independent review-loop engine & Agent Workspace Bus
 vendor/tokscale-core/       Vendored Rust token-usage core compiled in-process
 src-tauri/                  Tauri v2 Windows desktop host (`helm.exe`), tray & updater (`withGlobalTauri: false`)
 ui/                         React 19 + TypeScript + Tailwind v4 frontend source (demo bridges stripped from Tauri prod builds)

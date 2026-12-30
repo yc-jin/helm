@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProductTour, type ProductTourStep } from "@ui/kit";
-import { projectNavigation, showView } from "@ui/data";
+import { projectNavigation, showView, useWorkbenchExtensions } from "@ui/data";
 import { appShell } from "../../app-store";
 import { openGuide } from "../quota/guide";
 import { PRODUCT_TOUR_EVENT } from "./trigger";
@@ -111,8 +111,21 @@ const STEPS: readonly ProductTourStep[] = [
 ];
 
 export function HelmProductTour() {
+  const extensionsEnabled = useWorkbenchExtensions();
+  const visibleSteps = useMemo(() => {
+    if (extensionsEnabled) return STEPS;
+    return STEPS.filter(step => step.id !== "projects-board").map(step =>
+      step.id === "projects-workbench"
+        ? {
+            ...step,
+            tips: step.tips?.filter(tip => !tip.includes("看板")),
+          }
+        : step,
+    );
+  }, [extensionsEnabled]);
   const [open, setOpen] = useState(true);
   const [index, setIndex] = useState(0);
+  const safeIndex = Math.min(index, Math.max(0, visibleSteps.length - 1));
 
   useEffect(() => {
     const start = () => {
@@ -145,8 +158,8 @@ export function HelmProductTour() {
   return (
     <ProductTour
       open={open}
-      steps={STEPS}
-      index={index}
+      steps={visibleSteps}
+      index={safeIndex}
       onIndexChange={setIndex}
       onClose={handleClose}
       finalAction={finalAction}

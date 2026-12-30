@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import type { SourceStatus, UsageRow } from "./types";
 import { getAgeTick, subscribeAgeTick } from "./age-tick";
 import { useQuotaHost } from "./quota-host";
+import { isWorkbenchExtensionsEnabled } from "./bridges";
 import { getProjectBridge, projectNavigation, useProjectSelection, type ActionBoardSnapshot, type StorageScanResult } from "./project-host";
 import type { MeshSnapshot } from "./mesh-host";
 import type { ProjectGovernanceState } from "./governance-host";
@@ -192,7 +193,7 @@ export function useWidgetGovernance(active = true) {
     return () => { box.listeners.delete(fn); };
   }, [active, projectId]);
   useEffect(() => {
-    if (!active || !projectId) return;
+    if (!active || !projectId || !isWorkbenchExtensionsEnabled()) return;
     const bridge = getProjectBridge();
     if (!bridge?.governanceState) return;
     const box = getGovCache(projectId);
@@ -295,7 +296,7 @@ export function useWidgetMesh(active = true) {
     };
   }, [active]);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !isWorkbenchExtensionsEnabled()) return;
     const bridge = getProjectBridge();
     if (!bridge?.meshSnapshot || meshCache.promise || isCacheFresh(meshCache, 30_000)) return;
     const reqSeq = ++meshCache.seq;
@@ -324,7 +325,7 @@ export function useWidgetMesh(active = true) {
     mesh: meshCache.value,
     loading: meshCache.loading && !meshCache.value,
     error: meshCache.error,
-    available: Boolean(getProjectBridge()?.meshSnapshot),
+    available: isWorkbenchExtensionsEnabled() && Boolean(getProjectBridge()?.meshSnapshot),
   };
 }
 

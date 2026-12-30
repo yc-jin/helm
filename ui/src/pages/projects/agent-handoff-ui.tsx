@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { IconCheck, IconCopy, IconEye, IconRobot } from "@tabler/icons-react";
 import { Button, CheckMark, IconButton, Segmented, Sheet, toast } from "@ui/kit";
+import { useWorkbenchExtensions } from "@ui/data";
 import {
   resolveHandoffView,
   type AgentHandoffPack,
@@ -84,6 +85,7 @@ export function AgentHandoffSheet() {
   const snap = useSyncExternalStore(subscribeModal, () => modalState, () => modalState);
   const pack = snap.pack;
 
+  const extensionsEnabled = useWorkbenchExtensions();
   const [detail, setDetail] = useState<PromptDetailLevel>("compact");
   const [includeMissingTools, setIncludeMissingTools] = useState(true);
   const [includeBoundaries, setIncludeBoundaries] = useState(true);
@@ -226,20 +228,22 @@ export function AgentHandoffSheet() {
             </div>
           ) : null}
 
-          <div className="pj-handoff-note">
-            <span>{"推荐在「Agent 互联看板」通过原生 MCP 与外部 Agent 双向同步；纯文本复制适合尚未接入 MCP 的场景。"}</span>
-            <Button
-              variant="ghost"
-              size="compact"
-              onClick={() => {
-                closeAgentHandoff();
-                window.__helmPendingOpenBoard = true;
-                window.dispatchEvent(new Event("projects-open-board"));
-              }}
-            >
-              {"去互联看板"}
-            </Button>
-          </div>
+          {extensionsEnabled ? (
+            <div className="pj-handoff-note">
+              <span>{"推荐在「Agent 互联看板」通过原生 MCP 与外部 Agent 双向同步；纯文本复制适合尚未接入 MCP 的场景。"}</span>
+              <Button
+                variant="ghost"
+                size="compact"
+                onClick={() => {
+                  closeAgentHandoff();
+                  window.__helmPendingOpenBoard = true;
+                  window.dispatchEvent(new Event("projects-open-board"));
+                }}
+              >
+                {"去互联看板"}
+              </Button>
+            </div>
+          ) : null}
 
           {currentView.redacted || currentView.truncationNote ? (
             <div className="pj-handoff-note">

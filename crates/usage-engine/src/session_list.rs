@@ -22,7 +22,7 @@ pub const NULLABLE: [&str; 7] = [
     "estimatedCostUsd",
     "estimatedCostUpperUsd",
 ];
-const ENTRIES: [&str; 6] = ["desktop", "cli", "sdk", "export", "harness", "unknown"];
+pub(crate) const ENTRIES: [&str; 6] = ["desktop", "cli", "sdk", "export", "harness", "unknown"];
 const KNOWN: [&str; 6] = [
     "inputUncached",
     "output",
@@ -55,7 +55,7 @@ pub struct SessionAttributionSummary {
     pub cost_usd: f64,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDay {
     pub date: String,
@@ -76,7 +76,7 @@ pub struct SessionDay {
     pub perf: Map<String, Value>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionModelStat {
     pub provider: String,
@@ -118,7 +118,7 @@ impl SessionDay {
     }
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRow {
     pub key: String,
@@ -158,6 +158,11 @@ pub struct SessionList {
     pub unattributed: Map<String, Value>,
 }
 
+pub(crate) struct CachedSessionProjection {
+    pub(crate) unattributed: indexmap::IndexMap<String, indexmap::IndexMap<String, u64>>,
+    pub(crate) sessions: Vec<(SessionRow, bool)>,
+}
+
 pub fn valid_key(key: &str) -> bool {
     key.len() == 64
         && key
@@ -165,22 +170,27 @@ pub fn valid_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+pub(crate) fn text_str(raw: &str, limit: usize) -> Option<&str> {
+    (!raw.is_empty()
+        && raw.encode_utf16().count() <= limit
+        && !raw.bytes().any(|byte| byte <= 31 || byte == 127))
+    .then_some(raw)
+}
+
 pub(crate) fn text(value: &Value, limit: usize) -> Option<&str> {
-    let text = value.as_str()?;
-    (!text.is_empty()
-        && text.encode_utf16().count() <= limit
-        && !text.bytes().any(|byte| byte <= 31 || byte == 127))
-    .then_some(text)
+    text_str(value.as_str()?, limit)
 }
 
 fn date(value: &Value) -> Option<&str> {
     value.as_str().filter(|date| crate::time::is_iso_date(date))
 }
 
-fn time(value: &Value) -> Option<String> {
-    let time = value.as_str().filter(|time| time.len() <= 40)?;
-    let parsed = parse_iso(time).or_else(|| {
-        let (head, tail) = time.split_at_checked(16)?;
+pub(crate) fn valid_time_str(raw: &str) -> Option<String> {
+    if raw.len() > 40 {
+        return None;
+    }
+    let parsed = parse_iso(raw).or_else(|| {
+        let (head, tail) = raw.split_at_checked(16)?;
         if !matches!(
             tail.as_bytes().first(),
             None | Some(b'Z' | b'z' | b'+' | b'-')
@@ -189,7 +199,11 @@ fn time(value: &Value) -> Option<String> {
         }
         parse_iso(&format!("{head}:00{tail}"))
     });
-    parsed.map(|_| time.to_owned())
+    parsed.map(|_| raw.to_owned())
+}
+
+fn time(value: &Value) -> Option<String> {
+    valid_time_str(value.as_str()?)
 }
 
 fn count(value: &Value) -> Result<f64, InvalidSessionList> {

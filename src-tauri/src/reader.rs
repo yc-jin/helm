@@ -1048,6 +1048,8 @@ impl Reader {
             targets.clear();
         }
         usage_engine::transcript::clear_find_cache();
+        usage_engine::clear_source_caches();
+        usage_engine::clear_rename_root_cache();
         self.collection_wake.notify_one();
     }
 
@@ -1294,6 +1296,8 @@ fn import_legacy_usage(
         targets.clear();
     }
     usage_engine::transcript::clear_find_cache();
+    usage_engine::clear_source_caches();
+    usage_engine::clear_rename_root_cache();
     let _ = fs::remove_file(reader.usage_dir.join("scan-cache-v1.zst"));
     usage_engine::scan_cache_db::ScanCacheDb::remove_db_files(
         &reader.usage_dir.join(usage_engine::scan_cache_db::SCAN_CACHE_DB_FILE),
@@ -2230,7 +2234,10 @@ fn open_main(app: &AppHandle) -> tauri::Result<()> {
     .inner_size(1480.0, 960.0)
     .min_inner_size(800.0, 480.0)
     .decorations(false)
-    .initialization_script("document.documentElement.classList.add('tauri-reader');")
+    .initialization_script(format!(
+        "if(!Object.prototype.hasOwnProperty.call(window,'__helmCapabilities')){{Object.defineProperty(window,'__helmCapabilities',{{value:Object.freeze({{workbenchExtensions:{}}}),configurable:false,writable:false}});}}if(document.documentElement){{document.documentElement.classList.add('tauri-reader');}}else{{document.addEventListener('DOMContentLoaded',function(){{document.documentElement&&document.documentElement.classList.add('tauri-reader');}},{{once:true}});}}",
+        cfg!(feature = "workbench-extensions")
+    ))
     .additional_browser_args(&browser_arguments(reader.probe))
     .data_directory(reader.profile_dir.join("WebView2"))
     .on_navigation(|url| {
@@ -2357,6 +2364,8 @@ fn release_store_inner(app: &AppHandle) {
             targets.clear();
         }
         usage_engine::transcript::clear_find_cache();
+        usage_engine::clear_source_caches();
+        usage_engine::clear_rename_root_cache();
         reader.projects.trim_caches();
         #[cfg(feature = "workbench-extensions")]
         agent_mesh_host::trim_mesh_caches();
@@ -2907,6 +2916,7 @@ fn lock_ledger_directory(directory: &Path) -> Result<File, Box<dyn Error>> {
     Ok(lock)
 }
 
+#[cfg(any(test, not(feature = "workbench-extensions")))]
 fn is_extension_command(command: &str) -> bool {
     command.starts_with("governance_") || command.starts_with("mesh_")
 }

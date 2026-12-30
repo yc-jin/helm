@@ -35,6 +35,7 @@ import {
   useProjectSelection,
   useSessionsHost,
   useSourcesHost,
+  useWorkbenchExtensions,
   type RequestLogRow,
   type RequestLogsPage,
   type SessionRange,
@@ -2026,7 +2027,10 @@ const BUCKET_PAGES: Record<SummaryBucket, (props: { active: boolean }) => ReactN
   sources: SourcesSummary,
 };
 export function PageSummary({ view, animateSwitch = true }: { view: string; animateSwitch?: boolean }) {
-  const bucket = BUCKET_OF[view];
+  const extensionsEnabled = useWorkbenchExtensions();
+  const rawBucket = BUCKET_OF[view];
+  const bucket: SummaryBucket | undefined =
+    rawBucket === "projects-board" && !extensionsEnabled ? "projects" : rawBucket;
   const paneRef = useRef<HTMLDivElement | null>(null);
   const prevBucketRef = useRef<SummaryBucket | undefined>(bucket);
   useLayoutEffect(() => {

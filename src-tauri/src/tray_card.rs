@@ -216,7 +216,7 @@ fn open_internal(
     .always_on_top(true)
     .skip_taskbar(true)
     .visible(false)
-    .initialization_script("document.documentElement.classList.add('tauri-reader');")
+    .initialization_script("if(document.documentElement){document.documentElement.classList.add('tauri-reader');}else{document.addEventListener('DOMContentLoaded',function(){document.documentElement&&document.documentElement.classList.add('tauri-reader');},{once:true});}")
     .data_directory(directory.to_path_buf())
     .additional_browser_args(arguments)
     .on_navigation(|url| {

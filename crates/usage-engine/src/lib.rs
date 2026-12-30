@@ -43,7 +43,9 @@ pub mod session_labels;
 pub mod session_list;
 pub mod session_list_codec;
 mod session_list_projection;
-pub use session_list_projection::{SessionAttributionSummary, SessionSummary};
+pub use session_list_projection::{
+    clear_rename_root_cache, SessionAttributionSummary, SessionSummary,
+};
 pub mod sessions;
 pub mod snapshot_codec;
 pub mod snapshot_delta;
@@ -72,6 +74,7 @@ mod transcript_plan;
 pub mod transcript_store;
 pub mod transcript_tasks;
 mod transcript_sources;
+pub use transcript_sources::clear_source_caches;
 pub mod usage_math;
 pub mod usage_projection;
 pub mod usage_projection_incremental;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { IconArrowLeft, IconCheck, IconFolderPlus, IconPlugConnected, IconSparkles } from "@tabler/icons-react";
 import { AccentProgressBar, AgentMark, Badge, Button, Disclosure, ScanPulseRow, SettingRow, Sheet, StepPills, StepStage, Switch, compactTokens, toast, type StepPillItem } from "@ui/kit";
-import { getProjectBridge, showView, useSourcesHost, type AgentMcpStatus } from "@ui/data";
+import { getProjectBridge, showView, useSourcesHost, useWorkbenchExtensions, type AgentMcpStatus } from "@ui/data";
 import { useDesktopShell } from "@ui/data/shell-host";
 import { useUsage } from "@ui/data/widget-data";
 import { useQuotaHost, type QuotaCapability, type QuotaHost } from "@ui/data/quota-host";
@@ -32,6 +32,7 @@ export const openGuide = () => window.dispatchEvent(new Event(OPEN_EVENT));
  */
 export function FirstRunGuide({ host: providedHost, away = false }: { host?: QuotaHost; connect?: (agent: string) => void; away?: boolean }) {
   const shell = useDesktopShell();
+  const extensionsEnabled = useWorkbenchExtensions();
   const [asked, setAsked] = useState(false);
   const needsAutoGuide = Boolean(
     shell.state && (shell.state.needsOnboarding ?? shell.state.guided === false),
@@ -52,7 +53,10 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
   const [justConnected, setJustConnected] = useState<ConnectionSuccessInfo | null>(null);
 
   useEffect(() => {
-    if (!wanted) return;
+    if (!wanted || !extensionsEnabled) {
+      setMcpAgents([]);
+      return;
+    }
     const bridge = getProjectBridge();
     if (!bridge?.meshSnapshot) return;
     let cancelled = false;
@@ -60,7 +64,7 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
       if (!cancelled && res.ok) setMcpAgents(res.agents ?? []);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [wanted]);
+  }, [wanted, extensionsEnabled]);
 
   const handleToggleMcp = useCallback(async (agent: AgentMcpStatus) => {
     const bridge = getProjectBridge();
@@ -226,7 +230,9 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
       : "连接已就绪";
 
   const description = step === "discover"
-    ? "查看本地用量与剩余额度，配合全机冷缓存清理、路径防误改护栏和 Agent 轻互联，数据全留在本机。"
+    ? (extensionsEnabled
+        ? "查看本地用量与剩余额度，配合全机冷缓存清理、路径防误改护栏和 Agent 轻互联，数据全留在本机。"
+        : "查看本地用量与剩余额度，配合全机冷缓存清理与多工具会话阅读，数据全留在本机。")
     : step === "connect"
       ? "授权后即可在概览查看剩余额度，凭据只加密存在本机。"
       : "已加入概览，之后不用重复配置。";
@@ -348,14 +354,29 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
                       <span className="block text-caption font-semibold text-foreground">{"用量与额度"}</span>
                       <span className="mt-0.5 block text-micro text-muted-foreground">{"剩余额度与消耗走势"}</span>
                     </div>
-                    <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
-                      <span className="block text-caption font-semibold text-foreground">{"空间与护栏"}</span>
-                      <span className="mt-0.5 block text-micro text-muted-foreground">{"全机冷缓存瘦身与防误改拦截"}</span>
-                    </div>
-                    <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
-                      <span className="block text-caption font-semibold text-foreground">{"Agent 互联"}</span>
-                      <span className="mt-0.5 block text-micro text-muted-foreground">{"极简 4 工具省额度与双向提醒"}</span>
-                    </div>
+                    {extensionsEnabled ? (
+                      <>
+                        <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
+                          <span className="block text-caption font-semibold text-foreground">{"空间与护栏"}</span>
+                          <span className="mt-0.5 block text-micro text-muted-foreground">{"全机冷缓存瘦身与防误改拦截"}</span>
+                        </div>
+                        <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
+                          <span className="block text-caption font-semibold text-foreground">{"Agent 互联"}</span>
+                          <span className="mt-0.5 block text-micro text-muted-foreground">{"极简 4 工具省额度与双向提醒"}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
+                          <span className="block text-caption font-semibold text-foreground">{"空间清理"}</span>
+                          <span className="mt-0.5 block text-micro text-muted-foreground">{"全机冷缓存瘦身与安全确认"}</span>
+                        </div>
+                        <div className="rounded-xl border border-border bg-surface-2 px-3 py-2.5">
+                          <span className="block text-caption font-semibold text-foreground">{"会话阅读"}</span>
+                          <span className="mt-0.5 block text-micro text-muted-foreground">{"跨工具历史检索与并排对照"}</span>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Immediate Value Banner: show local usage already captured before connecting any account */}
@@ -420,7 +441,7 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
                     </div>
                   ) : null}
 
-                  {mcpAgents.some(a => a.installed && a.canAutoConnect && a.scope === "user") ? (
+                  {extensionsEnabled && mcpAgents.some(a => a.installed && a.canAutoConnect && a.scope === "user") ? (
                     <div className="rounded-2xl bg-surface-2 px-4 py-3" data-guide-mcp>
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-foreground">

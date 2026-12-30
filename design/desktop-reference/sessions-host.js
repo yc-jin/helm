@@ -2,12 +2,12 @@
 // M5: metadata/usage only. The small summary service is independent of the page.
 (()=>{
  const bridge=window.usageBridge,demo=new URLSearchParams(location.search).has('demo'),snapshotOnly=!bridge&&!demo&&window.previewUsage?.schemaVersion==='LocalUsagePreviewV1';
- const state={list:null,listRange:null,error:false,loading:false,stale:true,drill:null,range:'today',labels:{},reading:null,also:[],compare:null,all:null},summaries=new Map();let labelsRead=null;let drills=0;let epoch=0,reading=null,reloadPending=false,recentList=null,recentReading=null,recentEpoch=0,recentStale=false,recentFailed=false,recentFailures=0,recentRetryAfter=0,holds=0,allReading=null,allEpoch=0;
+ const state={list:null,listRange:null,error:false,loading:false,background:false,stale:true,drill:null,range:'today',labels:{},reading:null,also:[],compare:null,all:null},summaries=new Map();let labelsRead=null;let drills=0;let epoch=0,reading=null,reloadPending=false,recentList=null,recentReading=null,recentEpoch=0,recentStale=false,recentFailed=false,recentFailures=0,recentRetryAfter=0,holds=0,allReading=null,allEpoch=0;
  const nowMs=()=>typeof Date?.now==='function'?Date.now():0,backoffMs=failures=>Math.min(30000,3000*Math.pow(2,Math.max(0,failures-1)));
  const visible=()=>document.getElementById('main')?.dataset.currentView==='sessions',publish=()=>window.dispatchEvent(new Event('sessions-change'));
  const model=()=>window.sessionsModel.create({list:state.list,agent:'all',range:'today',sort:'cost',query:''},window),toast=text=>window.usageData?.toast(text);
  const demoPayload=()=>{const list=model().demoList();return window.settingsHost?.demo.get()==='empty'?{...list,sessions:[],unattributed:{}}:list;};
- async function load(range=state.range,force=true){
+ async function load(range=state.range,force=true,silent=false){
   if(!['today','7','30','all'].includes(range))throw Error('SESSION_SELECTION_INVALID');
   const alreadyCovers=!force&&state.list&&!state.stale&&!state.error&&(state.listRange===range||state.listRange==='all');
   if(range!==state.range){state.range=range;if(!alreadyCovers){state.stale=true;epoch++;if(reading)reloadPending=true;}}
@@ -15,10 +15,10 @@
   void loadLabels();
   if(!bridge){state.list=demoPayload();state.listRange='all';state.stale=false;if(holds)state.all=state.list;publish();return;}
   if(alreadyCovers){publish();return;}
-  if(reading)return reading;
+  if(reading){if(!silent&&state.background){state.background=false;publish();}return reading;}
   if(!force&&state.list&&!state.stale&&!state.error&&state.listRange===state.range)return;
-  const reqRange=state.range,version=epoch;state.loading=true;publish();
-  reading=(async()=>{try{const list=await bridge.sessions({range:reqRange});if(version===epoch){state.list=list;state.listRange=reqRange;state.error=false;state.stale=false;if(reqRange==='all'&&holds)state.all=list;}}catch{state.error=true;if(state.list&&visible())toast('会话列表刷新失败，显示的是上一次的结果。');}finally{reading=null;state.loading=false;const rerun=reloadPending||(version!==epoch&&visible());reloadPending=false;if(rerun)void load();else publish();}})();return reading;
+  const reqRange=state.range,version=epoch;state.loading=true;state.background=Boolean(silent&&state.list&&!state.error);publish();
+  reading=(async()=>{try{const list=await bridge.sessions({range:reqRange});if(version===epoch){state.list=list;state.listRange=reqRange;state.error=false;state.stale=false;if(reqRange==='all'&&holds)state.all=list;}}catch{state.error=true;if(state.list&&visible())toast('会话列表刷新失败，显示的是上一次的结果。');}finally{reading=null;state.loading=false;state.background=false;const rerun=reloadPending||(version!==epoch&&visible());reloadPending=false;if(rerun)void load(state.range,true,Boolean(state.list&&!state.error&&silent));else publish();}})();return reading;
  }
  // Names and pins the person gives sessions (SESSIONS-NEXT-20261101.md): the app's own file, read once.
  function loadLabels(){if(labelsRead)return labelsRead;labelsRead=(async()=>{try{if(bridge?.sessionLabels){state.labels=await bridge.sessionLabels()||{};publish();}}catch{labelsRead=null;}})();return labelsRead;}
@@ -257,7 +257,7 @@
  window.addEventListener('ui-view-change',event=>{if(event.detail==='sessions'&&(!state.list||state.stale))void load(state.range,false);});
  // Collection busy/checkedAt notifications do not change the session facts.
  // The snapshot owner emits this only for changed facts (including repricing).
- window.addEventListener('usage-data-change',()=>{epoch++;state.stale=true;summaries.clear();recentEpoch++;recentStale=true;recentFailed=false;recentFailures=0;recentRetryAfter=0;allEpoch++;if(holds)void loadAll(true);if(visible())void load();else publish();});
+ window.addEventListener('usage-data-change',()=>{epoch++;state.stale=true;summaries.clear();recentEpoch++;recentStale=true;recentFailed=false;recentFailures=0;recentRetryAfter=0;allEpoch++;const vis=visible();if(holds&&(!vis||state.range!=='all'))void loadAll(true);if(vis)void load(state.range,true,Boolean(state.list));else publish();});
  window.addEventListener('demo-state-change',()=>{void load();if(holds)void loadAll(true);});
  if(!bridge)void load();
 })();

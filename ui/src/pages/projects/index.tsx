@@ -50,6 +50,7 @@ import {
   useProjectSelection,
   useSessionsHost,
   useViewActive,
+  useWorkbenchExtensions,
   type ActionBoardSnapshot,
   type DerivedWorktreeSeat,
   type GitState,
@@ -182,18 +183,27 @@ let savedProjectsUi: {
 
 export function ProjectsPage() {
   const active = useViewActive("projects");
+  const extensionsEnabled = useWorkbenchExtensions();
   const bridge = getProjectBridge();
   const sel = useProjectSelection();
   const sessionsHost = useSessionsHost(active);
   const allSessions = (sessionsHost.get().all ?? sessionsHost.get().list)?.sessions ?? [];
 
-  const [viewMode, setViewMode] = useState<"workbench" | "board">(() => {
+  const [rawViewMode, setRawViewMode] = useState<"workbench" | "board">(() => {
+    // Pure initializer: never mutate window.__helmPendingOpenBoard here because React 19 may
+    // re-invoke initializers before commit; clearing happens strictly in useEffect below.
     if (typeof window !== "undefined" && window.__helmPendingOpenBoard) {
-      window.__helmPendingOpenBoard = false;
-      return "board";
+      return extensionsEnabled ? "board" : "workbench";
     }
-    return savedProjectsUi.viewMode;
+    return extensionsEnabled ? savedProjectsUi.viewMode : "workbench";
   });
+  const viewMode: "workbench" | "board" = extensionsEnabled ? rawViewMode : "workbench";
+  const setViewMode = useCallback(
+    (next: "workbench" | "board") => {
+      setRawViewMode(extensionsEnabled ? next : "workbench");
+    },
+    [extensionsEnabled],
+  );
   const [openCompareSeq, setOpenCompareSeq] = useState(0);
   const workbenchRef = useRef<HTMLDivElement>(null);
   const prevProjectsPaneRef = useRef<{ mode: "workbench" | "board"; tab: string }>({ mode: viewMode, tab: sel.tab });
@@ -500,7 +510,7 @@ export function ProjectsPage() {
 
   const hasStaticSchemaRef = useRef(false);
   const loadMesh = useCallback(async (scopeId: string | null, focusId?: string | null) => {
-    if (!bridge?.meshSnapshot) {
+    if (!extensionsEnabled || !bridge?.meshSnapshot) {
       setMeshSnapshot(null);
       return;
     }
@@ -524,11 +534,12 @@ export function ProjectsPage() {
     } catch {
       if (meshSeqRef.current === seq) setMeshLoading(false);
     }
-  }, [bridge, selectedProjectId]);
+  }, [bridge, extensionsEnabled, selectedProjectId]);
 
   useEffect(() => {
     const onOpenBoard = () => {
       if (typeof window !== "undefined") window.__helmPendingOpenBoard = false;
+      if (!extensionsEnabled) return;
       setSwitcherOpen(false);
       setViewMode("board");
     };
@@ -541,18 +552,18 @@ export function ProjectsPage() {
     window.addEventListener("projects-open-workbench", onOpenWorkbench);
     if (typeof window !== "undefined" && window.__helmPendingOpenBoard) {
       window.__helmPendingOpenBoard = false;
-      setViewMode("board");
+      if (extensionsEnabled) setViewMode("board");
     }
     return () => {
       window.removeEventListener("projects-open-board", onOpenBoard);
       window.removeEventListener("projects-open-workbench", onOpenWorkbench);
     };
-  }, []);
+  }, [extensionsEnabled, setViewMode]);
 
   // Load mesh snapshot whenever viewing Board, Code Checks, or Storage so Agent reviews,
   // orphan caches, custom surfaces, and style profiles stay synchronized everywhere.
   const meshSurfaceActive =
-    active && (viewMode === "board" || sel.tab === "storage");
+    active && extensionsEnabled && (viewMode === "board" || sel.tab === "storage");
 
   useEffect(() => {
     if (!meshSurfaceActive) return;
@@ -654,7 +665,7 @@ export function ProjectsPage() {
     wtId?: string | null,
     opts?: { forceSpinner?: boolean },
   ) => {
-    if (!bridge?.governanceState) {
+    if (!extensionsEnabled || !bridge?.governanceState) {
       setGovernance(null);
       setGovernanceRunning(false);
       setGovernanceError(null);
@@ -705,7 +716,7 @@ export function ProjectsPage() {
         }
       }
     }
-  }, [bridge]);
+  }, [bridge, extensionsEnabled]);
 
   // Stream live governance state refreshes from Rust governance_host.
   useEffect(() => {
@@ -1105,7 +1116,7 @@ export function ProjectsPage() {
       void loadMesh(boardScopeProjectId, boardScopeProjectId);
     }
     void projectNavigation.refreshList();
-    if (contractInput) {
+    if (extensionsEnabled && contractInput) {
       let freshGov: ProjectGovernanceState | null = null;
       if (createdWtId && bridge.governanceState) {
         const reqSeq = ++govSeqRef.current;
@@ -1646,27 +1657,29 @@ export function ProjectsPage() {
       default:
         return;
     }
-  }, []);
+  }, [setViewMode]);
 
   return (
       <div ref={workbenchRef} className="pj-workbench" data-projects-page data-view-mode={viewMode}>
         <header className="pj-topbar" aria-label="项目工作台工具栏" data-unified-topbar>
           <div className="pj-topbar-l">
-            <div data-view-mode-switch data-mode={viewMode} className="shrink-0">
-              <Segmented
-                size="compact"
-                value={viewMode}
-                onChange={next => {
-                  setSwitcherOpen(false);
-                  setViewMode(next);
-                }}
-                aria-label="视图切换"
-                items={[
-                  { value: "workbench" as const, label: "工作台" },
-                  { value: "board" as const, label: "看板" },
-                ]}
-              />
-            </div>
+            {extensionsEnabled ? (
+              <div data-view-mode-switch data-mode={viewMode} className="shrink-0">
+                <Segmented
+                  size="compact"
+                  value={viewMode}
+                  onChange={next => {
+                    setSwitcherOpen(false);
+                    setViewMode(next);
+                  }}
+                  aria-label="视图切换"
+                  items={[
+                    { value: "workbench" as const, label: "工作台" },
+                    { value: "board" as const, label: "看板" },
+                  ]}
+                />
+              </div>
+            ) : null}
 
             <div ref={switcherRef} className="relative min-w-0 shrink-0">
               <button
@@ -1840,45 +1853,64 @@ export function ProjectsPage() {
                     aria-label="搜索 Agent 互联看板"
                   />
                 </div>
-                <button
-                  type="button"
-                  className="ff-reader-live-btn shrink-0"
-                  data-live={(meshSnapshot?.comm?.policy.autoSyncEnabled ?? true) ? "true" : "false"}
-                  aria-pressed={meshSnapshot?.comm?.policy.autoSyncEnabled ?? true}
-                  title={
-                    (meshSnapshot?.comm?.policy.autoSyncEnabled ?? true)
-                      ? "后台自动同步运行中，点击暂停"
-                      : "后台自动同步已暂停，点击恢复"
-                  }
-                  onClick={() => {
-                    if (!bridge?.meshCommUpdatePolicy) return;
-                    const next = !(meshSnapshot?.comm?.policy.autoSyncEnabled ?? true);
-                    void bridge
-                      .meshCommUpdatePolicy({ autoSyncEnabled: next }, boardScopeProjectId)
-                      .then(res => {
-                        if (res.ok) {
-                          setMeshSnapshot(prev => (prev ? { ...prev, comm: res.comm } : prev));
-                          toast.show(next ? "已恢复后台自动同步" : "已暂停后台自动同步");
-                        } else {
-                          toast.show("切换同步状态失败，请重试", { tone: "warn" });
-                        }
-                      })
-                      .catch(() => {
-                        toast.show("切换同步状态异常，请重试", { tone: "warn" });
-                      });
-                  }}
-                >
-                  {(meshSnapshot?.comm?.policy.autoSyncEnabled ?? true) ? (
-                    <AgentConcentricSpinner size={12} tone="accent" />
-                  ) : (
-                    <span className="pj-comm-paused-dot" aria-hidden="true" />
-                  )}
-                  <AgentShimmerText
-                    text={(meshSnapshot?.comm?.policy.autoSyncEnabled ?? true) ? "同步中" : "已暂停"}
-                    active={meshSnapshot?.comm?.policy.autoSyncEnabled ?? true}
-                    className="text-micro font-medium"
-                  />
-                </button>
+                {(() => {
+                  const commPolicyLoaded = Boolean(meshSnapshot?.comm);
+                  const autoSyncEnabled = commPolicyLoaded && Boolean(meshSnapshot?.comm?.policy.autoSyncEnabled);
+                  const pendingPolicy = !commPolicyLoaded && meshLoading;
+                  const syncLabel = pendingPolicy
+                    ? "读取中"
+                    : !commPolicyLoaded
+                      ? "未连接"
+                      : autoSyncEnabled
+                        ? "同步中"
+                        : "已暂停";
+                  return (
+                    <button
+                      type="button"
+                      className="ff-reader-live-btn shrink-0"
+                      disabled={pendingPolicy || !commPolicyLoaded || !bridge?.meshCommUpdatePolicy}
+                      data-live={autoSyncEnabled ? "true" : "false"}
+                      aria-pressed={autoSyncEnabled}
+                      title={
+                        pendingPolicy
+                          ? "正在读取后台自动同步状态…"
+                          : !commPolicyLoaded
+                            ? "暂未连接到通道状态，请点右侧刷新重试"
+                            : autoSyncEnabled
+                              ? "后台自动同步运行中，点击暂停"
+                              : "后台自动同步已暂停，点击恢复"
+                      }
+                      onClick={() => {
+                        if (!commPolicyLoaded || !bridge?.meshCommUpdatePolicy) return;
+                        const next = !autoSyncEnabled;
+                        void bridge
+                          .meshCommUpdatePolicy({ autoSyncEnabled: next }, boardScopeProjectId)
+                          .then(res => {
+                            if (res.ok) {
+                              setMeshSnapshot(prev => (prev ? { ...prev, comm: res.comm } : prev));
+                              toast.show(next ? "已恢复后台自动同步" : "已暂停后台自动同步");
+                            } else {
+                              toast.show("切换同步状态失败，请重试", { tone: "warn" });
+                            }
+                          })
+                          .catch(() => {
+                            toast.show("切换同步状态异常，请重试", { tone: "warn" });
+                          });
+                      }}
+                    >
+                      {autoSyncEnabled ? (
+                        <AgentConcentricSpinner size={12} tone="accent" />
+                      ) : (
+                        <span className="pj-comm-paused-dot" aria-hidden="true" />
+                      )}
+                      <AgentShimmerText
+                        text={syncLabel}
+                        active={autoSyncEnabled}
+                        className="text-micro font-medium"
+                      />
+                    </button>
+                  );
+                })()}
               </>
             ) : selectedProject && topbarHandoffItems.length ? (
               <>
@@ -2383,7 +2415,7 @@ export function ProjectsPage() {
                       governance={governance}
                       collaboration={collaboration}
                       onOpenTimeline={setTimelineTarget}
-                      onOpenBoard={() => setViewMode("board")}
+                      onOpenBoard={extensionsEnabled ? () => setViewMode("board") : undefined}
                       loading={gitLoading}
                       error={gitError}
                       subView={gitSubView}
@@ -2457,7 +2489,8 @@ export function ProjectsPage() {
                 onChange={setNewDirSuffix}
                 placeholder="留空则按分支名生成相邻目录"
               />
-              <div className="flex flex-col gap-2.5 rounded-xl bg-surface-1 p-3">
+              {extensionsEnabled ? (
+              <div className="flex flex-col gap-2.5 rounded-xl bg-surface-1 p-3" data-create-wt-task-scope>
                 <span className="text-caption font-semibold text-foreground">{"任务范围（可选）"}</span>
                 <TextField
                   label="任务标题"
@@ -2506,6 +2539,7 @@ export function ProjectsPage() {
                   );
                 })()}
               </div>
+              ) : null}
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="ghost" onClick={() => setCreateWtOpen(false)}>{"取消"}</Button>
                 <Button variant="primary" type="submit" loading={creatingWt}>{"创建并分配"}</Button>

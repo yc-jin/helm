@@ -14,7 +14,7 @@ import {
   IconUpload,
 } from "@tabler/icons-react";
 import { AgentMark, Button, IconButton, Segmented } from "@ui/kit";
-import { getGlobals, projectNavigation, useProjectSelection } from "@ui/data";
+import { getGlobals, projectNavigation, useProjectSelection, useWorkbenchExtensions } from "@ui/data";
 import { useSessions, useWidgetQuota } from "@ui/data/widget-data";
 import { data as dataMotion, instant, reducedFade, sidebarDisclosure, sidebarPopover, spring } from "./design/motion";
 import { useKitMotion } from "./kit/motion-mode";
@@ -54,6 +54,7 @@ export const SidebarWorkspace = memo(function SidebarWorkspace({
   onNavigate: (view: ViewName) => void;
 }) {
   const projectSel = useProjectSelection();
+  const extensionsEnabled = useWorkbenchExtensions();
   const sessionsData = useSessions();
   const { full, fade } = useKitMotion();
   const [projectsOpen, setProjectsOpen] = useState(true);
@@ -194,20 +195,22 @@ export const SidebarWorkspace = memo(function SidebarWorkspace({
             >
               {activeProjects.length > 0 ? (
                 <>
-                  <button
-                    type="button"
-                    className="sidebar-list-item"
-                    data-sidebar-agent-board
-                    title="打开 Agent 协同与质量看板（原生 MCP / 独立审查 / 清理瘦身）"
-                    onClick={() => {
-                      window.__helmPendingOpenBoard = true;
-                      onNavigate("projects");
-                      window.dispatchEvent(new Event("projects-open-board"));
-                    }}
-                  >
-                    <IconRobot size={14} stroke={1.7} className="sidebar-list-icon" aria-hidden="true" />
-                    <span className="sidebar-list-label">{"Agent 互联看板"}</span>
-                  </button>
+                  {extensionsEnabled ? (
+                    <button
+                      type="button"
+                      className="sidebar-list-item"
+                      data-sidebar-agent-board
+                      title="打开 Agent 协同与质量看板（原生 MCP / 独立审查 / 清理瘦身）"
+                      onClick={() => {
+                        window.__helmPendingOpenBoard = true;
+                        onNavigate("projects");
+                        window.dispatchEvent(new Event("projects-open-board"));
+                      }}
+                    >
+                      <IconRobot size={14} stroke={1.7} className="sidebar-list-icon" aria-hidden="true" />
+                      <span className="sidebar-list-label">{"Agent 互联看板"}</span>
+                    </button>
+                  ) : null}
                   {activeProjects.map(item => {
                   const active = currentView === "projects" && item.projectId !== null && projectSel.selectedId === item.projectId;
                   const metaText = item.conflictCount > 0

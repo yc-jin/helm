@@ -9,6 +9,7 @@ import {
   useProjectSelection,
   useSessionsHost,
   useViewActive,
+  useWorkbenchExtensions,
   type ContextHealthSummary,
   type SessionGroup,
   type SessionGrouping,
@@ -59,6 +60,7 @@ function readSubagentMode(): SubagentDisplayMode {
 // with the summary line. A row opens its conversation. Figures, groups and wording come from sessions-model.js.
 export function SessionsPage() {
   const active = useViewActive("sessions");
+  const extensionsEnabled = useWorkbenchExtensions();
   const host = useSessionsHost(active), data = host.get(), insights = useInsightsHost(), catalog = getGlobals().agentCatalog.agents;
   const [agent, setAgent] = useState(savedSessionFilters.agent);
   const [range, setRange] = useState<SessionRange>(() => data.range ?? "today");
@@ -119,12 +121,12 @@ export function SessionsPage() {
   }, [readingKey, away, active]);
   useEffect(() => { if(active) void host.ensure(range); }, [host, range, active]);
   useEffect(() => {
-    if (!active || away || host.snapshotOnly) return;
+    if (!active || away || host.snapshotOnly || !extensionsEnabled) return;
     const bridge = getProjectBridge();
     if (!bridge?.meshContextHealth) return;
     let alive = true;
     void bridge
-      .meshContextHealth({ agent: agent === "all" ? null : agent, hours: 24 })
+      .meshContextHealth({ agent: null, hours: 24 })
       .then(res => {
         if (alive && res.ok) setContextHealth(res.summary);
       })
@@ -132,7 +134,21 @@ export function SessionsPage() {
     return () => {
       alive = false;
     };
-  }, [active, away, host.snapshotOnly, agent]);
+  }, [active, away, host.snapshotOnly, extensionsEnabled]);
+  const filteredContextHealth = useMemo<ContextHealthSummary | null>(() => {
+    if (!extensionsEnabled || !contextHealth) return null;
+    if (agent === "all") return contextHealth;
+    const items = contextHealth.items.filter(item => item.agent === agent);
+    return {
+      ...contextHealth,
+      items,
+      totalSessions: items.length,
+      criticalCount: items.filter(i => i.level === "critical").length,
+      compactSoonCount: items.filter(i => i.level === "compact_soon").length,
+      watchCount: items.filter(i => i.level === "watch").length,
+      cacheDropCount: items.filter(i => i.cacheDropAlert).length,
+    };
+  }, [extensionsEnabled, contextHealth, agent]);
   const listQuery = scope === "sessions" ? query : "";
   const listCoversRange = !data.listRange || data.listRange === range || data.listRange === "all";
   const effectiveList = listCoversRange ? data.list : (data.all ?? null);
@@ -220,8 +236,8 @@ export function SessionsPage() {
     <PageHeader title="会话" actions={
       <div className="flex flex-wrap items-center justify-end gap-3">
         <Segmented value={range} onChange={value => { setRange(value); reset(); }} items={ranges} aria-label="会话时间范围" />
-        <div data-session-refresh title={refreshing || data.loading ? "正在刷新会话…" : "刷新会话列表"}>
-          <IconButton icon={IconRefresh} label="刷新会话列表" loading={refreshing || data.loading} disabled={refreshing || data.loading} onClick={() => { void refreshList(); }} />
+        <div data-session-refresh title={refreshing || (data.loading && !data.background) ? "正在刷新会话…" : "刷新会话列表"}>
+          <IconButton icon={IconRefresh} label="刷新会话列表" loading={refreshing || (data.loading && !data.background)} disabled={refreshing || (data.loading && !data.background)} onClick={() => { void refreshList(); }} />
         </div>
       </div>
     } />
@@ -234,21 +250,21 @@ export function SessionsPage() {
         </div>
         {host.snapshotOnly ? null : <div data-session-search-scope><Segmented value={scope} onChange={chooseScope} items={scopes} aria-label="搜索范围" /></div>}
       </div>
-      <div className="flex items-center justify-between gap-3" data-session-filter-bar>
-        <div className="min-w-0 flex-1">
-          <AgentFilter scrollable size="compact" display="icon" aria-label="会话 Agent 筛选" value={agent} onChange={id => { setAgent(id); reset(); }}
+      <div className="flex flex-wrap items-center justify-between gap-3" data-session-filter-bar>
+        <div className="max-w-full">
+          <AgentFilter size="compact" display="icon" aria-label="会话 Agent 筛选" value={agent} onChange={id => { setAgent(id); reset(); }}
             agents={agentOptions} />
         </div>
-        {content ? null : <div className="flex shrink-0 items-center gap-2">
+        {content ? null : <div className="ml-auto flex shrink-0 items-center gap-2">
           <Segmented value={grouping} onChange={value => { setGrouping(value); reset(); }} items={groupings} aria-label="会话分组" />
           <div data-session-sort><Select value={sort} onChange={setSort} options={sorts} aria-label="会话排序" /></div>
         </div>}
       </div>
     </div>
     {content && effectiveList ? <Card><ContentSearch phrase={content} range={range} agent={agent} rangeLabel={summary.label + " · " + summary.agent} sessions={effectiveList.sessions} onClose={() => { setContent(null); setScope("sessions"); setQuery(""); }} /></Card> : null}
-    {!content && !host.snapshotOnly ? (
+    {!content && !host.snapshotOnly && extensionsEnabled ? (
       <ContextHealthStrip
-        summary={contextHealth}
+        summary={filteredContextHealth}
         onInspectBloat={item => setBloatSessionKey(item.sessionKey)}
         onHandoff={item => {
           const matched = matchProjectForCwd(projectSel.projects, item.cwd);
@@ -283,7 +299,7 @@ export function SessionsPage() {
       <div data-session-groups>
         {host.snapshotOnly ? <EmptyState message="当前预览不包含会话列表，请在桌面应用查看。" /> :
           data.error && !effectiveList ? <EmptyState message="会话列表读取失败，请稍后刷新重试。" /> :
-          !effectiveList || (data.loading && !listCoversRange) ? <EmptyState message="正在读取会话…" /> :
+          !effectiveList || (data.loading && (!listCoversRange || (!list.length && !data.background))) ? <EmptyState message="正在读取会话…" /> :
           !list.length ? <EmptyState message={listQuery ? "没有匹配“" + listQuery + "”的会话。" : summary.label + "没有会话记录。"}
             action={listQuery ? <Button variant="tertiary" onClick={() => setQuery("")}>{"清空搜索条件"}</Button> : undefined} /> :
           <FoldList aria-label={grouping === "time" ? "按时间分组的会话" : "按项目分组的会话"} columns={columns} groups={list.map(group => projectGroup({

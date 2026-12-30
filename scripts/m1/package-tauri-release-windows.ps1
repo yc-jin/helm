@@ -174,6 +174,7 @@ try {
     if (($RequireAuthenticode -or $authenticodeConfigured) -and $authStatus -ne 'Valid') {
         throw "RELEASE_AUTHENTICODE_INVALID:$authStatus"
     }
+    $maxInstallerBytes = if ($LeanPublic) { 15MB } else { 20MB }
     # Recorded from the Electron v0.1.8 installer during the memory gate.
     # The installer and local receipt may have been pruned from this checkout.
     $receipt = [ordered]@{
@@ -191,7 +192,8 @@ try {
         sha256 = (Get-FileHash -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
         electronBytes = 127434956
         electronSha256 = '372751706f89d6b275629241003c8d9ad93147bc01e95a009165923e4ea11a86'
-        sizeGate = $installer.Length -le 15MB
+        maxInstallerBytes = $maxInstallerBytes
+        sizeGate = $installer.Length -le $maxInstallerBytes
     }
     Write-Utf8NoBom (Join-Path $output 'nsis-receipt.json') ($receipt | ConvertTo-Json)
     if (!$receipt.sizeGate) { throw 'RELEASE_NSIS_SIZE_GATE_FAILED' }

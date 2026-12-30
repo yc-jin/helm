@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type * as T from "./types";
 import type { ShellBridge } from "./shell-host";
 import type { ProjectBridge } from "./project-host";
@@ -133,10 +133,44 @@ declare global {
     usageBridge?: UsageBridge;
     quotaBridge?: QuotaBridge;
     windowBridge?: WindowBridge;
+    __helmCapabilities?: { workbenchExtensions?: boolean };
     __TAURI__?: TauriApi;
     __TAURI_INTERNALS__?: TauriInternals;
     __TAURI_EVENT_PLUGIN_INTERNALS__?: TauriEventInternals;
   }
+}
+
+let workbenchExtensionsFlag: boolean | null = null;
+const capabilityListeners = new Set<() => void>();
+
+function readInitialWorkbenchExtensions(): boolean {
+  if (typeof window !== "undefined" && typeof window.__helmCapabilities?.workbenchExtensions === "boolean") {
+    return window.__helmCapabilities.workbenchExtensions;
+  }
+  return true;
+}
+
+export function isWorkbenchExtensionsEnabled(): boolean {
+  return workbenchExtensionsFlag ?? readInitialWorkbenchExtensions();
+}
+
+export function setWorkbenchExtensionsEnabled(enabled: boolean): void {
+  const prev = isWorkbenchExtensionsEnabled();
+  workbenchExtensionsFlag = enabled;
+  if (prev !== enabled) {
+    for (const listener of capabilityListeners) listener();
+  }
+}
+
+export function useWorkbenchExtensions(): boolean {
+  return useSyncExternalStore(
+    listener => {
+      capabilityListeners.add(listener);
+      return () => { capabilityListeners.delete(listener); };
+    },
+    isWorkbenchExtensionsEnabled,
+    () => true,
+  );
 }
 
 function resolveTauriApi(): TauriApi | null {
@@ -173,7 +207,7 @@ function resolveTauriApi(): TauriApi | null {
   };
 }
 
-function installTauriReader(api: TauriApi) {
+function installTauriReader(api: TauriApi, onWorkbenchExtensions?: (enabled: boolean) => void) {
   if (typeof document !== "undefined") {
     document.documentElement?.classList?.add("tauri-reader");
   }
@@ -422,7 +456,12 @@ function installTauriReader(api: TauriApi) {
       throw error;
     }),
     theme: (value: "light" | "dark") => invoke<true>("desktop_theme", { value }),
-    state: () => invoke<T.WindowState>("desktop_state"),
+    state: () => invoke<T.WindowState>("desktop_state").then(state => {
+      if (typeof state.workbenchExtensions === "boolean") {
+        onWorkbenchExtensions?.(state.workbenchExtensions);
+      }
+      return state;
+    }),
     toggleMini: () => invoke<{ open: boolean }>("desktop_toggle_mini"),
     onCommand: callback => {
       let live = true;
@@ -435,8 +474,14 @@ function installTauriReader(api: TauriApi) {
     },
     onState: callback => {
       let live = true;
-      const stop = listen("window:state", callback, undefined, () => {
-        void invoke<T.WindowState>("desktop_state").then(state => { if (live) callback(state); }, () => {});
+      const handleState = (state: T.WindowState) => {
+        if (typeof state.workbenchExtensions === "boolean") {
+          onWorkbenchExtensions?.(state.workbenchExtensions);
+        }
+        if (live) callback(state);
+      };
+      const stop = listen("window:state", handleState, undefined, () => {
+        void invoke<T.WindowState>("desktop_state").then(handleState, () => {});
       });
       return () => { live = false; stop(); };
     },
@@ -959,7 +1004,21 @@ function installTauriReader(api: TauriApi) {
     openFolder: (projectId, worktreeId) => invoke("project_open_folder", { projectId, worktreeId: worktreeId ?? null }),
     openUrl: url => invoke("project_open_url", { url }),
   };
-  Object.defineProperty(window, "projectBridge", { enumerable: true, value: Object.freeze(projectBridge) });
+  const extensionsEnabled = typeof window !== "undefined"
+    ? window.__helmCapabilities?.workbenchExtensions !== false
+    : true;
+  const exposedProjectBridge: ProjectBridge = extensionsEnabled
+    ? projectBridge
+    : (Object.fromEntries(
+        Object.entries(projectBridge).filter(
+          ([key]) =>
+            !key.startsWith("governance") &&
+            !key.startsWith("mesh") &&
+            key !== "onGovernanceProgress" &&
+            key !== "onGovernanceDone",
+        ),
+      ) as ProjectBridge);
+  Object.defineProperty(window, "projectBridge", { enumerable: true, value: Object.freeze(exposedProjectBridge) });
   const caption = (action: "minimize" | "toggleMaximize" | "close" | "drag") =>
     void invoke<void>("desktop_caption", { action }).catch(() => {
       if (action !== "drag") {
@@ -1010,7 +1069,7 @@ function installTauriReader(api: TauriApi) {
 if (import.meta.env.VITE_QUOTADOCK_TAURI_READER === "1" && typeof window !== "undefined" &&
     !Object.hasOwn(window, "usageTransport")) {
   const tauriApi = resolveTauriApi();
-  if (tauriApi) installTauriReader(tauriApi);
+  if (tauriApi) installTauriReader(tauriApi, setWorkbenchExtensionsEnabled);
 }
 
 // These getters only return the existing objects.

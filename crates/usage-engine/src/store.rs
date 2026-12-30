@@ -233,6 +233,11 @@ pub struct Store {
         (i64, String),
         Arc<Vec<crate::session_list::SessionAttributionSummary>>,
     )>,
+    pub(crate) session_projection_cache: Option<(
+        (u64, String, String),
+        Arc<crate::session_list::CachedSessionProjection>,
+    )>,
+    pub(crate) session_list_packed_cache: Vec<(String, Arc<Vec<u8>>)>,
     request_log_facet_cache: Option<(String, crate::ledger_db::RequestLogFacetSummary)>,
 }
 
@@ -400,6 +405,8 @@ impl Store {
             projection_calendar: None,
             pricing_core: None,
             attribution_cache: None,
+            session_projection_cache: None,
+            session_list_packed_cache: Vec::new(),
             request_log_facet_cache: None,
         })
     }
@@ -410,6 +417,8 @@ impl Store {
         self.projection_basis = None;
         self.workbench_cache = None;
         self.attribution_cache = None;
+        self.session_projection_cache = None;
+        self.session_list_packed_cache.clear();
         self.request_log_facet_cache = None;
     }
 
@@ -418,6 +427,8 @@ impl Store {
         self.workbench_cache = None;
         self.request_log_facet_cache = None;
         self.attribution_cache = None;
+        self.session_projection_cache = None;
+        self.session_list_packed_cache.clear();
         self.db.shrink_memory();
     }
 
@@ -1731,6 +1742,8 @@ impl Store {
                     self.selected_snapshot_cache = None;
                     self.workbench_cache = None;
                     self.attribution_cache = None;
+                    self.session_projection_cache = None;
+                    self.session_list_packed_cache.clear();
                     self.request_log_facet_cache = None;
                     return Ok((*arc).clone());
                 }

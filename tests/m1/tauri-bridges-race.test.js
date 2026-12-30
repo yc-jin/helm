@@ -23,7 +23,7 @@ function extractInstallTauriReader() {
   }).outputText;
 }
 
-function createHarness({ invokeImpl, listenImpl } = {}) {
+function createHarness({ invokeImpl, listenImpl, capabilities } = {}) {
   const code = extractInstallTauriReader();
   const docListeners = new Map();
   const winListeners = new Map();
@@ -57,6 +57,7 @@ function createHarness({ invokeImpl, listenImpl } = {}) {
   titlebar = makeElement('div');
 
   const windowObj = {
+    ...(capabilities ? { __helmCapabilities: capabilities } : {}),
     addEventListener(type, fn) {
       const list = winListeners.get(type) || [];
       list.push(fn);
@@ -294,5 +295,21 @@ test('A22: explicit caption and menu rejections surface user-perceivable toast f
 
   await assert.rejects(() => harness.window.windowBridge.menu('app'), /WINDOW_ACTION_REJECTED/);
   assert.equal(harness.toasts.length, 4, 'menu rejection surfaces toast feedback and still rejects');
+});
+
+test('lean build capability flag strips governance/mesh methods from projectBridge while keeping core workbench', () => {
+  const full = createHarness({ capabilities: { workbenchExtensions: true } });
+  assert.equal(typeof full.window.projectBridge.meshSnapshot, 'function');
+  assert.equal(typeof full.window.projectBridge.governanceState, 'function');
+  assert.equal(typeof full.window.projectBridge.list, 'function');
+
+  const lean = createHarness({ capabilities: { workbenchExtensions: false } });
+  assert.equal(lean.window.projectBridge.meshSnapshot, undefined);
+  assert.equal(lean.window.projectBridge.governanceState, undefined);
+  assert.equal(lean.window.projectBridge.onGovernanceProgress, undefined);
+  assert.equal(lean.window.projectBridge.onGovernanceDone, undefined);
+  assert.equal(typeof lean.window.projectBridge.list, 'function');
+  assert.equal(typeof lean.window.projectBridge.storageInspect, 'function');
+  assert.equal(typeof lean.window.projectBridge.openFolder, 'function');
 });
 

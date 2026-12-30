@@ -451,6 +451,7 @@ fn combine_hook_notes(a: Option<String>, b: Option<String>) -> Option<String> {
 
 /// Pure hook dispatcher returning `(exit_code, optional_stdout, optional_stderr)`
 /// so protocol semantics across Claude Code / Codex / Qoder / Gemini CLI / Cursor are unit-tested.
+#[cfg(test)]
 pub fn dispatch_hook_event(
     usage_dir: &Path,
     event: &str,

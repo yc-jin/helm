@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { IconBolt, IconFolder } from "@tabler/icons-react";
 import { AgentMark, EmptyState, OutlineNav, SearchField, Sheet } from "@ui/kit";
-import { createSessionsModel, getGlobals, getSettingsHost, showView, useSessionsHost, type SessionRow } from "@ui/data";
+import { createSessionsModel, getGlobals, getSettingsHost, showView, useSessionsHost, useWorkbenchExtensions, type SessionRow } from "@ui/data";
 import { projectNavigation, useProjectSelection } from "@ui/data/project-host";
 import { useUsageHost } from "@ui/data/usage-host";
 import { openRecapSheet } from "../stats/recap-sheet";
@@ -14,7 +14,7 @@ const PAGES: { view: "quota" | "usage" | "cost" | "logs" | "projects" | "session
 const RECENT = 8, SESSIONS = 24, PROJECTS = 8;
 
 function Switcher({ onClose }: { onClose: () => void }) {
-  const host = useSessionsHost(), usageHost = useUsageHost(false), data = host.get(), agents = getGlobals().agentCatalog.agents, [query, setQuery] = useState(""), [at, setAt] = useState(0);
+  const host = useSessionsHost(), usageHost = useUsageHost(false), extensionsEnabled = useWorkbenchExtensions(), data = host.get(), agents = getGlobals().agentCatalog.agents, [query, setQuery] = useState(""), [at, setAt] = useState(0);
   const projState = useProjectSelection();
   const rawTrim = query.trim();
   const commandOnly = rawTrim.startsWith(">");
@@ -48,9 +48,9 @@ function Switcher({ onClose }: { onClose: () => void }) {
         getSettingsHost().theme.set(isDark ? "light" : "dark");
       },
     },
-    {
+    ...(extensionsEnabled ? [{
       key: "cmd:board",
-      kind: "command",
+      kind: "command" as const,
       label: "打开 Agent 互联看板",
       meta: "查看多 Agent 实时动态与手动通知",
       run: () => {
@@ -59,7 +59,7 @@ function Switcher({ onClose }: { onClose: () => void }) {
         showView("projects");
         window.dispatchEvent(new Event("projects-open-board"));
       },
-    },
+    }] : []),
     {
       key: "cmd:recap-today",
       kind: "command",
@@ -114,7 +114,7 @@ function Switcher({ onClose }: { onClose: () => void }) {
         void window.windowBridge?.toggleMini?.();
       },
     }] : []),
-  ], [onClose, usageHost]);
+  ], [extensionsEnabled, onClose, usageHost]);
 
   const entries = useMemo<Entry[]>(() => {
     const has = (...values: (string | null | undefined)[]) => !needle || values.some(value => value?.toLowerCase().includes(needle));

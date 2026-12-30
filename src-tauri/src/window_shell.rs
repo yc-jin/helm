@@ -184,6 +184,7 @@ pub(crate) fn show_main(window: &WebviewWindow) -> tauri::Result<()> {
 pub struct WindowState {
     pub focused: bool,
     pub maximized: bool,
+    pub workbench_extensions: bool,
 }
 
 #[tauri::command]
@@ -191,6 +192,7 @@ pub fn desktop_state(window: WebviewWindow) -> Result<WindowState, String> {
     Ok(WindowState {
         focused: window.is_focused().map_err(rejected)?,
         maximized: window.is_maximized().map_err(rejected)?,
+        workbench_extensions: cfg!(feature = "workbench-extensions"),
     })
 }
 
@@ -205,7 +207,14 @@ pub fn publish_state(window: &Window) {
                 eprintln!("{code}");
             }
         }
-        let _ = window.emit("window:state", WindowState { focused, maximized });
+        let _ = window.emit(
+            "window:state",
+            WindowState {
+                focused,
+                maximized,
+                workbench_extensions: cfg!(feature = "workbench-extensions"),
+            },
+        );
     }
 }
 

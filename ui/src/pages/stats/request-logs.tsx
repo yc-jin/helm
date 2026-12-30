@@ -531,26 +531,19 @@ export function RequestLogsPane({ active }: { active: boolean }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-4" data-request-logs>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <AgentFilter
-          size="compact"
-          display="icon"
-          aria-label="按 Agent 筛选请求日志"
-          value={uState.agent}
-          onChange={id => usageHost.set({ agent: id })}
-          agents={agentOptions}
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-52">
-            <SearchField
-              variant="filled"
-              value={search}
-              onChange={setSearch}
-              placeholder="筛选模型、供应商或应用…"
-              aria-label="筛选请求日志"
+      <div className="flex flex-col gap-3" data-request-logs-filters>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="max-w-full">
+            <AgentFilter
+              size="compact"
+              display="icon"
+              aria-label="按 Agent 筛选请求日志"
+              value={uState.agent}
+              onChange={id => usageHost.set({ agent: id })}
+              agents={agentOptions}
             />
           </div>
-          <div className="flex items-center gap-1" data-request-logs-sort>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5" data-request-logs-sort>
             <Select
               value={sortBy}
               onChange={v => setSortBy(v as RequestLogSortBy)}
@@ -572,23 +565,34 @@ export function RequestLogsPane({ active }: { active: boolean }) {
             />
           </div>
         </div>
-      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2" data-request-logs-anomalies>
-        <Segmented
-          size="compact"
-          value={anomaly}
-          onChange={v => setAnomaly(v as RequestLogAnomaly)}
-          aria-label="按异常特征快速筛选"
-          items={[
-            { value: "all", label: "全部" },
-            { value: "slow", label: "慢请求 >15s" },
-            { value: "lowCache", label: "低缓存 <50%" },
-            { value: "highTokens", label: "高耗 ≥100K" },
-            { value: "unpriced", label: "未定价" },
-            { value: "conflict", label: "计量冲突" },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-52 flex-1">
+            <SearchField
+              variant="filled"
+              value={search}
+              onChange={setSearch}
+              placeholder="筛选模型、供应商或应用…"
+              aria-label="筛选请求日志"
+            />
+          </div>
+          <div className="shrink-0" data-request-logs-anomalies>
+            <Segmented
+              size="compact"
+              value={anomaly}
+              onChange={v => setAnomaly(v as RequestLogAnomaly)}
+              aria-label="按异常特征快速筛选"
+              items={[
+                { value: "all", label: "全部" },
+                { value: "slow", label: "慢请求 >15s" },
+                { value: "lowCache", label: "低缓存 <50%" },
+                { value: "highTokens", label: "高耗 ≥100K" },
+                { value: "unpriced", label: "未定价" },
+                { value: "conflict", label: "计量冲突" },
+              ]}
+            />
+          </div>
+        </div>
       </div>
 
       <Card>

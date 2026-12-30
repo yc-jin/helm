@@ -1,4 +1,4 @@
-export { getUsageBridge, getQuotaBridge, getWindowBridge, useBridge } from "./bridges";
+export { getUsageBridge, getQuotaBridge, getWindowBridge, useBridge, isWorkbenchExtensionsEnabled, setWorkbenchExtensionsEnabled, useWorkbenchExtensions } from "./bridges";
 export type { UsageBridge, QuotaBridge, WindowBridge, BridgeState, BridgeOptions } from "./bridges";
 export { getGlobals } from "./globals";
 export type { UsedModel, PricingGap, PriceRowView, GapStatus, SuggestionsView, BillingDraft, EditorHeading, ModelStats } from "./globals";

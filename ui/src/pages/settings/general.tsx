@@ -4,7 +4,7 @@ import { useDesktopShell } from "@ui/data/shell-host";
 import { openGuide } from "../quota/guide";
 import { openProductTour } from "../tour/trigger";
 import { isInteractiveDemoMode } from "@ui/data/demo-mode";
-import { getGlobals, getSettingsHost, setMotionPreference, showView, useMotionPreference, useProfile, useTheme, useViewActive, type MotionPreference, type ThemePreference } from "@ui/data";
+import { getGlobals, getSettingsHost, setMotionPreference, showView, useMotionPreference, useProfile, useTheme, useViewActive, useWorkbenchExtensions, type MotionPreference, type ThemePreference } from "@ui/data";
 import { Block, Section, useSettingsSectionActive } from "./search";
 import { WidgetLayouts } from "./widgets";
 
@@ -81,19 +81,20 @@ export function General({ onEditProfile }: { onEditProfile: () => void }) {
     : [{ value: hotkey.accelerator, label: `${hotkey.accelerator}（自定义）` }, ...HOTKEY_PRESETS.map(v => ({ value: v, label: v }))];
   const changeStart = (value: string) => { setStart(value); try { localStorage.setItem(START_KEY, value); } catch { /* Stays the default next time. */ } };
   const canOpenGuide = Boolean(window.usageBridge || isInteractiveDemoMode());
+  const extensionsEnabled = useWorkbenchExtensions();
   return <Section name="general" title="常规">
     <Block keywords="引导 首次 教程 使用 说明 连接 Agent 快速开始 导览">
       <Card title="快速开始">
         <div>
           <SettingRow
             title="功能导览"
-            description="走一遍概览、统计、全机空间清理、Agent 互联看板和会话阅读"
+            description={extensionsEnabled ? "走一遍概览、统计、全机空间清理、Agent 互联看板和会话阅读" : "走一遍概览、统计、全机空间清理和会话阅读"}
             control={<span data-settings-tour><Button variant="primary" size="compact" onClick={() => { openProductTour(); }}>{"开始"}</Button></span>}
           />
           {canOpenGuide ? (
             <SettingRow
               title="连接本机工具"
-              description="检查这台电脑上装了哪些 AI 编程工具，顺手接上额度账号或 MCP"
+              description={extensionsEnabled ? "检查这台电脑上装了哪些 AI 编程工具，顺手接上额度账号或 MCP" : "检查这台电脑上装了哪些 AI 编程工具，顺手接上额度账号"}
               control={<span data-settings-guide><Button variant="secondary" size="compact" onClick={() => { openGuide(); }}>{"打开向导"}</Button></span>}
             />
           ) : null}

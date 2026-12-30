@@ -245,5 +245,5 @@ export type ProviderAction = { action: "refresh" | "cancel" | "remove"; id: stri
 export interface ConnectionRow { agent: string; name: string; custom: boolean; archived: boolean; usage: { state: string; lastState: string | null; observedRecords: number | null; lastSuccess: Timestamp | null; checkedAt: Timestamp | null }; quota: { capability: string; connectionState: string; connections: number | null; loginRequired: number | null; failed: number | null; refreshing: number | null; duplicates: number | null; freshness: Record<Freshness["state"], number> | null; latestSuccess: Timestamp | null; oldestSuccess: Timestamp | null; latestAttempt: Timestamp | null; cliAvailable: boolean | null; cacheRecovered: boolean | null; resourceCoverage?: Record<Freshness["state"], number>; partialConnections?: number } }
 export interface Connections { schemaVersion: "SourceConnectionsV1"; observedAt: Timestamp; rows: ConnectionRow[] }
 export interface ConnectionsV2 extends Omit<Connections, "schemaVersion"> { schemaVersion: "SourceConnectionsV2" }
-export interface WindowState { focused: boolean; maximized: boolean }
+export interface WindowState { focused: boolean; maximized: boolean; workbenchExtensions?: boolean }
 export type ViewName = "settings" | "sources" | "sessions" | "projects" | "quota" | "stats";

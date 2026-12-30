@@ -79,6 +79,22 @@ pub fn pack_iterable<Row: Borrow<Value>>(
     .as_object()
     .ok_or(InvalidSessionList)?;
     let header = session_list::select_header(source, catalog)?;
+    let mut selected = Vec::new();
+    for raw in sessions {
+        if selected.len() >= MAX_SESSIONS {
+            return Err(InvalidSessionList);
+        }
+        selected.push(session_list::select_row(raw.borrow(), catalog)?);
+    }
+    pack_selected(header, selected)
+}
+
+/// Encode already-validated `SessionList` header + `SessionRow` items directly into the wire frame
+/// without an extra `serde_json::Value` serialize → `select_row` deserialize round-trip.
+pub(crate) fn pack_selected(
+    header: SessionList,
+    sessions: impl IntoIterator<Item = session_list::SessionRow>,
+) -> Result<SessionListBytes, InvalidSessionList> {
     let mut agents: IndexSet<String> = header.unattributed.keys().cloned().collect();
     let mut dictionary = Dictionaries::default();
     let (mut rows, mut days, mut day_perf, mut row_perf, mut row_model_stats, mut row_subagents) = (
@@ -89,12 +105,11 @@ pub fn pack_iterable<Row: Borrow<Value>>(
         Vec::new(),
         Vec::new(),
     );
-    for raw in sessions {
+    for row in sessions {
         if rows.len() >= MAX_SESSIONS {
             return Err(InvalidSessionList);
         }
         let row_index = rows.len();
-        let row = session_list::select_row(raw.borrow(), catalog)?;
         agents.insert(row.agent.to_owned());
         let begin = days.len();
         for day in row.days {

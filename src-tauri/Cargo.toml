@@ -12,16 +12,16 @@ path = "src/main.rs"
 workspace = true
 
 [features]
-# Default enables full local workbench extensions; public lean releases pass `--no-default-features`
-# to disable the 78 governance_*/mesh_* IPC commands and --mcp-server/--hook entrypoints.
+# Default enables full workbench extensions (frozen maintenance: Agent Comm Board, MCP, hooks & guardrails).
+# Optional lean builds pass `--no-default-features` to compile out governance_*/mesh_* commands and CLI entrypoints.
 default = ["workbench-extensions"]
-workbench-extensions = []
+workbench-extensions = ["dep:helm-agent-mesh"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-helm-agent-mesh = { path = "../crates/helm-agent-mesh" }
+helm-agent-mesh = { path = "../crates/helm-agent-mesh", optional = true }
 helm-governance = { path = "../crates/helm-governance" }
 project-workspace = { path = "../crates/project-workspace" }
 quota-engine = { path = "../crates/quota-engine" }

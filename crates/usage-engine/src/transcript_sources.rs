@@ -24,6 +24,9 @@ const MAX_HEADERS: usize = 5000;
 const HEAD: usize = 64 * 1024;
 const MAX_SUBAGENTS: usize = 4096;
 const MAX_PATH_HINTS: usize = 512;
+const MAX_ROOT_LIST_CACHE: usize = 64;
+const MAX_SUBAGENT_DIR_CACHE: usize = 128;
+const ROOT_LIST_TTL_SECS: u64 = 30;
 
 #[derive(Clone)]
 struct PathHint {
@@ -31,8 +34,90 @@ struct PathHint {
     dir_epochs: Vec<(PathBuf, Option<i64>)>,
 }
 
+#[derive(Clone)]
+struct RootListEntry {
+    listed_at: std::time::Instant,
+    root_mtime: Option<i64>,
+    files: Vec<PathBuf>,
+}
+
+#[derive(Clone)]
+struct SubagentDirCache {
+    listed_at: std::time::Instant,
+    dir_mtime: Option<i64>,
+    by_session: HashMap<String, Vec<PathBuf>>,
+}
+
 static PATH_HINT_CACHE: LazyLock<Mutex<HashMap<(Format, String, Vec<String>), PathHint>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+static ROOT_LIST_CACHE: LazyLock<Mutex<HashMap<(Format, String), RootListEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+static SUBAGENT_DIR_CACHE: LazyLock<Mutex<HashMap<(Format, PathBuf), SubagentDirCache>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn clear_source_caches() {
+    if let Ok(mut guard) = PATH_HINT_CACHE.lock() {
+        guard.clear();
+    }
+    if let Ok(mut guard) = ROOT_LIST_CACHE.lock() {
+        guard.clear();
+    }
+    if let Ok(mut guard) = SUBAGENT_DIR_CACHE.lock() {
+        guard.clear();
+    }
+}
+
+fn root_watch_dir(format: Format, root: &str) -> PathBuf {
+    if format == Format::Continue {
+        if let Some(sessions) = Path::new(root)
+            .parent()
+            .and_then(Path::parent)
+            .map(|p| p.join("sessions"))
+        {
+            return sessions;
+        }
+    }
+    PathBuf::from(root)
+}
+
+fn cached_format_list(format: Format, root: &str, force_refresh: bool) -> Vec<PathBuf> {
+    // DeepSeek creates multi-generation files (`gen2.jsonl`) inside nested session folders
+    // without bumping top-level root mtime; always walk fresh so newer generations are never stale.
+    if format == Format::DeepSeek {
+        return format.list(root);
+    }
+    let watch_dir = root_watch_dir(format, root);
+    let root_mtime = dir_mtime_ms(&watch_dir);
+    let key = (format, root.to_owned());
+    if !force_refresh {
+        if let Ok(guard) = ROOT_LIST_CACHE.lock() {
+            if let Some(entry) = guard.get(&key) {
+                if entry.listed_at.elapsed().as_secs() < ROOT_LIST_TTL_SECS
+                    && entry.root_mtime == root_mtime
+                {
+                    return entry.files.clone();
+                }
+            }
+        }
+    }
+    let files = format.list(root);
+    if let Ok(mut guard) = ROOT_LIST_CACHE.lock() {
+        if guard.len() >= MAX_ROOT_LIST_CACHE {
+            guard.clear();
+        }
+        guard.insert(
+            key,
+            RootListEntry {
+                listed_at: std::time::Instant::now(),
+                root_mtime,
+                files: files.clone(),
+            },
+        );
+    }
+    files
+}
 
 fn dir_mtime_ms(dir: &Path) -> Option<i64> {
     let meta = fs::metadata(dir).ok()?;
@@ -164,6 +249,9 @@ fn header_matches(file: &Path, format: Format, id: &str) -> bool {
     let Ok(head) = reader.read_prefix(HEAD) else {
         return false;
     };
+    if memchr::memmem::find(&head, id.as_bytes()).is_none() {
+        return false;
+    }
     head.split(|byte| *byte == b'\n')
         .filter_map(|line| serde_json::from_str::<Value>(&String::from_utf8_lossy(line)).ok())
         .any(|row| match format {
@@ -174,6 +262,32 @@ fn header_matches(file: &Path, format: Format, id: &str) -> bool {
             Format::Pi => row["id"] == id,
             _ => false,
         })
+}
+
+fn extract_sibling_session_ids(file: &Path) -> Vec<String> {
+    let Ok(mut reader) = open_jsonl(file) else {
+        return Vec::new();
+    };
+    let Ok(head) = reader.read_prefix(HEAD) else {
+        return Vec::new();
+    };
+    if memchr::memmem::find(&head, b"\"sessionId\"").is_none() {
+        return Vec::new();
+    }
+    let mut ids = Vec::new();
+    for line in head.split(|byte| *byte == b'\n') {
+        if memchr::memmem::find(line, b"\"sessionId\"").is_none() {
+            continue;
+        }
+        if let Ok(row) = serde_json::from_str::<Value>(&String::from_utf8_lossy(line)) {
+            if let Some(sid) = row["sessionId"].as_str().filter(|s| !s.is_empty()) {
+                if !ids.iter().any(|existing: &String| existing == sid) {
+                    ids.push(sid.to_owned());
+                }
+            }
+        }
+    }
+    ids
 }
 
 fn gemini_id(file: &Path) -> Option<String> {
@@ -284,55 +398,112 @@ fn main_file(
             return Ok(found);
         }
     }
-    let mut paths = Vec::new();
-    for root in roots {
-        control.check()?;
-        if format == Format::Antigravity {
-            let descend = |directory: &str, name: &str| {
-                let path = Path::new(directory);
-                let brain =
-                    |path: &Path| path.file_name().and_then(|name| name.to_str()) == Some("brain");
-                if brain(path) {
-                    return name == id;
-                }
-                if path.parent().is_some_and(brain) {
-                    return name == ".system_generated";
-                }
-                if path
-                    .file_name()
-                    .is_some_and(|name| name == ".system_generated")
-                    && path.parent().and_then(Path::parent).is_some_and(brain)
+    let collect_paths = |force_refresh: bool| -> Result<Vec<PathBuf>, ReaderError> {
+        let mut paths = Vec::new();
+        for root in roots {
+            control.check()?;
+            if format == Format::Antigravity {
+                let descend = |directory: &str, name: &str| {
+                    let path = Path::new(directory);
+                    let brain = |path: &Path| {
+                        path.file_name().and_then(|name| name.to_str()) == Some("brain")
+                    };
+                    if brain(path) {
+                        return name == id;
+                    }
+                    if path.parent().is_some_and(brain) {
+                        return name == ".system_generated";
+                    }
+                    if path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        == Some(".system_generated")
+                        && path.parent().and_then(Path::parent).is_some_and(brain)
+                    {
+                        return name == "logs";
+                    }
+                    true
+                };
+                if let Ok(listed) =
+                    policy::files_under("antigravity", root, &mut Audit::new(), Some(&descend))
                 {
-                    return name == "logs";
+                    paths.extend(listed.files.into_iter().map(PathBuf::from));
                 }
-                true
-            };
-            if let Ok(listed) =
-                policy::files_under("antigravity", root, &mut Audit::new(), Some(&descend))
-            {
-                paths.extend(listed.files.into_iter().map(PathBuf::from));
+            } else {
+                paths.extend(cached_format_list(format, root, force_refresh));
             }
-        } else {
-            paths.extend(format.list(root));
+        }
+        Ok(paths)
+    };
+
+    let pick_best = |matching: &[&PathBuf]| -> Option<PathBuf> {
+        let mut best = None;
+        for file in matching {
+            if let Ok(epoch) = transcript_lines::epoch(file) {
+                let modified = matches!(format, Format::Codex | Format::Claude | Format::Gemini)
+                    .then_some(epoch.modified);
+                let size_rank = if format == Format::DeepSeek {
+                    version(file)
+                } else {
+                    epoch.length
+                };
+                let preferred = match format {
+                    Format::Gemini | Format::Codex | Format::Claude => file
+                        .extension()
+                        .is_some_and(|extension| extension == "jsonl"),
+                    Format::Antigravity => full_antigravity(file),
+                    Format::Kimi => file
+                        .parent()
+                        .and_then(Path::file_name)
+                        .is_some_and(|name| name == "main"),
+                    _ => false,
+                };
+                let size_rank = if format == Format::Antigravity {
+                    0
+                } else {
+                    size_rank
+                };
+                let key = (preferred, size_rank, modified);
+                if best.as_ref().is_none_or(|(_, previous)| key > *previous) {
+                    best = Some(((*file).to_owned(), key));
+                }
+            }
+        }
+        best.map(|(path, _)| path)
+    };
+
+    // Fast path 1: try `by_name` on cached directory listing (0 walks on hit).
+    let mut paths = collect_paths(false)?;
+    let cached_name_hits: Vec<&PathBuf> = paths.iter().filter(|f| by_name(f, format, id)).collect();
+    if let Some(found) = pick_best(&cached_name_hits) {
+        return Ok(found);
+    }
+
+    // Fast path 2: on `by_name` miss for cached formats, refresh the directory list BEFORE
+    // ever entering the expensive `MAX_HEADERS` content scan so brand-new nested session files
+    // resolve immediately without scanning thousands of stale files.
+    if format != Format::Antigravity && format != Format::DeepSeek {
+        paths = collect_paths(true)?;
+        let fresh_name_hits: Vec<&PathBuf> =
+            paths.iter().filter(|f| by_name(f, format, id)).collect();
+        if let Some(found) = pick_best(&fresh_name_hits) {
+            return Ok(found);
         }
     }
-    let mut matching: Vec<_> = paths
-        .iter()
-        .filter(|file| by_name(file, format, id))
-        .collect();
-    if matching.is_empty()
-        && matches!(
-            format,
-            Format::Codex
-                | Format::Claude
-                | Format::Qoder
-                | Format::WorkBuddy
-                | Format::Gemini
-                | Format::Pi
-                | Format::Qwen
-                | Format::DeepSeek
-        )
-    {
+
+    // Slow fallback: header inspection on the fresh listing only when filename does not carry `id`.
+    let mut header_hits: Vec<&PathBuf> = Vec::new();
+    if matches!(
+        format,
+        Format::Codex
+            | Format::Claude
+            | Format::Qoder
+            | Format::WorkBuddy
+            | Format::Gemini
+            | Format::Pi
+            | Format::Qwen
+            | Format::DeepSeek
+    ) {
         for path in paths
             .iter()
             .filter(|file| {
@@ -348,44 +519,11 @@ fn main_file(
         {
             control.check()?;
             if header_matches(path, format, id) {
-                matching.push(path);
+                header_hits.push(path);
             }
         }
     }
-    let mut best = None;
-    for file in matching {
-        if let Ok(epoch) = transcript_lines::epoch(file) {
-            let modified = matches!(format, Format::Codex | Format::Claude | Format::Gemini)
-                .then_some(epoch.modified);
-            let size_rank = if format == Format::DeepSeek {
-                version(file)
-            } else {
-                epoch.length
-            };
-            let preferred = match format {
-                Format::Gemini | Format::Codex | Format::Claude => file
-                    .extension()
-                    .is_some_and(|extension| extension == "jsonl"),
-                Format::Antigravity => full_antigravity(file),
-                Format::Kimi => file
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|name| name == "main"),
-                _ => false,
-            };
-            let size_rank = if format == Format::Antigravity {
-                0
-            } else {
-                size_rank
-            };
-            let key = (preferred, size_rank, modified);
-            if best.as_ref().is_none_or(|(_, previous)| key > *previous) {
-                best = Some((file, key));
-            }
-        }
-    }
-    best.map(|(path, _)| path.to_owned())
-        .ok_or(ReaderError::NotFound)
+    pick_best(&header_hits).ok_or(ReaderError::NotFound)
 }
 
 fn version(file: &Path) -> u64 {
@@ -430,17 +568,53 @@ fn subagents(
     let mut files = placed_subagents(parent, &[path_name(main), "subagents"], format.name());
     files.retain(|file| agent_file(file));
     if !agent_file(main) {
-        if let Ok(entries) = fs::read_dir(parent) {
+        let current_mtime = dir_mtime_ms(parent);
+        let cache_key = (format, parent.to_path_buf());
+        let cached_matches = if current_mtime.is_some() {
+            SUBAGENT_DIR_CACHE.lock().ok().and_then(|guard| {
+                guard
+                    .get(&cache_key)
+                    .filter(|entry| {
+                        entry.dir_mtime == current_mtime
+                            && entry.listed_at.elapsed().as_secs() < ROOT_LIST_TTL_SECS
+                    })
+                    .map(|entry| entry.by_session.get(id).cloned().unwrap_or_default())
+            })
+        } else {
+            None
+        };
+        if let Some(hits) = cached_matches {
+            files.extend(hits);
+        } else if let Ok(entries) = fs::read_dir(parent) {
             let mut siblings: Vec<_> = entries
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
                 .filter(|file| agent_file(file))
                 .collect();
             siblings.sort();
+            let mut by_session: HashMap<String, Vec<PathBuf>> = HashMap::new();
             for sibling in siblings.into_iter().take(MAX_HEADERS) {
                 control.check()?;
-                if header_matches(&sibling, format, id) {
-                    files.push(sibling);
+                for sid in extract_sibling_session_ids(&sibling) {
+                    by_session.entry(sid).or_default().push(sibling.clone());
+                }
+            }
+            if let Some(hits) = by_session.get(id) {
+                files.extend(hits.iter().cloned());
+            }
+            if current_mtime.is_some() {
+                if let Ok(mut guard) = SUBAGENT_DIR_CACHE.lock() {
+                    if guard.len() >= MAX_SUBAGENT_DIR_CACHE {
+                        guard.clear();
+                    }
+                    guard.insert(
+                        cache_key,
+                        SubagentDirCache {
+                            listed_at: std::time::Instant::now(),
+                            dir_mtime: current_mtime,
+                            by_session,
+                        },
+                    );
                 }
             }
         }
@@ -663,4 +837,135 @@ pub fn prepare_codex(
     source.decode = Decode::Codex { events: !messages };
     reader.rewind()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    static TEST_CACHE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+    #[test]
+    fn brand_new_nested_file_within_cache_ttl_resolves_via_fresh_by_name() {
+        let _guard = TEST_CACHE_LOCK.lock().expect("lock");
+        clear_source_caches();
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path().join("sessions");
+        let nested = root.join("2026").join("12").join("30");
+        fs::create_dir_all(&nested).expect("mkdir");
+
+        let old_id = "019c1111-1111-7111-8111-111111111111";
+        let new_id = "019c2222-2222-7222-8222-222222222222";
+        let old_file = nested.join(format!("rollout-2026-12-30T10-00-00-{old_id}.jsonl"));
+        fs::write(
+            &old_file,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{old_id}\"}}}}\n"),
+        )
+        .expect("write old");
+
+        let root_str = root.to_string_lossy().to_string();
+        let roots = vec![root_str.clone()];
+        let control = TranscriptControl::default();
+
+        // Populate ROOT_LIST_CACHE on the first resolution.
+        let resolved_old =
+            Sources::resolve_file_with_stamp(Format::Codex, old_id, &roots, None, &control)
+                .expect("resolve old");
+        assert_eq!(resolved_old.sources[0].path, old_file);
+        {
+            let cache = ROOT_LIST_CACHE.lock().expect("root cache");
+            let entry = cache
+                .get(&(Format::Codex, root_str.clone()))
+                .expect("root cache populated");
+            assert_eq!(entry.files.len(), 1);
+        }
+
+        // Create a brand-new file inside the already-existing nested subdir within the 30s TTL
+        // (top-level root mtime does not change). Resolution must refresh `by_name` immediately
+        // instead of failing or scanning stale headers.
+        let new_file = nested.join(format!("rollout-2026-12-30T10-05-00-{new_id}.jsonl"));
+        fs::write(
+            &new_file,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{new_id}\"}}}}\n"),
+        )
+        .expect("write new");
+
+        let resolved_new =
+            Sources::resolve_file_with_stamp(Format::Codex, new_id, &roots, None, &control)
+                .expect("resolve new nested file within TTL");
+        assert_eq!(resolved_new.sources[0].path, new_file);
+        {
+            let cache = ROOT_LIST_CACHE.lock().expect("root cache refreshed");
+            let entry = cache
+                .get(&(Format::Codex, root_str))
+                .expect("root cache entry present");
+            assert!(entry.files.contains(&new_file));
+        }
+
+        clear_source_caches();
+        assert!(ROOT_LIST_CACHE.lock().expect("root cache cleared").is_empty());
+    }
+
+    #[test]
+    fn claude_sibling_subagents_cached_in_subagent_dir_cache() {
+        let _guard = TEST_CACHE_LOCK.lock().expect("lock");
+        clear_source_caches();
+        let dir = tempdir().expect("tempdir");
+        let proj = dir.path().join("project-a");
+        fs::create_dir_all(&proj).expect("mkdir");
+
+        let main_id = "claude-main-session-01";
+        let main_file = proj.join(format!("{main_id}.jsonl"));
+        fs::write(
+            &main_file,
+            format!("{{\"type\":\"user\",\"sessionId\":\"{main_id}\",\"message\":{{\"content\":\"hi\"}}}}\n"),
+        )
+        .expect("write main");
+
+        let mut expected_hits = Vec::new();
+        for idx in 0..210usize {
+            let sid = if idx % 70 == 0 {
+                main_id.to_owned()
+            } else {
+                format!("other-session-{idx}")
+            };
+            let sibling = proj.join(format!("agent-sub-{idx:03}.jsonl"));
+            fs::write(
+                &sibling,
+                format!("{{\"type\":\"assistant\",\"sessionId\":\"{sid}\",\"message\":{{\"content\":\"ok\"}}}}\n"),
+            )
+            .expect("write sibling");
+            if sid == main_id {
+                expected_hits.push(sibling);
+            }
+        }
+        assert_eq!(expected_hits.len(), 3);
+
+        let control = TranscriptControl::default();
+        let first = subagents(&main_file, main_id, Format::Claude, &control).expect("first subagents");
+        assert_eq!(first, expected_hits);
+
+        {
+            let cache = SUBAGENT_DIR_CACHE.lock().expect("subagent cache");
+            let entry = cache
+                .get(&(Format::Claude, proj.clone()))
+                .expect("subagent dir cached");
+            assert_eq!(
+                entry.by_session.get(main_id).map(Vec::len),
+                Some(3)
+            );
+        }
+
+        // Second call must hit SUBAGENT_DIR_CACHE with identical result.
+        let second =
+            subagents(&main_file, main_id, Format::Claude, &control).expect("second subagents");
+        assert_eq!(second, expected_hits);
+
+        clear_source_caches();
+        assert!(SUBAGENT_DIR_CACHE
+            .lock()
+            .expect("subagent cache cleared")
+            .is_empty());
+    }
 }

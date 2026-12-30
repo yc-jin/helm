@@ -131,6 +131,9 @@ CREATE INDEX IF NOT EXISTS idx_records_active_tsms_ts_id
     ON records(is_duplicate, ts_ms DESC, timestamp DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_at
     ON sessions(at DESC) WHERE at IS NOT NULL AND at != '';
+CREATE INDEX IF NOT EXISTS idx_records_unattributed_v2
+    ON records(is_duplicate, COALESCE(session_key, ''), seq_order, agent, ts_ms, session_key)
+    WHERE is_duplicate = 0 AND COALESCE(session_key, '') = '';
 CREATE INDEX IF NOT EXISTS idx_records_seq_order
     ON records(seq_order);
 "#;
@@ -1360,7 +1363,13 @@ impl LedgerDb {
                  CREATE INDEX IF NOT EXISTS idx_records_active_tsms_ts_id
                     ON records(is_duplicate, ts_ms DESC, timestamp DESC, id DESC);
                  CREATE INDEX IF NOT EXISTS idx_sessions_at
-                    ON sessions(at DESC) WHERE at IS NOT NULL AND at != '';",
+                    ON sessions(at DESC) WHERE at IS NOT NULL AND at != '';
+                 DROP INDEX IF EXISTS idx_records_unattributed;
+                 CREATE INDEX IF NOT EXISTS idx_records_unattributed_v2
+                    ON records(is_duplicate, COALESCE(session_key, ''), seq_order, agent, ts_ms, session_key)
+                    WHERE is_duplicate = 0 AND COALESCE(session_key, '') = '';
+                 CREATE INDEX IF NOT EXISTS idx_records_seq_order
+                    ON records(seq_order);",
             );
             Ok(c)
         })
@@ -1905,6 +1914,10 @@ impl LedgerDb {
             .prepare_cached(
                 "SELECT session_key, agent, at FROM sessions
                  WHERE at IS NOT NULL AND at != ''
+                   AND NOT EXISTS (
+                       SELECT 1 FROM records r
+                       WHERE r.is_duplicate = 0 AND r.session_key = sessions.session_key
+                   )
                  ORDER BY at DESC
                  LIMIT ?1",
             )
@@ -3807,7 +3820,7 @@ impl LedgerDb {
             .conn
             .prepare_cached(
                 "SELECT agent, COALESCE(ts_ms, 0) FROM records
-                 WHERE is_duplicate = 0 AND (session_key IS NULL OR session_key = '')
+                 WHERE is_duplicate = 0 AND COALESCE(session_key, '') = ''
                  ORDER BY seq_order ASC",
             )
             .map_err(|_| "LOCAL_STORAGE_INVALID".to_owned())?;
@@ -4453,5 +4466,64 @@ mod uri_tests {
         let paged = super::LedgerDb::search_sessions_readonly(dir.path(), None, Some("codex"), None, None, 5);
         assert_eq!(paged["count"], 5);
         assert_eq!(paged["truncated"], true);
+    }
+
+    #[test]
+    fn stream_unattributed_timestamps_uses_covering_index_without_temp_btree() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut records = serde_json::Map::new();
+        for i in 0..200 {
+            let mut rec = serde_json::json!({
+                "id": format!("r-{i:04}"),
+                "agent": "codex",
+                "model": "gpt-5",
+                "timestamp": "2026-12-30T08:00:00Z",
+                "totalTokens": 100.0
+            });
+            if i >= 5 {
+                rec["sessionKey"] = serde_json::json!(format!("codex:s-{i:04}"));
+            }
+            records.insert(format!("r-{i:04}"), rec);
+        }
+        let initial = serde_json::json!({
+            "version": 1,
+            "deviceId": "dev-unattr",
+            "salt": "salt-unattr",
+            "sequence": 1,
+            "updatedAt": "2026-12-30T08:00:00Z",
+            "records": records,
+            "duplicateIds": {},
+            "sessions": {},
+            "statuses": {}
+        });
+        let (db, _meta) = super::LedgerDb::create_fresh(dir.path(), &initial).unwrap();
+
+        let query = "EXPLAIN QUERY PLAN SELECT agent, COALESCE(ts_ms, 0) FROM records \
+                     WHERE is_duplicate = 0 AND COALESCE(session_key, '') = '' \
+                     ORDER BY seq_order ASC";
+        let mut plan_rows = Vec::new();
+        {
+            let mut stmt = db.conn.prepare(query).unwrap();
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(3))
+                .unwrap();
+            for row in rows {
+                plan_rows.push(row.unwrap());
+            }
+        }
+        let joined = plan_rows.join(" | ");
+        assert!(
+            joined.contains("COVERING INDEX idx_records_unattributed_v2"),
+            "expected covering index idx_records_unattributed_v2, got: {joined}"
+        );
+        assert!(
+            !joined.contains("TEMP B-TREE"),
+            "unexpected TEMP B-TREE sort in plan: {joined}"
+        );
+
+        let mut streamed = Vec::new();
+        db.stream_unattributed_timestamps(|ag, ts| streamed.push((ag, ts)))
+            .unwrap();
+        assert_eq!(streamed.len(), 5);
     }
 }

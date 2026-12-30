@@ -431,6 +431,12 @@ test('Tauri IPC commands invoked by ui/src/data/bridges.ts exist in src-tauri/sr
   assert.ok(buildRs.includes('-Wl,--stack,8388608'), 'src-tauri/build.rs must configure -Wl,--stack,8388608 for Windows GNU builds');
   const pkgPs1 = fs.readFileSync(path.join(ROOT, 'scripts/m1/package-tauri-release-windows.ps1'), 'utf8');
   assert.ok(pkgPs1.includes('scripts/m1/check-pe-stack.js'), 'package-tauri-release-windows.ps1 must run scripts/m1/check-pe-stack.js before packaging');
+
+  // Guard end-to-end workbenchExtensions capability plumbing so lean builds never show zombie board UI.
+  const windowShellRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/window_shell.rs'), 'utf8');
+  assert.ok(windowShellRs.includes('pub workbench_extensions: bool'), 'window_shell.rs WindowState must expose workbench_extensions');
+  assert.ok(reader.includes('__helmCapabilities'), 'reader.rs must inject __helmCapabilities synchronously via initialization_script');
+  assert.ok(bridges.includes('isWorkbenchExtensionsEnabled'), 'bridges.ts must gate extension methods with isWorkbenchExtensionsEnabled()');
 });
 
 test('JS backend persists state files through src/m1/fs-atomic.js (no unapproved bare writeFileSync)', () => {

@@ -22,9 +22,9 @@ on:
           - unsigned
           - custom
       enable_extensions:
-        description: 'Include governance/mesh workbench extensions (false = lean public release disabling governance_*/mesh_* commands)'
+        description: 'Include governance/mesh workbench extensions (true = default full release; false = lean build disabling governance_*/mesh_* commands)'
         type: boolean
-        default: false
+        default: true
       publish_release:
         description: 'Publish GitHub Release immediately (true) so Helm auto-updater sees it right away, or keep as Draft (false)'
         type: boolean
@@ -64,9 +64,9 @@ jobs:
           $signingProvider = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_SIGNING_PROVIDER) {
             $env:INPUT_SIGNING_PROVIDER
           } else { 'unsigned' }
-          $enableExtensions = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_ENABLE_EXTENSIONS -eq 'true') {
-            'true'
-          } else { 'false' }
+          $enableExtensions = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_ENABLE_EXTENSIONS -eq 'false') {
+            'false'
+          } else { 'true' }
           $publishRelease = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_PUBLISH_RELEASE -eq 'true') {
             'true'
           } else { 'false' }

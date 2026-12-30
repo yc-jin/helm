@@ -320,7 +320,10 @@ fn repair(
 
 fn combined_history(usage_dir: &Path, backups: &Path) -> Vec<Value> {
     let mut all = ConfigManager::history(backups);
+    #[cfg(feature = "workbench-extensions")]
     all.extend(helm_agent_mesh::list_mesh_config_backups(usage_dir));
+    #[cfg(not(feature = "workbench-extensions"))]
+    let _ = usage_dir;
     all.sort_by(|a, b| {
         let ta = a.get("at").and_then(Value::as_str).unwrap_or("");
         let tb = b.get("at").and_then(Value::as_str).unwrap_or("");
@@ -393,33 +396,43 @@ fn request(reader: &Reader, window: &WebviewWindow, action: &str, args: &[Value]
                 }
                 ("restore", [id]) | ("restore", [id, _]) => {
                     let id_str = id.as_str().ok_or("CONFIG_UNDO_UNAVAILABLE")?;
+                    #[cfg(feature = "workbench-extensions")]
                     let force = args.get(1).and_then(Value::as_bool).unwrap_or(false);
                     if id_str.starts_with("mesh-") {
-                        let mut result = helm_agent_mesh::restore_mesh_config_backup(
-                            &reader.usage_dir,
-                            id_str,
-                            force,
-                        )
-                        .map_err(|code| match code.as_str() {
-                            "CONFIG_CHANGED" => "CONFIG_CHANGED",
-                            "CONFIG_BACKUP_UNAVAILABLE" => "CONFIG_BACKUP_UNAVAILABLE",
-                            "MCP_CONFIG_WRITE_FAILED" => "MCP_CONFIG_WRITE_FAILED",
-                            "MCP_CUSTOM_PATH_FORBIDDEN_SENSITIVE" => {
-                                "MCP_CUSTOM_PATH_FORBIDDEN_SENSITIVE"
-                            }
-                            "MCP_CUSTOM_PATH_SYMLINK_OR_DIR" => "MCP_CUSTOM_PATH_SYMLINK_OR_DIR",
-                            _ => "CONFIG_UNDO_UNAVAILABLE",
-                        })?;
-                        if let Some(parent) = result["targetPath"]
-                            .as_str()
-                            .and_then(|s| Path::new(s).parent())
-                        {
-                            reader.config.invalidate(parent);
-                        }
                         #[cfg(feature = "workbench-extensions")]
-                        super::agent_mesh_host::invalidate_mcp_status_cache();
-                        result["records"] = json!(combined_history(&reader.usage_dir, &backups));
-                        Ok(result)
+                        {
+                            let mut result = helm_agent_mesh::restore_mesh_config_backup(
+                                &reader.usage_dir,
+                                id_str,
+                                force,
+                            )
+                            .map_err(|code| match code.as_str() {
+                                "CONFIG_CHANGED" => "CONFIG_CHANGED",
+                                "CONFIG_BACKUP_UNAVAILABLE" => "CONFIG_BACKUP_UNAVAILABLE",
+                                "MCP_CONFIG_WRITE_FAILED" => "MCP_CONFIG_WRITE_FAILED",
+                                "MCP_CUSTOM_PATH_FORBIDDEN_SENSITIVE" => {
+                                    "MCP_CUSTOM_PATH_FORBIDDEN_SENSITIVE"
+                                }
+                                "MCP_CUSTOM_PATH_SYMLINK_OR_DIR" => {
+                                    "MCP_CUSTOM_PATH_SYMLINK_OR_DIR"
+                                }
+                                _ => "CONFIG_UNDO_UNAVAILABLE",
+                            })?;
+                            if let Some(parent) = result["targetPath"]
+                                .as_str()
+                                .and_then(|s| Path::new(s).parent())
+                            {
+                                reader.config.invalidate(parent);
+                            }
+                            super::agent_mesh_host::invalidate_mcp_status_cache();
+                            result["records"] =
+                                json!(combined_history(&reader.usage_dir, &backups));
+                            Ok(result)
+                        }
+                        #[cfg(not(feature = "workbench-extensions"))]
+                        {
+                            Err("CONFIG_UNDO_UNAVAILABLE")
+                        }
                     } else {
                         let (root, mut result) = manager.restore_record(&backups, id_str)?;
                         reader.config.invalidate(&root);
