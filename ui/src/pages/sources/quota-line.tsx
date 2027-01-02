@@ -17,8 +17,11 @@ export function QuotaLine({ agent, active = true, detail = false, prefix = "" }:
     {quota.latestSuccess ? <p className="text-caption text-muted-foreground">{"额度最近成功 " + sourcesModel().when(quota.latestSuccess)}</p> : null}
     {supported ? <div><Button variant="tertiary" onClick={open}>{"在概览中查看"}</Button></div> : null}
   </div>;
-  const phrase = text + (supported ? " · " + (stale ? "上次状态，待重新检查 · " : "") + description.replace(/。$/, "") : "");
+  const segments = [text, ...(supported ? [...(stale ? ["上次状态，待重新检查"] : []), ...description.replace(/。$/, "").split(" · ")] : [])].filter(Boolean);
+  const content = <span className="inline-flex flex-wrap items-baseline gap-x-1 gap-y-0.5">{segments.map((part, idx) => (
+    <span key={idx} className="whitespace-nowrap">{idx < segments.length - 1 ? part + " ·" : part}</span>
+  ))}</span>;
   return <span data-source-connection={agent}>{prefix}
-    {supported ? <span data-source-quota={agent} title="在概览中查看"><ValueButton onClick={open}>{phrase}</ValueButton></span> : phrase}
+    {supported ? <span data-source-quota={agent} title="在概览中查看"><ValueButton onClick={open}>{content}</ValueButton></span> : content}
   </span>;
 }

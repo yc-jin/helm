@@ -23,6 +23,9 @@ pub struct AdapterCapability {
     pub kind: String,
     pub provenance: String,
     pub note: String,
+    pub custom_base_url: Option<String>,
+    pub requires_user_id: bool,
+    pub optional_org: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -31,6 +34,7 @@ pub struct ProviderCapability {
     pub provider: String,
     pub name: String,
     pub mode: String,
+    pub quota_only: bool,
     pub adapters: Vec<AdapterCapability>,
     pub login: LoginContract,
     pub reason: String,
@@ -101,12 +105,33 @@ fn adapter(id: &str, route: &Value) -> Result<AdapterCapability, InvalidCatalog>
         client_only: route["clientOnly"] == true,
         client_mode: matches!(
             id,
-            "opencode-go" | "deepseek-api" | "zai-cn" | "zai-global" | "cline-api" | "kimi-cli" | "kilo-api"
+            "opencode-go"
+                | "deepseek-api"
+                | "zai-cn"
+                | "zai-global"
+                | "cline-api"
+                | "kimi-cli"
+                | "kilo-api"
+                | "droid-api"
+                | "openrouter-credits"
+                | "openrouter-key"
+                | "ollama-cloud"
+                | "minimax-cn"
+                | "minimax-global"
+                | "volcengine-ark-api"
+                | "openai-org-costs"
+                | "zenmux-payg"
+                | "zenmux-subscription"
+                | "aihubmix-key"
+                | "devin-enterprise"
         )
         .then(|| "key".to_owned()),
         kind: route["kind"].as_str().unwrap_or("http").to_owned(),
         provenance: field(route, "provenance")?.to_owned(),
         note: field(route, "note")?.to_owned(),
+        custom_base_url: route["customBaseUrl"].as_str().map(str::to_owned),
+        requires_user_id: route["requiresUserId"] == true,
+        optional_org: route["optionalOrg"] == true,
     })
 }
 
@@ -138,6 +163,7 @@ pub fn capabilities() -> Result<Vec<ProviderCapability>, InvalidCatalog> {
         );
         Ok(ProviderCapability {
             provider: id.to_owned(), name: field(meta, "name")?.to_owned(), mode: mode.to_owned(),
+            quota_only: meta["quotaOnly"] == true,
             adapters, login, reason: reason.to_owned(),
         })
     }).collect()

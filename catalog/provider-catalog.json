@@ -177,7 +177,7 @@
       "note": "复用客户端已保存的 Go API Key，仅显示 Go 订阅额度，不含 Zen 余额。"
     },
     "zai-global": {
-      "provider": "zcode",
+      "provider": "glm",
       "clientLogin": true,
       "name": "Z.ai Coding Plan（国际 · 试验）",
       "url": "https://api.z.ai/api/monitor/usage/quota/limit",
@@ -185,7 +185,7 @@
       "note": "复用本机国际区 API Key 或手动输入并加密保存。"
     },
     "zai-cn": {
-      "provider": "zcode",
+      "provider": "glm",
       "clientLogin": true,
       "name": "BigModel Coding Plan（中国 · 试验）",
       "url": "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
@@ -241,6 +241,174 @@
       "url": "https://qoder.com.cn/api/v2/me/usages/big_model_credits",
       "provenance": "undocumented-api",
       "note": "在 Chrome 登录 Qoder 国内版后手动连接，分别展示个人、资源包与共享积分池。"
+    },
+    "droid-api": {
+      "provider": "droid",
+      "clientLogin": true,
+      "optionalOrg": true,
+      "name": "Factory Droid 额度",
+      "url": "https://api.factory.ai/api/billing/limits",
+      "provenance": "official-api",
+      "note": "复用本机 FACTORY_API_KEY 或手动输入访问令牌，查询标准池滚动窗口与套餐状态；子组织账号可填写 Org ID。"
+    },
+    "openrouter-credits": {
+      "provider": "openrouter",
+      "clientLogin": true,
+      "name": "OpenRouter 账户余额",
+      "url": "https://openrouter.ai/api/v1/credits",
+      "provenance": "official-api",
+      "note": "使用账户级或 Management API Key 读取总充值、已用与剩余 USD 余额。"
+    },
+    "openrouter-key": {
+      "provider": "openrouter",
+      "clientLogin": true,
+      "name": "OpenRouter 单 Key 限额与消费",
+      "url": "https://openrouter.ai/api/v1/key",
+      "provenance": "official-api",
+      "note": "任意有效 OpenRouter API Key 均可读取该 Key 的预算上限、剩余与日/周/月消费。"
+    },
+    "ollama-cloud": {
+      "provider": "ollama",
+      "clientLogin": true,
+      "name": "Ollama Cloud 余额",
+      "url": "https://ollama.com/api/balance",
+      "provenance": "official-api",
+      "note": "复用本机 OLLAMA_API_KEY 或手动输入，读取月度包含额度、重置周期与预付余额。"
+    },
+    "minimax-cn": {
+      "provider": "minimax",
+      "clientLogin": true,
+      "name": "MiniMax Token / Coding Plan（国内 · 试验）",
+      "url": "https://api.minimaxi.com/backend/account/token_plan/remains_percent",
+      "provenance": "undocumented-api",
+      "note": "复用本机 MiniMax 国内版 API Key 或手动输入，查询 5 小时与每周剩余比例及重置时间。"
+    },
+    "minimax-global": {
+      "provider": "minimax",
+      "clientLogin": true,
+      "name": "MiniMax Token / Coding Plan（国际 · 试验）",
+      "url": "https://api.minimax.io/backend/account/token_plan/remains_percent",
+      "provenance": "undocumented-api",
+      "note": "复用本机 MiniMax 国际版 API Key 或手动输入，查询 5 小时与每周剩余比例及重置时间。"
+    },
+    "volcengine-ark-api": {
+      "provider": "volcengine",
+      "clientLogin": true,
+      "name": "火山引擎方舟 Coding Plan（AK/SK 官方签名）",
+      "method": "POST",
+      "url": "https://open.volcengineapi.com/?Action=GetCodingPlanUsage&Version=2024-01-01&Region=cn-beijing",
+      "provenance": "official-api",
+      "note": "使用火山引擎 IAM AK:SK（英文冒号分隔，支持自动读取本机方舟环境变量）查询会话、每周与每月窗口用量。"
+    },
+    "volcengine-ark-web": {
+      "provider": "volcengine",
+      "websiteLogin": true,
+      "name": "火山引擎控制台网页登录（试验）",
+      "kind": "cookie",
+      "method": "POST",
+      "url": "https://console.volcengine.com/api/top/ark/cn-beijing/2024-01-01/GetCodingPlanUsage",
+      "provenance": "undocumented-api",
+      "note": "在 Chrome 登录火山引擎控制台后手动连接，读取方舟 Coding Plan 会话、每周与每月窗口用量。"
+    },
+    "openai-org-costs": {
+      "provider": "openaiapi",
+      "clientLogin": true,
+      "name": "OpenAI 组织 API 费用",
+      "url": "https://api.openai.com/v1/organization/costs",
+      "provenance": "official-api",
+      "note": "使用组织 Admin Key（sk-admin-...，自动读取 OPENAI_ADMIN_KEY）查询近 30 天与当日 API 费用消耗；官方已停止返回预付余额，不会伪造余额。"
+    },
+    "zenmux-payg": {
+      "provider": "zenmux",
+      "clientLogin": true,
+      "name": "ZenMux 按量余额",
+      "url": "https://zenmux.ai/api/v1/management/payg/balance",
+      "provenance": "official-api",
+      "note": "使用 ZenMux Management Key 查询按量总额、充值与赠送 USD 余额。"
+    },
+    "zenmux-subscription": {
+      "provider": "zenmux",
+      "clientLogin": true,
+      "name": "ZenMux 订阅窗口",
+      "url": "https://zenmux.ai/api/v1/management/subscription/detail",
+      "provenance": "official-api",
+      "note": "使用 ZenMux Management Key 查询 5 小时与 7 天订阅窗口比例、金额及到期时间。"
+    },
+    "aihubmix-key": {
+      "provider": "aihubmix",
+      "clientLogin": true,
+      "name": "AIHubMix API Key 余额",
+      "url": "https://aihubmix.com/dashboard/billing/remain",
+      "provenance": "official-api",
+      "note": "复用本机 AIHUBMIX_API_KEY 或手动输入普通 sk- Key 查询剩余额度。"
+    },
+    "aihubmix-self": {
+      "provider": "aihubmix",
+      "requiresUserId": true,
+      "name": "AIHubMix 账户总余额（System Token）",
+      "url": "https://aihubmix.com/api/user/self",
+      "provenance": "official-api",
+      "note": "使用系统访问令牌（System Access Token）与用户 ID 查询账户剩余与已用余额。"
+    },
+    "newapi-self": {
+      "provider": "newapi",
+      "customBaseUrl": "required",
+      "requiresUserId": true,
+      "name": "NewAPI / OneAPI 账户余额（/api/user/self）",
+      "url": "https://newapi.invalid/api/user/self",
+      "provenance": "official-api",
+      "note": "填写自建或第三方 NewAPI 站点的 HTTPS 地址、用户 ID 与 System Access Token，查询账户余额与订阅额度。"
+    },
+    "newapi-billing": {
+      "provider": "newapi",
+      "customBaseUrl": "required",
+      "name": "NewAPI / OneAPI 兼容账单（API Key）",
+      "url": "https://newapi.invalid/v1/dashboard/billing/subscription",
+      "extra": {
+        "usage": "https://newapi.invalid/v1/dashboard/billing/usage"
+      },
+      "provenance": "official-api",
+      "note": "填写站点 HTTPS 地址与普通 sk- API Key，通过 OpenAI 兼容账单接口读取额度与消费。"
+    },
+    "packyapi-self": {
+      "provider": "packyapi",
+      "customBaseUrl": "optional",
+      "requiresUserId": true,
+      "name": "PackyAPI 账户余额（System Token · 试验）",
+      "url": "https://www.packyapi.com/api/user/self",
+      "provenance": "undocumented-api",
+      "note": "使用 PackyAPI 用户 ID 与 System Access Token 查询账户余额，可选填镜像域名覆盖默认地址。"
+    },
+    "packyapi-billing": {
+      "provider": "packyapi",
+      "customBaseUrl": "optional",
+      "name": "PackyAPI 兼容账单（API Key · 试验）",
+      "url": "https://www.packyapi.com/v1/dashboard/billing/subscription",
+      "extra": {
+        "usage": "https://www.packyapi.com/v1/dashboard/billing/usage"
+      },
+      "provenance": "undocumented-api",
+      "note": "使用普通 sk- Key 读取 PackyAPI 额度与消费，可选填镜像域名覆盖默认地址。"
+    },
+    "sub2api-account": {
+      "provider": "sub2api",
+      "customBaseUrl": "required",
+      "name": "Sub2API 余额与订阅窗口（试验）",
+      "url": "https://sub2api.invalid/api/v1/auth/me",
+      "extra": {
+        "subscriptions": "https://sub2api.invalid/api/v1/subscriptions/summary"
+      },
+      "provenance": "undocumented-api",
+      "note": "填写自建或第三方 Sub2API 站点的 HTTPS 地址与访问令牌，读取钱包余额及每日/每周/每月订阅窗口。"
+    },
+    "devin-enterprise": {
+      "provider": "devin",
+      "clientLogin": true,
+      "customBaseUrl": "optional",
+      "name": "Devin 企业版 ACU 消耗",
+      "url": "https://api.devin.ai/v3/enterprise/consumption/daily",
+      "provenance": "official-api",
+      "note": "使用企业服务令牌（cog_...，自动读取 DEVIN_API_KEY）读取 ACU 消耗统计，私有部署可选填自定义域名。"
     }
   },
   "loginContracts": {
@@ -252,7 +420,7 @@
     "zcode": {
       "mode": "device-login",
       "label": "在 Chrome 登录 ZCode",
-      "note": "完成网页授权后自动连接，也支持用 API Key 连接。"
+      "note": "完成网页授权后自动连接；智谱 GLM Coding Plan API Key 额度请连接「GLM」。"
     },
     "codex": {
       "mode": "official-cli",
@@ -313,6 +481,71 @@
       "mode": "website-session",
       "label": "网站登录并保持连接（试验）",
       "note": "在 Chrome 登录 Qoder 官网（国际版或国内版）后手动连接，登录信息仅加密保存在本机；网站接口可能变更。"
+    },
+    "glm": {
+      "mode": "api-key",
+      "label": "复用 GLM / Z.ai API Key",
+      "note": "支持中国区 BigModel 与国际区 Z.ai Coding Plan，自动复用本机密钥或手动输入并加密保存。"
+    },
+    "droid": {
+      "mode": "api-key",
+      "label": "复用 Factory 令牌／API Key",
+      "note": "优先复用本机 FACTORY_API_KEY，也可手动输入并加密保存。"
+    },
+    "openrouter": {
+      "mode": "api-key",
+      "label": "复用 OpenRouter API Key",
+      "note": "支持账户总余额（Management Key）与单 Key 限额/消费两种官方只读接口。"
+    },
+    "ollama": {
+      "mode": "api-key",
+      "label": "复用 Ollama API Key",
+      "note": "通过官方 Balance API 读取月度包含额度与预付余额。"
+    },
+    "minimax": {
+      "mode": "api-key",
+      "label": "复用 MiniMax API Key（试验）",
+      "note": "支持国内与国际版 Token / Coding Plan，查询 5 小时与每周窗口剩余。"
+    },
+    "volcengine": {
+      "mode": "api-key",
+      "label": "AK/SK 官方签名／控制台网页登录",
+      "note": "支持火山引擎 IAM AK/SK 官方签名，也支持在 Chrome 登录控制台后读取方舟 Coding Plan 窗口；网站接口可能变更。"
+    },
+    "openaiapi": {
+      "mode": "api-key",
+      "label": "复用 OpenAI Admin Key",
+      "note": "使用组织 Admin Key（sk-admin-...）通过官方 Costs API 只读查询组织消费。"
+    },
+    "zenmux": {
+      "mode": "api-key",
+      "label": "复用 ZenMux Management Key",
+      "note": "支持分别查询按量 USD 余额与 5 小时 / 7 天订阅窗口。"
+    },
+    "aihubmix": {
+      "mode": "api-key",
+      "label": "复用 AIHubMix API Key / System Token",
+      "note": "支持普通 API Key 余额与 System Access Token 账户总余额。"
+    },
+    "packyapi": {
+      "mode": "api-key",
+      "label": "使用 PackyAPI 令牌／Key（试验）",
+      "note": "支持标准 NewAPI 账户余额与 OpenAI 兼容账单查询，可填写自定义镜像域名。"
+    },
+    "newapi": {
+      "mode": "api-key",
+      "label": "填写 NewAPI 站点地址与令牌",
+      "note": "支持任意 HTTPS 自建或第三方 NewAPI / OneAPI 站点，支持添加多个独立站点。"
+    },
+    "sub2api": {
+      "mode": "api-key",
+      "label": "填写 Sub2API 站点地址与令牌（试验）",
+      "note": "支持任意 HTTPS Sub2API 站点，读取钱包余额与每日/每周/每月订阅窗口。"
+    },
+    "devin": {
+      "mode": "api-key",
+      "label": "使用 Devin 企业服务令牌",
+      "note": "使用企业级 cog_ 令牌读取每日与周期 ACU 消耗；私有部署可填写自定义域名。"
     }
   },
   "gaps": {
@@ -322,9 +555,24 @@
     "mimo": "支持网页登录读取 API 余额与积分套餐（非官方接口，可能变更）。",
     "cursor": "支持复用客户端或网页登录读取套餐与按量余额（非官方接口，可能变更）。",
     "qwen": "Qwen Code 暂未提供剩余额度查询接口，本机用量统计可正常使用。",
-    "qoder": "支持分别连接国际版与国内版，独立展示各积分池余额。"
+    "qoder": "支持分别连接国际版与国内版，独立展示各积分池余额。",
+    "glm": "支持连接中国区 BigModel 与国际区 Z.ai Coding Plan 订阅额度。",
+    "grok": "已支持 Grok Build 本地会话统计与 MCP；Grok 网页与订阅额度接口暂未公开。",
+    "mistral": "已支持 Mistral Vibe 本地会话统计与 MCP；Mistral 暂未公开余额查询接口。",
+    "commandcode": "已支持 Command Code 本地会话统计与 MCP；订阅额度查询接口暂未公开。",
+    "amp": "已支持 Amp 本地导出线程统计与 MCP；账号余额查询接口暂未公开。",
+    "muse": "已支持 Muse Code 本地会话与 MCP；Meta Muse 订阅额度接口暂未公开。",
+    "aicodemirror": "AICodeMirror 暂未公开 API 余额查询接口，待核实接口后接入。",
+    "openaiapi": "通过官方 Costs API 读取组织费用消耗；官方已废弃余额查询接口，不伪造余额。",
+    "devin": "支持企业版 ACU 消耗统计；个人版每日/每周窗口额度接口暂未公开。"
   },
   "planned": [
-    "qwen"
+    "qwen",
+    "grok",
+    "mistral",
+    "commandcode",
+    "amp",
+    "muse",
+    "aicodemirror"
   ]
 }

@@ -56,6 +56,25 @@
   --agent-qwen: #7c9c0d;
   --agent-kimi: #d95f7f;
   --agent-qoder: #00a497;
+  --agent-droid: #d46a2c;
+  --agent-mistral: #e06d1a;
+  --agent-grok: #6c788a;
+  --agent-commandcode: #4c86d6;
+  --agent-amp: #c9586a;
+  --agent-muse: #2b8be6;
+  --agent-glm: #2599b8;
+  --agent-minimax: #d94c68;
+  --agent-ollama: #6e8378;
+  --agent-openrouter: #6a66d6;
+  --agent-openaiapi: #1d9f7b;
+  --agent-volcengine: #3370e6;
+  --agent-zenmux: #8b68cc;
+  --agent-aihubmix: #5a67e8;
+  --agent-aicodemirror: #7f8394;
+  --agent-packyapi: #b97d32;
+  --agent-newapi: #0e9aa7;
+  --agent-sub2api: #4b8f5c;
+  --agent-devin: #38968a;
   --quota-inside: #94600f; /* a model's own limit inside a window (the Claude reference) */
   --on-agent: #1d1e21;       /* text on an Agent-toned ticket */
   /* The person's own avatar (profile, sidebar): three tones they pick from, a soft diagonal fill
@@ -71,7 +90,7 @@
   --avatar-coral-text: #874e42;
   /* Cost chart series: since palette C (2026-10-27) the same colours as --agent-*, kept as aliases
      for the cost page's names. Declared again in the dark theme so they resolve there. */
-  --series-claude: var(--agent-claude); --series-mimo: var(--agent-mimo); --series-antigravity: var(--agent-antigravity); --series-workbuddy: var(--agent-workbuddy); --series-zcode: var(--agent-zcode); --series-codex: var(--agent-codex); --series-deepseek: var(--agent-deepseek); --series-cursor: var(--agent-cursor); --series-gemini: var(--agent-gemini); --series-opencode: var(--agent-opencode); --series-copilot: var(--agent-copilot); --series-cline: var(--agent-cline); --series-pi: var(--agent-pi); --series-continue: var(--agent-continue); --series-kilo: var(--agent-kilo); --series-qwen: var(--agent-qwen); --series-kimi: var(--agent-kimi); --series-qoder: var(--agent-qoder);
+  --series-claude: var(--agent-claude); --series-mimo: var(--agent-mimo); --series-antigravity: var(--agent-antigravity); --series-workbuddy: var(--agent-workbuddy); --series-zcode: var(--agent-zcode); --series-codex: var(--agent-codex); --series-deepseek: var(--agent-deepseek); --series-cursor: var(--agent-cursor); --series-gemini: var(--agent-gemini); --series-opencode: var(--agent-opencode); --series-copilot: var(--agent-copilot); --series-cline: var(--agent-cline); --series-pi: var(--agent-pi); --series-continue: var(--agent-continue); --series-kilo: var(--agent-kilo); --series-qwen: var(--agent-qwen); --series-kimi: var(--agent-kimi); --series-qoder: var(--agent-qoder); --series-droid: var(--agent-droid); --series-mistral: var(--agent-mistral); --series-grok: var(--agent-grok); --series-commandcode: var(--agent-commandcode); --series-amp: var(--agent-amp); --series-muse: var(--agent-muse); --series-glm: var(--agent-glm); --series-minimax: var(--agent-minimax); --series-ollama: var(--agent-ollama); --series-openrouter: var(--agent-openrouter); --series-openaiapi: var(--agent-openaiapi); --series-volcengine: var(--agent-volcengine); --series-zenmux: var(--agent-zenmux); --series-aihubmix: var(--agent-aihubmix); --series-aicodemirror: var(--agent-aicodemirror); --series-packyapi: var(--agent-packyapi); --series-newapi: var(--agent-newapi); --series-sub2api: var(--agent-sub2api); --series-devin: var(--agent-devin);
   --series-other: #9aa0aa;
   /* Palette C's single blue ramp (UI-PALETTE-QUOTA-SUMMARY-PROPOSAL-20261027.md section 2), darkest
      first: a widget's "单色" colour mode. Ink is the text colour in four strengths ("墨色"). */
@@ -255,7 +274,7 @@ body.dark {
   --heat0: #1c1d22;
   --heat1: #2c2d35; --heat2: #545764; --heat3: #9297a6; --heat4: #eceef2;
   --ticket-shade: rgba(0, 0, 0, .45);
-  --series-claude: var(--agent-claude); --series-mimo: var(--agent-mimo); --series-antigravity: var(--agent-antigravity); --series-workbuddy: var(--agent-workbuddy); --series-zcode: var(--agent-zcode); --series-codex: var(--agent-codex); --series-deepseek: var(--agent-deepseek); --series-cursor: var(--agent-cursor); --series-gemini: var(--agent-gemini); --series-opencode: var(--agent-opencode); --series-copilot: var(--agent-copilot); --series-cline: var(--agent-cline); --series-pi: var(--agent-pi); --series-continue: var(--agent-continue); --series-kilo: var(--agent-kilo); --series-qwen: var(--agent-qwen); --series-kimi: var(--agent-kimi); --series-qoder: var(--agent-qoder);
+  --series-claude: var(--agent-claude); --series-mimo: var(--agent-mimo); --series-antigravity: var(--agent-antigravity); --series-workbuddy: var(--agent-workbuddy); --series-zcode: var(--agent-zcode); --series-codex: var(--agent-codex); --series-deepseek: var(--agent-deepseek); --series-cursor: var(--agent-cursor); --series-gemini: var(--agent-gemini); --series-opencode: var(--agent-opencode); --series-copilot: var(--agent-copilot); --series-cline: var(--agent-cline); --series-pi: var(--agent-pi); --series-continue: var(--agent-continue); --series-kilo: var(--agent-kilo); --series-qwen: var(--agent-qwen); --series-kimi: var(--agent-kimi); --series-qoder: var(--agent-qoder); --series-droid: var(--agent-droid); --series-mistral: var(--agent-mistral); --series-grok: var(--agent-grok); --series-commandcode: var(--agent-commandcode); --series-amp: var(--agent-amp); --series-muse: var(--agent-muse); --series-glm: var(--agent-glm); --series-minimax: var(--agent-minimax); --series-ollama: var(--agent-ollama); --series-openrouter: var(--agent-openrouter); --series-openaiapi: var(--agent-openaiapi); --series-volcengine: var(--agent-volcengine); --series-zenmux: var(--agent-zenmux); --series-aihubmix: var(--agent-aihubmix); --series-aicodemirror: var(--agent-aicodemirror); --series-packyapi: var(--agent-packyapi); --series-newapi: var(--agent-newapi); --series-sub2api: var(--agent-sub2api); --series-devin: var(--agent-devin);
   --series-other: #b9bdc6;
   --ramp-1: #afd4ff; --ramp-2: #81ade9; --ramp-3: #5d88c2; --ramp-4: #3f6496; --ramp-5: #2d496d;
   /* Re-declared so the mixes resolve against the dark --text. */
@@ -279,6 +298,25 @@ body.dark {
   --agent-qwen: #a5c74b;
   --agent-kimi: #ff8aa8;
   --agent-qoder: #4dcfc1;
+  --agent-droid: #f49b63;
+  --agent-mistral: #f6a056;
+  --agent-grok: #9eaabf;
+  --agent-commandcode: #82b5fa;
+  --agent-amp: #ee899a;
+  --agent-muse: #6cb8ff;
+  --agent-glm: #5ccbe4;
+  --agent-minimax: #f47e96;
+  --agent-ollama: #9bb5a7;
+  --agent-openrouter: #9b98f5;
+  --agent-openaiapi: #57cfa9;
+  --agent-volcengine: #74a3ff;
+  --agent-zenmux: #b89af0;
+  --agent-aihubmix: #8c96ff;
+  --agent-aicodemirror: #aeb2c2;
+  --agent-packyapi: #e3ac68;
+  --agent-newapi: #55cad4;
+  --agent-sub2api: #84c493;
+  --agent-devin: #6ec9bc;
   --quota-inside: #e3ad57;
   --cost-chart-color: var(--text);
   --cost-chart-grid: #3a3a3e;

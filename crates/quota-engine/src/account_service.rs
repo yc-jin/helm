@@ -41,6 +41,8 @@ pub struct ManualConnect {
     pub user_agent: Option<String>,
     pub organization: Option<String>,
     pub workspace: Option<String>,
+    pub base_url: Option<String>,
+    pub user_id: Option<String>,
 }
 
 impl Drop for ManualConnect {
@@ -53,11 +55,19 @@ impl Drop for ManualConnect {
 
 impl ManualConnect {
     fn secret(&self) -> Result<Secret, AccountError> {
+        let route = routes()
+            .ok()
+            .and_then(|routes| routes.get(&self.adapter));
+        let base_url_mode = route.and_then(|r| r["customBaseUrl"].as_str());
+        let requires_user_id = route.is_some_and(|r| r["requiresUserId"] == true);
+        let optional_org = route.is_some_and(|r| r["optionalOrg"] == true);
         let scope = if let Some(project) = &self.project {
             if self.adapter != "gemini-code-assist"
                 || self.user_agent.is_some()
                 || self.organization.is_some()
                 || self.workspace.is_some()
+                || self.base_url.is_some()
+                || self.user_id.is_some()
             {
                 return Err(AccountError::Action);
             }
@@ -73,16 +83,30 @@ impl ManualConnect {
                 (
                     "organization",
                     &self.organization,
-                    self.adapter == "claude-web",
+                    self.adapter == "claude-web" || optional_org,
                 ),
                 ("workspace", &self.workspace, self.adapter == "opencode-web"),
+                ("baseUrl", &self.base_url, base_url_mode.is_some()),
+                ("userId", &self.user_id, requires_user_id),
             ] {
                 if let Some(value) = value {
                     if !allowed {
                         return Err(AccountError::Action);
                     }
-                    scope.insert(name.to_owned(), json!(value));
+                    if name == "baseUrl" {
+                        let normalized = crate::provider_context::gateway_base_url(&json!(value))
+                            .ok_or(AccountError::Action)?;
+                        scope.insert(name.to_owned(), json!(normalized));
+                    } else {
+                        scope.insert(name.to_owned(), json!(value));
+                    }
                 }
+            }
+            if base_url_mode == Some("required") && !scope.contains_key("baseUrl") {
+                return Err(AccountError::Action);
+            }
+            if requires_user_id && !scope.contains_key("userId") {
+                return Err(AccountError::Action);
             }
             if scope.is_empty() {
                 Value::Null
@@ -457,6 +481,8 @@ impl AccountService {
             || request.user_agent.is_some()
             || request.organization.is_some()
             || request.workspace.is_some()
+            || request.base_url.is_some()
+            || request.user_id.is_some()
             || request.remember == Some(true)
         {
             return Err(AccountError::Action);
@@ -573,7 +599,7 @@ impl AccountService {
                 .iter()
                 .filter(|entry| entry.adapter.is_some())
                 .count()
-                >= 20
+                >= 64
             {
                 return Err(AccountError::Action);
             }
@@ -623,7 +649,7 @@ impl AccountService {
                 .iter()
                 .filter(|account| account.adapter.is_some())
                 .count()
-                >= 20
+                >= 64
             {
                 return Err(AccountError::Action);
             }
@@ -1252,7 +1278,7 @@ impl AccountService {
             .iter()
             .filter(|entry| entry.adapter.is_none())
             .count()
-            >= 20
+            >= 64
         {
             return Err(AccountError::Action);
         }

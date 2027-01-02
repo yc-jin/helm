@@ -34,7 +34,7 @@
     const capability=agent==='codex'||provider?.adapters?.length?'supported':meta.custom?'usage-only':'not-integrated';
     const empty={capability,connectionState:capability==='supported'?'unknown':'not-applicable',connections:null,loginRequired:null,failed:null,refreshing:null,duplicates:null,freshness:null,latestSuccess:null,oldestSuccess:null,latestAttempt:null,cliAvailable:null,cacheRecovered:null};
     if(capability!=='supported'||!quota||!Array.isArray(quota.accounts))return empty;
-    const accounts=(agent==='codex'?quota.accounts:quota.providerAccounts||quota.accounts).filter(a=>a&&a.provider===agent).slice(0,20),freshness={fresh:0,stale:0,cached:0,missing:0};
+    const accounts=(agent==='codex'?quota.accounts:quota.providerAccounts||quota.accounts).filter(a=>a&&a.provider===agent).slice(0,64),freshness={fresh:0,stale:0,cached:0,missing:0};
     const times=[],attempts=[];
     for(const account of accounts){const health=quotaFreshness(account,now);freshness[health.state]++;if(health.fetchedAt)times.push(health.fetchedAt);const attempt=timestamp(account.lastAttempt,now);if(attempt)attempts.push(attempt);}
     times.sort();attempts.sort();

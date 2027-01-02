@@ -1,5 +1,7 @@
 'use strict';
 
+const gateways = require('./provider-adapters/gateways');
+
 // Built-in modules only; no paths, code or endpoints supplied by the renderer.
 const adapters = Object.freeze({
   'gemini-web': Object.freeze({ ...require('./provider-adapters/gemini-web'), rawArray: true, emptyAllowed: false }),
@@ -25,5 +27,24 @@ const adapters = Object.freeze({
   'kilo-api': Object.freeze({ ...require('./provider-adapters/kilo-api'), rawArray: false, emptyAllowed: false }),
   'qoder-web': Object.freeze({ ...require('./provider-adapters/qoder-web'), rawArray: false, emptyAllowed: false }),
   'qoder-cn-web': Object.freeze({ ...require('./provider-adapters/qoder-web'), rawArray: false, emptyAllowed: false }),
+  'droid-api': Object.freeze({ parse: gateways.droidApi, rawArray: false, emptyAllowed: false }),
+  'openrouter-credits': Object.freeze({ parse: gateways.openrouterCredits, rawArray: false, emptyAllowed: false }),
+  'openrouter-key': Object.freeze({ parse: gateways.openrouterKey, rawArray: false, emptyAllowed: false }),
+  'ollama-cloud': Object.freeze({ parse: gateways.ollamaCloud, rawArray: false, emptyAllowed: false }),
+  'minimax-cn': Object.freeze({ parse: gateways.minimaxPlan, rawArray: false, emptyAllowed: false }),
+  'minimax-global': Object.freeze({ parse: gateways.minimaxPlan, rawArray: false, emptyAllowed: false }),
+  'volcengine-ark-api': Object.freeze({ parse: gateways.volcengineArk, rawArray: false, emptyAllowed: false }),
+  'volcengine-ark-web': Object.freeze({ parse: gateways.volcengineArk, rawArray: false, emptyAllowed: false }),
+  'openai-org-costs': Object.freeze({ parse: gateways.openaiOrgCosts, rawArray: false, emptyAllowed: false }),
+  'zenmux-payg': Object.freeze({ parse: gateways.zenmuxPayg, rawArray: false, emptyAllowed: false }),
+  'zenmux-subscription': Object.freeze({ parse: gateways.zenmuxSubscription, rawArray: false, emptyAllowed: false }),
+  'aihubmix-key': Object.freeze({ parse: gateways.aihubmixKey, rawArray: false, emptyAllowed: false }),
+  'aihubmix-self': Object.freeze({ parse: gateways.newapiSelf, rawArray: false, emptyAllowed: false }),
+  'newapi-self': Object.freeze({ parse: gateways.newapiSelf, rawArray: false, emptyAllowed: false }),
+  'newapi-billing': Object.freeze({ parse: gateways.newapiBilling, read: gateways.readNewapiBilling, rawArray: false, emptyAllowed: false }),
+  'packyapi-self': Object.freeze({ parse: gateways.newapiSelf, rawArray: false, emptyAllowed: false }),
+  'packyapi-billing': Object.freeze({ parse: gateways.newapiBilling, read: gateways.readNewapiBilling, rawArray: false, emptyAllowed: false }),
+  'sub2api-account': Object.freeze({ parse: gateways.sub2apiAccount, read: gateways.readSub2apiAccount, rawArray: false, emptyAllowed: false }),
+  'devin-enterprise': Object.freeze({ parse: gateways.devinEnterprise, rawArray: false, emptyAllowed: false }),
 });
 module.exports = { adapters };

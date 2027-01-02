@@ -508,6 +508,94 @@ async fn observe_with_cache(
             complete_packages = complete;
             raw
         }
+        "newapi-billing" | "packyapi-billing" => {
+            let mut c_sub = cancellation.clone();
+            let mut c_use = cancellation.clone();
+            let (sub_res, use_res) = tokio::join!(
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_sub,
+                ),
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        part: Some("usage"),
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_use,
+                ),
+            );
+            let subscription = sub_res?;
+            let usage = match use_res {
+                Ok(v) => v,
+                Err(
+                    err @ (ProviderHttpError::Canceled
+                    | ProviderHttpError::AuthRequired
+                    | ProviderHttpError::AccessDenied
+                    | ProviderHttpError::RateLimited
+                    | ProviderHttpError::RedirectRejected),
+                ) => {
+                    return Err(if canceled(cancellation) {
+                        ProviderHttpError::Canceled.into()
+                    } else {
+                        err.into()
+                    });
+                }
+                Err(_) => Value::Null,
+            };
+            json!({ "subscription": subscription, "usage": usage })
+        }
+        "sub2api-account" => {
+            let mut c_me = cancellation.clone();
+            let mut c_subs = cancellation.clone();
+            let (me_res, subs_res) = tokio::join!(
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_me,
+                ),
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        part: Some("subscriptions"),
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_subs,
+                ),
+            );
+            let account = me_res?;
+            let subscriptions = match subs_res {
+                Ok(v) => v,
+                Err(
+                    err @ (ProviderHttpError::Canceled
+                    | ProviderHttpError::AuthRequired
+                    | ProviderHttpError::AccessDenied
+                    | ProviderHttpError::RateLimited
+                    | ProviderHttpError::RedirectRejected),
+                ) => {
+                    return Err(if canceled(cancellation) {
+                        ProviderHttpError::Canceled.into()
+                    } else {
+                        err.into()
+                    });
+                }
+                Err(_) => Value::Null,
+            };
+            json!({ "account": account, "subscriptions": subscriptions })
+        }
         _ => {
             transport
                 .read(

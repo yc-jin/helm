@@ -250,9 +250,12 @@ fn reader_recognizes_each_catalog_agent_and_unreadable_kimi_code_format() {
         Store::new(app.to_str().expect("app root"), &json!({})).expect("isolated store");
     let catalog = builtin_agents();
     let agents = catalog.as_object().expect("catalog");
-    assert_eq!(agents.len(), 18);
+    assert_eq!(agents.len(), 37);
     let key = "6".repeat(64);
-    for agent in agents.keys() {
+    for (agent, meta) in agents {
+        if meta.get("quotaOnly") == Some(&json!(true)) {
+            continue;
+        }
         store
             .replace_state_for_test(&json!({"sessions": { &key: {"agent": agent, "id": "synthetic"} }}))
             .expect("seed session");

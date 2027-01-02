@@ -859,6 +859,39 @@ pub fn qoder(row: &Value, side: Option<&str>, embedded: bool) -> RowEvents {
     claude_like(row, side, embedded, "qoder", true)
 }
 
+pub fn batch2(row: &Value, owner: &str) -> RowEvents {
+    // Support Claude-style rows directly, plus flat OpenAI/Mistral/Grok/Amp message rows.
+    if row["message"].is_object()
+        && matches!(row["type"].as_str(), Some("user" | "assistant" | "system" | "progress"))
+    {
+        return claude_like(row, None, false, owner, true);
+    }
+    let kind = row["type"].as_str().unwrap_or("");
+    let role = row["role"].as_str().unwrap_or(match kind {
+        "user_message" | "user" => "user",
+        "assistant_message" | "assistant" => "assistant",
+        _ => "",
+    });
+    if matches!(role, "user" | "assistant") {
+        let content = row
+            .get("content")
+            .or_else(|| row.get("text"))
+            .or_else(|| row.get("data").and_then(|d| d.get("content").or_else(|| d.get("text"))))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let wrapped = serde_json::json!({
+            "type": role,
+            "timestamp": row.get("timestamp").or_else(|| row.get("created_at")).or_else(|| row.get("ts")),
+            "message": {
+                "role": role,
+                "content": content,
+            }
+        });
+        return claude_like(&wrapped, None, false, owner, true);
+    }
+    RowEvents::default()
+}
+
 fn claude_like(
     row: &Value,
     side: Option<&str>,

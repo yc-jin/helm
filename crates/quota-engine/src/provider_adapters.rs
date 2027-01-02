@@ -1,6 +1,7 @@
 //! Normalize built-in provider responses without accessing authentication, transport or storage.
 
 mod account;
+mod gateways;
 mod workspace;
 
 use crate::{
@@ -47,6 +48,7 @@ struct Draft<'a> {
     plan: Option<Value>,
     entitlement_state: &'static str,
     valid_until: Option<&'a Value>,
+    valid_until_iso: Option<String>,
 }
 
 impl<'a> Draft<'a> {
@@ -57,6 +59,7 @@ impl<'a> Draft<'a> {
             plan: None,
             entitlement_state: "unknown",
             valid_until: None,
+            valid_until_iso: None,
         }
     }
 }
@@ -103,6 +106,20 @@ pub fn from_provider(
         "kimi-cli" => account::kimi_cli(raw),
         "kilo-api" => account::kilo_api(raw),
         "qoder-web" | "qoder-cn-web" => account::qoder_web(raw),
+        "droid-api" => gateways::droid_api(raw),
+        "openrouter-credits" => gateways::openrouter_credits(raw),
+        "openrouter-key" => gateways::openrouter_key(raw),
+        "ollama-cloud" => gateways::ollama_cloud(raw),
+        "minimax-cn" | "minimax-global" => gateways::minimax_plan(raw),
+        "volcengine-ark-api" | "volcengine-ark-web" => gateways::volcengine_ark(raw),
+        "openai-org-costs" => gateways::openai_org_costs(raw),
+        "zenmux-payg" => gateways::zenmux_payg(raw),
+        "zenmux-subscription" => gateways::zenmux_subscription(raw),
+        "aihubmix-key" => gateways::aihubmix_key(raw),
+        "aihubmix-self" | "newapi-self" | "packyapi-self" => gateways::newapi_self(raw),
+        "newapi-billing" | "packyapi-billing" => gateways::newapi_billing(raw),
+        "sub2api-account" => gateways::sub2api_account(raw),
+        "devin-enterprise" => gateways::devin_enterprise(raw),
         _ => Err(InvalidResponse),
     }?;
     let has_items = draft.pools.iter().any(|pool| {
@@ -114,11 +131,15 @@ pub fn from_provider(
     if !has_items && !valid_empty_zcode {
         return Err(AdapterError::QuotaUnavailable);
     }
+    let valid_until = draft
+        .valid_until_iso
+        .map(Value::String)
+        .or_else(|| draft.valid_until.cloned());
     project_resources(&json!({
         "schemaVersion":"AccountQuotaV2", "provider":route["provider"],
         "fetchedAt":fetched_at, "incomplete":draft.incomplete,
         "provenance":{"kind":route["provenance"]},
-        "entitlement":{"plan":draft.plan, "state":draft.entitlement_state, "validUntil":draft.valid_until},
+        "entitlement":{"plan":draft.plan, "state":draft.entitlement_state, "validUntil":valid_until},
         "pools":draft.pools,
     })).ok_or(InvalidResponse)
 }

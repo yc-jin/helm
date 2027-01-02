@@ -16,10 +16,15 @@ const labelled = route => !experimental(route) || /试验/.test(route.name) ? ro
 // Usage-only Agents whose account quota has a card and awaits its reader (docs/m2/UI-QUOTA-CARDS-BATCH-20261104.md). Adding a route is all a reader needs.
 const planned = Object.freeze([...data.planned]);
 const hasRoute = provider => Object.values(routes).some(route => route.provider === provider);
+const KEY_CLIENT_MODES = new Set([
+  'opencode-go', 'deepseek-api', 'zai-cn', 'zai-global', 'cline-api', 'kimi-cli', 'kilo-api',
+  'droid-api', 'openrouter-credits', 'openrouter-key', 'ollama-cloud', 'minimax-cn', 'minimax-global',
+  'volcengine-ark-api', 'openai-org-costs', 'zenmux-payg', 'zenmux-subscription', 'aihubmix-key', 'devin-enterprise'
+]);
 function capabilities() {
   const catalog = require('../m1/agent-catalog').agents;
-  return Object.entries(catalog).filter(([provider, meta]) => !meta.custom && (!meta.usageOnly || hasRoute(provider) || planned.includes(provider))).map(([provider, meta]) => ({ provider, name: meta.name, mode: provider === 'codex' ? 'official-cli' : planned.includes(provider) && !hasRoute(provider) ? 'planned' : Object.values(routes).some(route=>route.provider===provider&&route.kind==='passive') ? 'passive' : hasRoute(provider) ? 'explicit-token' : 'not-connected',
-    adapters: Object.entries(routes).filter(([, route]) => route.provider === provider).map(([id, route]) => ({ id, name: labelled(route), experimental: experimental(route), websiteLogin: route.websiteLogin === true, clientLogin: route.clientLogin === true, clientOnly: route.clientOnly === true, clientMode: ['opencode-go', 'deepseek-api', 'zai-cn', 'zai-global', 'cline-api', 'kimi-cli', 'kilo-api'].includes(id) ? 'key' : null, kind: route.kind || 'http', provenance: route.provenance, note: route.note })).sort((a, b) => Number(b.clientLogin) - Number(a.clientLogin)),
+  return Object.entries(catalog).filter(([provider, meta]) => !meta.custom && (!meta.usageOnly || hasRoute(provider) || planned.includes(provider))).map(([provider, meta]) => ({ provider, name: meta.name, mode: provider === 'codex' ? 'official-cli' : planned.includes(provider) && !hasRoute(provider) ? 'planned' : Object.values(routes).some(route=>route.provider===provider&&route.kind==='passive') ? 'passive' : hasRoute(provider) ? 'explicit-token' : 'not-connected', quotaOnly: meta.quotaOnly === true,
+    adapters: Object.entries(routes).filter(([, route]) => route.provider === provider).map(([id, route]) => ({ id, name: labelled(route), experimental: experimental(route), websiteLogin: route.websiteLogin === true, clientLogin: route.clientLogin === true, clientOnly: route.clientOnly === true, clientMode: KEY_CLIENT_MODES.has(id) ? 'key' : null, kind: route.kind || 'http', provenance: route.provenance, note: route.note, customBaseUrl: route.customBaseUrl || null, requiresUserId: route.requiresUserId === true, optionalOrg: route.optionalOrg === true })).sort((a, b) => Number(b.clientLogin) - Number(a.clientLogin)),
     login: loginContracts[provider] || { mode: 'api-key', label: '复用配置／API Key 连接', note: '优先复用已配置的 API Key，也可手动输入并加密保存在本机。' },
     reason: gaps[provider] || (provider === 'codex' ? '通过官方 CLI 独立授权连接。' : '连接后加密保存在本机，随时可移除。') }));
 }

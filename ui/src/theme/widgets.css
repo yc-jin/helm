@@ -37,6 +37,25 @@ body:not(.is-sorting) [data-widget-open]:hover { box-shadow: var(--drag-hover); 
 [data-widget-accent="qwen"] { --widget-accent: var(--agent-qwen); }
 [data-widget-accent="kimi"] { --widget-accent: var(--agent-kimi); }
 [data-widget-accent="qoder"] { --widget-accent: var(--agent-qoder); }
+[data-widget-accent="droid"] { --widget-accent: var(--agent-droid); }
+[data-widget-accent="mistral"] { --widget-accent: var(--agent-mistral); }
+[data-widget-accent="grok"] { --widget-accent: var(--agent-grok); }
+[data-widget-accent="commandcode"] { --widget-accent: var(--agent-commandcode); }
+[data-widget-accent="amp"] { --widget-accent: var(--agent-amp); }
+[data-widget-accent="muse"] { --widget-accent: var(--agent-muse); }
+[data-widget-accent="glm"] { --widget-accent: var(--agent-glm); }
+[data-widget-accent="minimax"] { --widget-accent: var(--agent-minimax); }
+[data-widget-accent="ollama"] { --widget-accent: var(--agent-ollama); }
+[data-widget-accent="openrouter"] { --widget-accent: var(--agent-openrouter); }
+[data-widget-accent="openaiapi"] { --widget-accent: var(--agent-openaiapi); }
+[data-widget-accent="volcengine"] { --widget-accent: var(--agent-volcengine); }
+[data-widget-accent="zenmux"] { --widget-accent: var(--agent-zenmux); }
+[data-widget-accent="aihubmix"] { --widget-accent: var(--agent-aihubmix); }
+[data-widget-accent="aicodemirror"] { --widget-accent: var(--agent-aicodemirror); }
+[data-widget-accent="packyapi"] { --widget-accent: var(--agent-packyapi); }
+[data-widget-accent="newapi"] { --widget-accent: var(--agent-newapi); }
+[data-widget-accent="sub2api"] { --widget-accent: var(--agent-sub2api); }
+[data-widget-accent="devin"] { --widget-accent: var(--agent-devin); }
 .ff-widget-hatch { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted-foreground) 28%, transparent) 0 2px, transparent 2px 5px); }
 /* Sleek Apple-style continuous rounded-pill quota progress bar (replaces chunky vertical segmented ticks). */
 .ff-quota-bar {

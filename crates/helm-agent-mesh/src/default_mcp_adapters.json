@@ -371,5 +371,96 @@
     "detectDirs": ["$HOME/.dsh", "$HOME/.deepseek"],
     "pathRules": [],
     "manualHint": "按 Profile 的 cordis.patch.yml 管理，可点击右侧图标指定配置或复制片段"
+  },
+  {
+    "id": "droid",
+    "label": "Factory Droid",
+    "channelKind": "cli",
+    "scope": "user",
+    "format": "json_mcp_servers",
+    "detectBins": ["droid.exe", "droid.cmd", "droid"],
+    "detectDirs": ["$HOME/.factory"],
+    "detectFiles": ["$HOME/.factory/mcp.json"],
+    "pathRules": [
+      { "mode": "env_dir_file", "envVar": "FACTORY_HOME", "path": "mcp.json" },
+      { "mode": "existing_file", "path": "$HOME/.factory/mcp.json" },
+      { "mode": "create_default", "path": "$HOME/.factory/mcp.json" }
+    ]
+  },
+  {
+    "id": "mistral",
+    "label": "Mistral Vibe",
+    "channelKind": "cli",
+    "scope": "user",
+    "format": "toml_vibe",
+    "detectBins": ["vibe.exe", "vibe.cmd", "vibe"],
+    "detectDirs": ["$HOME/.vibe"],
+    "detectFiles": ["$HOME/.vibe/config.toml"],
+    "pathRules": [
+      { "mode": "env_dir_file", "envVar": "VIBE_HOME", "path": "config.toml" },
+      { "mode": "existing_file", "path": "$HOME/.vibe/config.toml" },
+      { "mode": "create_default", "path": "$HOME/.vibe/config.toml" }
+    ]
+  },
+  {
+    "id": "grok",
+    "label": "Grok Build",
+    "channelKind": "cli",
+    "scope": "user",
+    "format": "toml_codex",
+    "detectBins": ["grok.exe", "grok.cmd", "grok"],
+    "detectDirs": ["$HOME/.grok"],
+    "detectFiles": ["$HOME/.grok/config.toml"],
+    "pathRules": [
+      { "mode": "env_dir_file", "envVar": "GROK_HOME", "path": "config.toml" },
+      { "mode": "existing_file", "path": "$HOME/.grok/config.toml" },
+      { "mode": "create_default", "path": "$HOME/.grok/config.toml" }
+    ]
+  },
+  {
+    "id": "commandcode",
+    "label": "Command Code",
+    "channelKind": "cli",
+    "scope": "user",
+    "format": "json_mcp_servers",
+    "detectBins": ["command-code.exe", "command-code.cmd", "commandcode.exe", "commandcode.cmd"],
+    "detectDirs": ["$HOME/.commandcode"],
+    "detectFiles": ["$HOME/.commandcode/mcp.json", "$HOME/.commandcode/settings.json"],
+    "pathRules": [
+      { "mode": "env_dir_file", "envVar": "COMMANDCODE_HOME", "path": "mcp.json" },
+      { "mode": "existing_file", "path": "$HOME/.commandcode/mcp.json" },
+      { "mode": "create_default", "path": "$HOME/.commandcode/mcp.json" }
+    ]
+  },
+  {
+    "id": "amp",
+    "label": "Sourcegraph Amp",
+    "channelKind": "cli",
+    "scope": "user",
+    "format": "json_amp_mcp_servers",
+    "detectBins": ["amp.exe", "amp.cmd", "amp"],
+    "detectDirs": ["$HOME/.config/amp", "$HOME/.local/share/amp"],
+    "detectFiles": ["$HOME/.config/amp/settings.json"],
+    "pathRules": [
+      { "mode": "env_file", "envVar": "AMP_SETTINGS_FILE", "path": "" },
+      { "mode": "existing_file", "path": "$HOME/.config/amp/settings.json" },
+      { "mode": "create_default", "path": "$HOME/.config/amp/settings.json" }
+    ]
+  },
+  {
+    "id": "muse",
+    "label": "Muse Code",
+    "channelKind": "cli",
+    "scope": "user",
+    "format": "json_mcp_servers",
+    "detectBins": ["muse.exe", "muse.cmd", "muse"],
+    "detectDirs": ["$HOME/.config/muse", "$HOME/.muse"],
+    "detectFiles": ["$HOME/.config/muse/settings.json", "$HOME/.muse/settings.json"],
+    "pathRules": [
+      { "mode": "env_dir_file", "envVar": "MUSE_HOME", "path": "settings.json" },
+      { "mode": "existing_file", "path": "$HOME/.config/muse/settings.json" },
+      { "mode": "existing_file", "path": "$HOME/.muse/settings.json", "legacy": true },
+      { "mode": "create_default", "path": "$HOME/.config/muse/settings.json" }
+    ]
   }
 ]

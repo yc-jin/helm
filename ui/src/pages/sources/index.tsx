@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconPlus, IconRefresh } from "@tabler/icons-react";
-import { Badge, Banner, Button, Card, Disclosure, EmptyState, IconButton, PageHeader, SectionHeader, Segmented, Switch, compactTokens } from "@ui/kit";
+import { AgentMark, Badge, Banner, Button, Card, Disclosure, EmptyState, IconButton, PageHeader, SectionHeader, Segmented, Switch, compactTokens } from "@ui/kit";
 import { showView, sourcesModel, useSourcesHost, useViewActive, type SourceReadStatus } from "@ui/data";
 import { useInsightsHost, type AttentionItem } from "@ui/data/insights-host";
 import { useUsage } from "@ui/data/widget-data";
@@ -44,8 +44,10 @@ let savedSourcesUi: {
   showAcknowledged: boolean;
   expanded: boolean;
   allOpen: boolean;
+  quietOpen: boolean;
+  sourceFilter: "all" | "active" | "quiet";
   tab: "sources" | AdminSection;
-} = { paths: [], caps: [], kind: "all", showAcknowledged: false, expanded: false, allOpen: false, tab: "sources" };
+} = { paths: [], caps: [], kind: "all", showAcknowledged: false, expanded: false, allOpen: false, quietOpen: false, sourceFilter: "all", tab: "sources" };
 
 export function SourcesPage() {
   const active = useViewActive("sources");
@@ -57,11 +59,13 @@ export function SourcesPage() {
   const [showAcknowledged, setShowAcknowledged] = useState(() => savedSourcesUi.showAcknowledged);
   const [expanded, setExpanded] = useState(() => savedSourcesUi.expanded);
   const [allOpen, setAllOpen] = useState(() => savedSourcesUi.allOpen);
+  const [quietOpen, setQuietOpen] = useState(() => savedSourcesUi.quietOpen);
+  const [sourceFilter, setSourceFilter] = useState<"all" | "active" | "quiet">(() => savedSourcesUi.sourceFilter);
   const [tab, setTab] = useState<"sources" | AdminSection>(() => savedSourcesUi.tab);
   const usage = useUsage(active), admin = useAgentAdmin();
   useEffect(() => {
-    savedSourcesUi = { paths, caps, kind, showAcknowledged, expanded, allOpen, tab };
-  }, [paths, caps, kind, showAcknowledged, expanded, allOpen, tab]);
+    savedSourcesUi = { paths, caps, kind, showAcknowledged, expanded, allOpen, quietOpen, sourceFilter, tab };
+  }, [paths, caps, kind, showAcknowledged, expanded, allOpen, quietOpen, sourceFilter, tab]);
   useEffect(() => { void admin.load(); }, []);
   const [sheet, setSheet] = useState<"install" | "custom" | "demo" | null>(null), [demoAgent, setDemoAgent] = useState(""), [setupActive, setSetupActive] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -109,7 +113,7 @@ export function SourcesPage() {
   // The page's API for other pages (window.sourcesUi) and the old setup/connection hooks.
   useEffect(() => {
     window.sourcesUi = Object.freeze({
-      focus(agent: string) { setTab("sources"); setPaths(list => list.includes(agent) ? list : [...list, agent]); setFocus(agent); showView("sources"); },
+      focus(agent: string) { setTab("sources"); setSourceFilter("all"); setQuietOpen(true); setPaths(list => list.includes(agent) ? list : [...list, agent]); setFocus(agent); showView("sources"); },
       refresh: () => { void host.load(true); }, reload: host.load,
       render(statuses?: SourceReadStatus[]) { if (arguments.length) host.update(statuses ?? null); else host.update(); },
       collection: host.collection, notice: host.notice,
@@ -201,7 +205,7 @@ export function SourcesPage() {
   const omitted = insights.omitted(), status = insights.get();
   const notice = model.sourceNotice(state), groups = model.attentionGroups(items);
   const generalItems = filtered.filter(item => !item.agent), agentItems = filtered.filter(item => item.agent);
-  const ids = Object.keys(host.catalog());
+  const ids = Object.keys(host.catalog()).filter(id => !host.catalog()[id]?.quotaOnly);
   // Each source in the one section that says what it needs.
   const read = (id: string) => (state.statuses?.find(status => status.agent === id)?.observedRecords ?? 0) > 0;
   const needs = (id: string) => (groups.cards[id] ?? []).some(row => row.kind !== "accept"), broken = (id: string) => (groups.cards[id] ?? []).some(row => row.kind === "accept");
@@ -211,6 +215,24 @@ export function SourcesPage() {
     { key: "reading", title: "正常读取", ids: ids.filter(id => !needs(id) && !broken(id) && read(id)) },
     { key: "quiet", title: "还没有记录", ids: ids.filter(id => !needs(id) && !broken(id) && !read(id)) },
   ].filter(section => section.ids.length);
+
+  const activeSections = sections.filter(section => section.key !== "quiet");
+  const quietSection = sections.find(section => section.key === "quiet") ?? null;
+  const activeCount = activeSections.reduce((sum, section) => sum + section.ids.length, 0);
+  const quietCount = quietSection?.ids.length ?? 0;
+  const effectiveFilter = activeCount > 0 && quietCount > 0 ? sourceFilter : "all";
+  const toggleSingle = (setter: (update: (list: string[]) => string[]) => void, id: string) => {
+    setter(list => list.includes(id) ? list.filter(value => value !== id) : [...list, id]);
+  };
+  const renderQuietGrid = (quietIds: string[]) => (
+    <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {quietIds.map(id => (
+        <SourceCard key={id} id={id} active={active} section="quiet" compact issues={groups.cards[id] ?? []} spark={days.spark(id)} today="今天没有记录"
+          pathsOpen={paths.includes(id)} capOpen={caps.includes(id)} togglePaths={() => toggleSingle(setPaths, id)} toggleCap={() => toggleSingle(setCaps, id)}
+          changePath={(action, agent, path) => void changePath(action, agent, path)} onDemo={agent => { setDemoAgent(agent); setSheet("demo"); }} />
+      ))}
+    </div>
+  );
 
   return <div ref={root} className="flex flex-col gap-6" data-sources-page data-ready={Boolean(state.discovery)}>
     <div data-source-summary>
@@ -258,16 +280,61 @@ export function SourcesPage() {
 
     <section className="flex flex-col gap-4" data-source-rows>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-title font-semibold text-foreground">全部来源</h2>
-        {host.available ? <span data-source-bulk><Button variant="tertiary" size="compact" loading={state.busy} disabled={state.busy || !all.length} onClick={() => { void host.change("all", null, enabled !== all.length); }}>{enabled === all.length && all.length ? "全部停用" : "全部读取"}</Button></span> : null}
+        <div className="flex flex-wrap items-baseline gap-2.5">
+          <h2 className="text-title font-semibold text-foreground">全部来源</h2>
+          <span className="text-caption tabular-nums text-muted-foreground">
+            {activeCount + " 个有记录" + (quietCount ? " · " + quietCount + " 个暂无记录" : "")}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeCount > 0 && quietCount > 0 ? (
+            <Segmented size="compact" value={effectiveFilter} onChange={setSourceFilter} aria-label="来源状态筛选" items={[
+              { value: "all" as const, label: "全部", count: ids.length },
+              { value: "active" as const, label: "有记录", count: activeCount },
+              { value: "quiet" as const, label: "暂无记录", count: quietCount },
+            ]} />
+          ) : null}
+          {host.available ? <span data-source-bulk><Button variant="tertiary" size="compact" loading={state.busy} disabled={state.busy || !all.length} onClick={() => { void host.change("all", null, enabled !== all.length); }}>{enabled === all.length && all.length ? "全部停用" : "全部读取"}</Button></span> : null}
+        </div>
       </div>
-      <div ref={gridRef} className="ff-grid-cards grid items-start gap-4">
-        {sections.flatMap((section, index) => [
-          <h3 key={"heading-" + section.key} className={"col-span-full text-subtitle font-semibold text-foreground " + (index ? "pt-2" : "")} data-source-heading={section.key}>{section.title} <span className="font-normal tabular-nums text-muted-foreground">{section.ids.length}</span></h3>,
-          ...section.ids.map(id => { const today = days.of(id); return <SourceCard key={id} id={id} active={active} section={section.key} issues={groups.cards[id] ?? []} spark={days.spark(id)} today={today === null ? "今天没有记录" : "今天 " + compact(today) + " Token"}
-            pathsOpen={paths.includes(id)} capOpen={caps.includes(id)} togglePaths={() => toggleRowSynced(setPaths, section.ids, id)} toggleCap={() => toggleRowSynced(setCaps, section.ids, id, candidate => Boolean(insights.capabilityView(candidate)))} changePath={(action, agent, path) => void changePath(action, agent, path)} onDemo={agent => { setDemoAgent(agent); setSheet("demo"); }} />; }),
-        ])}
-      </div>
+
+      {effectiveFilter !== "quiet" && activeSections.length ? (
+        <div ref={gridRef} className="ff-grid-cards grid items-start gap-3.5">
+          {activeSections.flatMap((section, index) => [
+            <h3 key={"heading-" + section.key} className={"col-span-full text-subtitle font-semibold text-foreground " + (index ? "pt-2" : "")} data-source-heading={section.key}>{section.title} <span className="font-normal tabular-nums text-muted-foreground">{section.ids.length}</span></h3>,
+            ...section.ids.map(id => { const today = days.of(id); return <SourceCard key={id} id={id} active={active} section={section.key} issues={groups.cards[id] ?? []} spark={days.spark(id)} today={today === null ? "今天没有记录" : "今天 " + compact(today) + " Token"}
+              pathsOpen={paths.includes(id)} capOpen={caps.includes(id)} togglePaths={() => toggleRowSynced(setPaths, section.ids, id)} toggleCap={() => toggleRowSynced(setCaps, section.ids, id, candidate => Boolean(insights.capabilityView(candidate)))} changePath={(action, agent, path) => void changePath(action, agent, path)} onDemo={agent => { setDemoAgent(agent); setSheet("demo"); }} />; }),
+          ])}
+        </div>
+      ) : null}
+
+      {effectiveFilter !== "active" && quietSection ? (
+        effectiveFilter === "all" && activeCount > 0 ? (
+          <div className="pt-1" data-source-quiet-group>
+            <Disclosure open={quietOpen} onOpenChange={setQuietOpen} summary={<span className="flex flex-wrap items-center gap-2.5" data-source-heading="quiet">
+              <span className="text-subtitle font-semibold text-foreground">{quietSection.title}</span>
+              <span className="text-caption font-normal tabular-nums text-muted-foreground">{quietSection.ids.length}</span>
+              {!quietOpen ? (
+                <span className="inline-flex items-center gap-1 opacity-85" aria-hidden="true">
+                  {quietSection.ids.slice(0, 7).map(qid => (
+                    <span key={qid} className="inline-grid size-5 place-items-center rounded-md bg-muted">
+                      <AgentMark agent={qid} variant="icon" size={14} />
+                    </span>
+                  ))}
+                  {quietSection.ids.length > 7 ? <span className="pl-0.5 text-micro tabular-nums text-muted-foreground">+{quietSection.ids.length - 7}</span> : null}
+                </span>
+              ) : null}
+            </span>}>
+              <div className="pt-2">{renderQuietGrid(quietSection.ids)}</div>
+            </Disclosure>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3" data-source-quiet-group>
+            <h3 className="text-subtitle font-semibold text-foreground" data-source-heading="quiet">{quietSection.title} <span className="font-normal tabular-nums text-muted-foreground">{quietSection.ids.length}</span></h3>
+            {renderQuietGrid(quietSection.ids)}
+          </div>
+        )
+      ) : null}
     </section>
 
     <section className="flex flex-col gap-3" data-source-traces>

@@ -13,9 +13,12 @@ const kinds = value => value.items.map(item => item.kind);
 const words = (value, kind) => value.items.filter(item => item.kind === kind).map(item => item.text);
 const tool = value => value.items.find(item => item.kind === 'tool')?.tool;
 
-test('every source in the catalog has a reader', () => {
+test('every local coding source in the catalog has a reader', () => {
   const { agents } = require('../../src/m1/agent-catalog');
-  for (const agent of Object.keys(agents)) assert(READERS.has(agent), agent);
+  for (const agent of Object.keys(agents)) {
+    if (agents[agent]?.quotaOnly) continue;
+    assert(READERS.has(agent), agent);
+  }
 });
 
 test('Pi reads the branch the session is on, not the one it rewound from', async t => {

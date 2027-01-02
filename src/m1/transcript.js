@@ -17,7 +17,28 @@ const { classify, slash, citations, codeMode } = require('./transcript-marks');
 const { readObjects } = require('./transcript-lines');
 const more = require('./transcript-more');
 
-const READERS = new Set(['codex', 'claude', 'opencode', 'mimo', 'zcode', 'gemini', 'deepseek', 'antigravity', 'copilot', 'cline', 'pi', 'continue', 'kilo', 'qwen', 'kimi', 'cursor', 'workbuddy', 'qoder']);
+const READERS = new Set(['codex', 'claude', 'opencode', 'mimo', 'zcode', 'gemini', 'deepseek', 'antigravity', 'copilot', 'cline', 'pi', 'continue', 'kilo', 'qwen', 'kimi', 'cursor', 'workbuddy', 'qoder', 'droid', 'mistral', 'grok', 'commandcode', 'amp', 'muse']);
+const BATCH2_READERS = new Set(['droid', 'mistral', 'grok', 'commandcode', 'amp', 'muse']);
+function normalizeBatch2Rows(rows) {
+  const out = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    if (Array.isArray(row.messages) && !row.message) {
+      for (const m of row.messages) {
+        if (m && typeof m === 'object' && (m.role === 'user' || m.role === 'assistant')) {
+          out.push({ type: m.role, timestamp: m.timestamp ?? row.created, message: { role: m.role, content: m.content ?? '' } });
+        }
+      }
+      continue;
+    }
+    if (row.message && typeof row.message === 'object') { out.push(row); continue; }
+    const role = row.role ?? (row.type === 'user_message' ? 'user' : row.type === 'assistant_message' ? 'assistant' : null);
+    if (role === 'user' || role === 'assistant') {
+      out.push({ type: role, timestamp: row.timestamp ?? row.created_at ?? row.ts, message: { role, content: row.content ?? row.text ?? row.data?.content ?? row.data?.text ?? '' } });
+    }
+  }
+  return out;
+}
 // Which agents keep their conversations in a database, and what those files are called.
 const DATABASES = Object.freeze({ opencode: '.db', mimo: '.db', kilo: '.db', zcode: '.sqlite' });
 const databaseFiles = (agent, roots) => { const listed = []; for (const root of roots) { try { listed.push(...filesUnder(agent, root, { reads: 0 }).filter(file => file.endsWith(DATABASES[agent]))); } catch { continue; } } return listed; };
@@ -900,7 +921,27 @@ function sessionFile(agent, id, roots) {
     if (!found.length) found = listed.slice(0, LIMITS.decoded).filter(file => { try { return objects(readText(agent, file).split('\n', 1)[0])[0]?.id === id; } catch { return false; } });
     return found.sort((a, b) => (generation(b) ?? -1) - (generation(a) ?? -1))[0] ?? null;
   }
-  if (agent === 'codex' || agent === 'claude' || agent === 'qoder') found = listed.filter(file => { if (file.endsWith('.db')) return false; const base = stripJsonlExt(path.basename(file)); return (agent === 'claude' || agent === 'qoder') ? base === id : base.endsWith('-' + id) || base.endsWith('_' + id) || base === id; });
+  if (agent === 'codex' || agent === 'claude' || agent === 'qoder' || BATCH2_READERS.has(agent)) found = listed.filter(file => {
+    if (file.endsWith('.db') || path.basename(file) === 'meta.json') return false;
+    if (agent === 'grok') return path.basename(path.dirname(file)) === id;
+    if (agent === 'mistral') {
+      const parentDir = path.dirname(file);
+      const parent = path.basename(parentDir);
+      const sessionDir = parent === 'journal' ? path.dirname(parentDir) : parentDir;
+      if (path.basename(sessionDir) === id) return true;
+      try {
+        const metaFile = path.join(sessionDir, 'meta.json');
+        const st = fs.lstatSync(metaFile);
+        if (st.isFile() && !st.isSymbolicLink() && st.size <= 1024 * 1024) {
+          const parsed = JSON.parse(readBytes(metaFile, { reads: 0 }).toString('utf8'));
+          if (parsed?.session_id === id) return true;
+        }
+      } catch { /* ignore */ }
+      return false;
+    }
+    const base = stripJsonlExt(path.basename(file)).replace(/\.json$/i, '');
+    return (agent === 'claude' || agent === 'qoder' || BATCH2_READERS.has(agent)) ? base === id : base.endsWith('-' + id) || base.endsWith('_' + id) || base === id;
+  });
   else found = [];
   if (!found.length) found = listed.filter(file => !file.endsWith('.db') && !isSubagent(file)).slice(0, LIMITS.headers).filter(file => names(agent, id, head(file)));
   // A session kept twice (an archive copy, a migrated Gemini .json) is read once: the
@@ -972,10 +1013,14 @@ async function load(agent, id, roots, options = {}) {
   if (!file) throw new Error('TRANSCRIPT_NOT_FOUND');
   const extra = (agent === 'claude' || agent === 'qoder') ? subagentFiles(file, id, agent) : agent === 'cursor' ? cursorSubagents(file) : [];
   const stamp = stampOf([file, ...extra]);
-  if (agent === 'codex' || agent === 'claude' || agent === 'qoder') {
+  if (agent === 'codex' || agent === 'claude' || agent === 'qoder' || BATCH2_READERS.has(agent)) {
     const info = stat(file); if (!info) throw new Error('TRANSCRIPT_NOT_FOUND');
     if (info.size > LIMITS.file) throw new Error('TRANSCRIPT_TOO_LARGE');
     try {
+      if (BATCH2_READERS.has(agent)) {
+        const rawRows = file.endsWith('.json') ? [JSON.parse(readBytes(file, { reads: 0 }).toString('utf8'))] : [...readRows(file)];
+        return { stamp, value: claude(normalizeBatch2Rows(rawRows), null, { ...options, agent, embedded: false }) };
+      }
       const zst = agent !== 'qoder' && isZstd(file);
       const rows = zst ? [...readRows(file)] : readRows(file);
       if (agent === 'claude' || agent === 'qoder') return { stamp, value: withSubagents(claude(rows, null, { ...options, agent, embedded: !extra.length }), extra, { ...options, agent }) };
@@ -1151,9 +1196,23 @@ function fileIndex(agent, roots) {
     return (stat(file)?.size ?? 0) > (stat(old)?.size ?? 0);
   };
   for (const file of listed) {
-    if (agent === 'qoder' && file.endsWith('.db')) continue;
+    if (agent === 'qoder' && file.endsWith('.db') || agent === 'mistral' && path.basename(file) === 'meta.json') continue;
     const base = path.basename(file);
-    const id = agent === 'codex' ? UUID.exec(stripJsonlExt(base))?.[1] : (agent === 'claude' || agent === 'qoder') ? stripJsonlExt(base)
+    const id = agent === 'codex' ? UUID.exec(stripJsonlExt(base))?.[1] : (agent === 'claude' || agent === 'qoder' || agent === 'droid' || agent === 'commandcode' || agent === 'amp' || agent === 'muse') ? stripJsonlExt(base).replace(/\.json$/i, '')
+      : agent === 'grok' ? path.basename(path.dirname(file))
+      : agent === 'mistral' ? (() => {
+          const parentDir = path.dirname(file);
+          const sessionDir = path.basename(parentDir) === 'journal' ? path.dirname(parentDir) : parentDir;
+          try {
+            const metaFile = path.join(sessionDir, 'meta.json');
+            const st = fs.lstatSync(metaFile);
+            if (st.isFile() && !st.isSymbolicLink() && st.size <= 1024 * 1024) {
+              const sid = JSON.parse(readBytes(metaFile, { reads: 0 }).toString('utf8'))?.session_id;
+              if (typeof sid === 'string' && sid.trim()) return sid.trim();
+            }
+          } catch { /* ignore */ }
+          return path.basename(sessionDir);
+        })()
       : agent === 'antigravity' ? file.split(path.sep).at(-4) : agent === 'deepseek' ? path.basename(path.dirname(file))
       : agent === 'gemini' ? /"sessionId"\s*:\s*"([A-Za-z0-9_-]{1,128})"/.exec(head(file))?.[1]
       : more.PARSERS[agent] ? more.sessionOf(agent, file, path.dirname, path.basename, path.sep) : null;
@@ -1238,7 +1297,7 @@ async function scan(entries, rootsOf, raw, match, options = {}) {
   const deadline = Date.now() + (options.budgetMs ?? SEARCH.budgetMs);
   const results = [], indexes = new Map(), databases = new Map();
   let scanned = 0;
-  const parse = (agent, text, file) => more.PARSERS[agent] ? parseMore(agent, text, options) : agent === 'codex' ? codex(objects(text)) : (agent === 'claude' || agent === 'qoder') ? claude(objects(text), null, { ...options, agent }) : agent === 'gemini' ? gemini(geminiMessages(text, file.endsWith('.json')))
+  const parse = (agent, text, file) => more.PARSERS[agent] ? parseMore(agent, text, options) : BATCH2_READERS.has(agent) ? claude(normalizeBatch2Rows(file.endsWith('.json') ? [parseJson(text)].filter(Boolean) : objects(text)), null, { ...options, agent }) : agent === 'codex' ? codex(objects(text)) : (agent === 'claude' || agent === 'qoder') ? claude(objects(text), null, { ...options, agent }) : agent === 'gemini' ? gemini(geminiMessages(text, file.endsWith('.json')))
     : agent === 'deepseek' ? deepseek(objects(text)) : antigravity(objects(text));
   for (const entry of entries) {
     if (scanned > 0 && Date.now() > deadline) break;

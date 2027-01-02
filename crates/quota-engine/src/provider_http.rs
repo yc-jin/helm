@@ -2,12 +2,14 @@ use crate::{
     provider_catalog::routes, provider_context as context,
     provider_credentials::normalize_credential, quota_json::decode_body,
 };
-use chrono::{Datelike, Local, TimeZone};
+use chrono::{Datelike, Local, TimeZone, Utc};
+use hmac::{Hmac, Mac};
 use reqwest::{
     header::{self, HeaderMap, HeaderName, HeaderValue},
     Client, Method, Request, Url,
 };
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{fmt, time::Duration};
 use tokio::sync::watch;
 use usage_engine::{js_json::stringify, time::now_ms};
@@ -177,6 +179,82 @@ fn valid_xai_edge_origin(value: &str) -> Option<String> {
     allowed.then(|| format!("https://{host}"))
 }
 
+fn extract_cookie_value<'a>(cookie: &'a str, target: &str) -> Option<&'a str> {
+    for part in cookie.split(';') {
+        if let Some((name, val)) = part.split_once('=') {
+            if name.trim().eq_ignore_ascii_case(target) {
+                let val = val.trim();
+                if !val.is_empty() && val.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+                    return Some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> Result<[u8; 32], ProviderHttpError> {
+    let mut mac = <Hmac<Sha256>>::new_from_slice(key).map_err(|_| ActionInvalid)?;
+    mac.update(data);
+    Ok(mac.finalize().into_bytes().into())
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn volcengine_sigv4(
+    credential: &str,
+    url: &Url,
+    body: &str,
+    now_millis: i64,
+) -> Result<(String, String, String), ProviderHttpError> {
+    let (ak, sk) = credential.split_once(':').ok_or(CredentialRequired)?;
+    if ak.is_empty() || sk.is_empty() {
+        return Err(CredentialRequired);
+    }
+    let dt = Utc
+        .timestamp_millis_opt(now_millis)
+        .single()
+        .ok_or(ActionInvalid)?;
+    let x_date = dt.format("%Y%m%dT%H%M%SZ").to_string();
+    let short_date = dt.format("%Y%m%d").to_string();
+    let host = url.host_str().ok_or(ActionInvalid)?;
+    let payload_hash = hex_lower(&Sha256::digest(body.as_bytes()));
+    let mut query_pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    query_pairs.sort();
+    let canonical_query = query_pairs
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let canonical_path = if url.path().is_empty() { "/" } else { url.path() };
+    let signed_headers = "content-type;host;x-content-sha256;x-date";
+    let canonical_headers = format!(
+        "content-type:application/json\nhost:{host}\nx-content-sha256:{payload_hash}\nx-date:{x_date}\n"
+    );
+    let canonical_request = format!(
+        "POST\n{canonical_path}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    );
+    let scope = format!("{short_date}/cn-beijing/ark/request");
+    let string_to_sign = format!(
+        "HMAC-SHA256\n{x_date}\n{scope}\n{}",
+        hex_lower(&Sha256::digest(canonical_request.as_bytes()))
+    );
+    let k_date = hmac_sha256(sk.as_bytes(), short_date.as_bytes())?;
+    let k_region = hmac_sha256(&k_date, b"cn-beijing")?;
+    let k_service = hmac_sha256(&k_region, b"ark")?;
+    let k_signing = hmac_sha256(&k_service, b"request")?;
+    let signature = hex_lower(&hmac_sha256(&k_signing, string_to_sign.as_bytes())?);
+    let auth = format!(
+        "HMAC-SHA256 Credential={ak}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
+    );
+    Ok((x_date, payload_hash, auth))
+}
+
 fn prepare(
     adapter: &str,
     credential: &str,
@@ -192,6 +270,57 @@ fn prepare(
     let url = match options.part {
         Some(part) => route["extra"][part].as_str().ok_or(ActionInvalid)?,
         None => endpoint,
+    };
+    let project = options.project.unwrap_or(&Value::Null);
+    let custom_base_url = match route["customBaseUrl"].as_str() {
+        Some("required") => {
+            let base = context::gateway_base_url(&project["baseUrl"]).ok_or(ActionInvalid)?;
+            let template = Url::parse(url).map_err(|_| ActionInvalid)?;
+            let mut full = format!("{base}{}", template.path());
+            if let Some(q) = template.query() {
+                full.push('?');
+                full.push_str(q);
+            }
+            Some(full)
+        }
+        Some("optional") => match project.get("baseUrl").filter(|v| !v.is_null()) {
+            Some(raw) => {
+                let base = context::gateway_base_url(raw).ok_or(ActionInvalid)?;
+                let template = Url::parse(url).map_err(|_| ActionInvalid)?;
+                let mut full = format!("{base}{}", template.path());
+                if let Some(q) = template.query() {
+                    full.push('?');
+                    full.push_str(q);
+                }
+                Some(full)
+            }
+            None => None,
+        },
+        _ => None,
+    };
+    let dynamic_query_url = if adapter == "openai-org-costs" && options.part.is_none() {
+        let now_sec = now_ms() / 1000;
+        let start_sec = (now_sec - 30 * 86_400).max(0);
+        Some(format!("{url}?start_time={start_sec}&bucket_width=1d&limit=31"))
+    } else if matches!(adapter, "newapi-billing" | "packyapi-billing")
+        && options.part == Some("usage")
+    {
+        let target = custom_base_url.as_deref().unwrap_or(url);
+        let start_dt = Utc
+            .timestamp_millis_opt(now_ms() - 30 * 86_400_000)
+            .single()
+            .ok_or(ActionInvalid)?;
+        let end_dt = Utc
+            .timestamp_millis_opt(now_ms() + 86_400_000)
+            .single()
+            .ok_or(ActionInvalid)?;
+        Some(format!(
+            "{target}?start_date={}&end_date={}",
+            start_dt.format("%Y-%m-%d"),
+            end_dt.format("%Y-%m-%d")
+        ))
+    } else {
+        None
     };
     let organization_url = if let Some(organization) = options.organization {
         if adapter != "claude-web" || !context::valid_organization(organization) {
@@ -209,7 +338,6 @@ fn prepare(
     {
         return Err(ActionInvalid);
     }
-    let project = options.project.unwrap_or(&Value::Null);
     let cursor_events = adapter == "cursor-web" && options.part == Some("usageEvents");
     let cursor_grok_grpc = adapter == "cursor-web" && options.part == Some("grokCredits");
     let cursor_rpc = adapter == "cursor-web" && options.part.is_some() && !cursor_events;
@@ -244,6 +372,8 @@ fn prepare(
         insert(&mut headers, "connect-protocol-version", "1")?;
     } else if route["kind"] == "cookie" {
         credential_header(&mut headers, header::COOKIE, token.as_str())?;
+    } else if adapter == "volcengine-ark-api" {
+        // Signed via Volcengine Signature V4 below once URL & body are ready.
     } else {
         let auth_value = if adapter == "zai-global" {
             Zeroizing::new(token.as_str().to_owned())
@@ -362,6 +492,21 @@ fn prepare(
         "gemini-web" => insert(&mut headers, "referer", "https://gemini.google.com/usage")?,
         "qoder-web" => insert(&mut headers, "referer", "https://qoder.com/account/usage")?,
         "qoder-cn-web" => insert(&mut headers, "referer", "https://qoder.com.cn/account/usage")?,
+        "volcengine-ark-web" => {
+            insert(&mut headers, "origin", "https://console.volcengine.com")?;
+            insert(&mut headers, "referer", "https://console.volcengine.com/ark")?;
+            if let Some(csrf) = extract_cookie_value(token.as_str(), "csrfToken")
+                .or_else(|| extract_cookie_value(token.as_str(), "x-csrf-token"))
+            {
+                credential_header(&mut headers, HeaderName::from_static("x-csrf-token"), csrf)?;
+            }
+        }
+        "droid-api" => {
+            if let Some(org) = project.get("organization").filter(|v| !v.is_null()) {
+                let org_id = context::factory_org_id(org).ok_or(ActionInvalid)?;
+                credential_header(&mut headers, HeaderName::from_static("x-factory-org-id"), org_id)?;
+            }
+        }
         "gemini-code-assist"
             if context::google_project(project).is_none()
                 && project["discover"] != true
@@ -370,6 +515,10 @@ fn prepare(
             return Err(ActionInvalid)
         }
         _ => {}
+    }
+    if route["requiresUserId"] == true {
+        let uid = context::api_user_id(&project["userId"]).ok_or(ActionInvalid)?;
+        credential_header(&mut headers, HeaderName::from_static("new-api-user"), uid)?;
     }
     let gemini_url = if adapter == "gemini-web" && options.part.is_none() {
         let sig = crate::protocol_defaults::gemini_web_query_signature();
@@ -393,20 +542,23 @@ fn prepare(
     } else {
         None
     };
+    let parsed_url = Url::parse(
+        organization_url
+            .as_deref()
+            .or(cursor_rpc_url.as_deref())
+            .or(gemini_url.as_deref())
+            .or(dynamic_query_url.as_deref())
+            .or(custom_base_url.as_deref())
+            .unwrap_or(url),
+    )
+    .map_err(|_| ActionInvalid)?;
     let mut request = Request::new(
         if route["method"] == "POST" || cursor_rpc || cursor_events {
             Method::POST
         } else {
             Method::GET
         },
-        Url::parse(
-            organization_url
-                .as_deref()
-                .or(cursor_rpc_url.as_deref())
-                .or(gemini_url.as_deref())
-                .unwrap_or(url),
-        )
-        .map_err(|_| ActionInvalid)?,
+        parsed_url.clone(),
     );
     if request.method() == Method::POST {
         if cursor_grok_grpc {
@@ -433,7 +585,7 @@ fn prepare(
                 body
             } else if options.part == Some("bootstrap") {
                 json!({"metadata":{"ideType":"GEMINI_CLI","pluginType":"GEMINI"}})
-            } else if adapter != "workbuddy-web" && project.is_string() {
+            } else if adapter != "workbuddy-web" && adapter != "volcengine-ark-web" && adapter != "volcengine-ark-api" && project.is_string() {
                 json!({"project":project})
             } else {
                 json!({})
@@ -444,6 +596,13 @@ fn prepare(
                 HeaderValue::from_static("application/json"),
             );
             insert(&mut headers, "content-length", &body.len().to_string())?;
+            if adapter == "volcengine-ark-api" {
+                let (x_date, payload_hash, auth) =
+                    volcengine_sigv4(token.as_str(), &parsed_url, &body, now_ms())?;
+                insert(&mut headers, "x-date", &x_date)?;
+                insert(&mut headers, "x-content-sha256", &payload_hash)?;
+                credential_header(&mut headers, header::AUTHORIZATION, &auth)?;
+            }
             *request.body_mut() = Some(body.into());
         }
     }
@@ -837,8 +996,16 @@ mod tests {
             'opencode-web': {workspace:'wrk_sample'},
             'gemini-code-assist': 'synthetic-project',
             'cursor-web': {edgeBaseUrl:'https://commerce.grok.com',xaiToken:'synthetic_xai_token'},
+            'droid-api': {organization:'org_synthetic'},
+            'aihubmix-self': {userId:'42'},
+            'newapi-self': {baseUrl:'https://relay.example.com',userId:'42'},
+            'newapi-billing': {baseUrl:'https://relay.example.com'},
+            'packyapi-self': {userId:'42'},
+            'packyapi-billing': {baseUrl:'https://mirror.packyapi.example.com'},
+            'sub2api-account': {baseUrl:'https://sub2.example.com'},
+            'devin-enterprise': {baseUrl:'https://devin.example.com'},
           };
-          const cookies = {'cursor-web':'WorkosCursorSessionToken=user_synthetic%3A%3Aaaa.bbb.ccc','claude-web':'sessionKey=synthetic_key','mimo-web':'api-platform_serviceToken=synthetic_key; userId=test_user'};
+          const cookies = {'cursor-web':'WorkosCursorSessionToken=user_synthetic%3A%3Aaaa.bbb.ccc','claude-web':'sessionKey=synthetic_key','mimo-web':'api-platform_serviceToken=synthetic_key; userId=test_user','volcengine-ark-web':'sessionid=synthetic_key; csrfToken=synthetic_csrf'};
           function capture(call) {
             let observed;
             const mock = (url, {method, headers}, consume) => {
@@ -861,7 +1028,9 @@ mod tests {
           const calls = [];
           for (const [adapter, route] of Object.entries(routes)) {
             if (!route.url) continue;
-            const credential = route.kind === 'cookie' ? cookies[adapter] || 'auth=synthetic_key' : 'synthetic_key';
+            const credential = adapter === 'volcengine-ark-api'
+              ? 'AK_SYNTHETIC:SK_SYNTHETIC'
+              : route.kind === 'cookie' ? cookies[adapter] || 'auth=synthetic_key' : 'synthetic_key';
             const options = {project:desktops[adapter], workbuddyAt:1760938800000};
             calls.push({adapter,credential,options});
             for (const part of Object.keys(route.extra || {})) {
@@ -900,7 +1069,13 @@ mod tests {
                 },
             )?;
             let expected = &row["observed"];
-            assert_eq!(request.url().as_str(), expected["url"], "{adapter}");
+            if adapter == "openai-org-costs" {
+                let actual_url = request.url().as_str();
+                assert!(actual_url.starts_with("https://api.openai.com/v1/organization/costs?start_time="), "{actual_url}");
+                assert!(actual_url.ends_with("&bucket_width=1d&limit=31"), "{actual_url}");
+            } else {
+                assert_eq!(request.url().as_str(), expected["url"], "{adapter}");
+            }
             assert_eq!(request.method().as_str(), expected["method"], "{adapter}");
             assert_eq!(
                 request.headers().len(),
@@ -908,11 +1083,23 @@ mod tests {
                 "{adapter}"
             );
             for (name, value) in request.headers() {
-                assert_eq!(
-                    value.to_str()?,
-                    expected["headers"][name.as_str()],
-                    "{adapter} {name}"
-                );
+                if adapter == "volcengine-ark-api"
+                    && (name == header::AUTHORIZATION || name.as_str() == "x-date")
+                {
+                    let val = value.to_str()?;
+                    if name == header::AUTHORIZATION {
+                        assert!(val.starts_with("HMAC-SHA256 Credential=AK_SYNTHETIC/"), "{val}");
+                        assert!(val.contains("/cn-beijing/ark/request, SignedHeaders="), "{val}");
+                    } else {
+                        assert_eq!(val.len(), 16, "x-date format YYYYMMDDTHHMMSSZ: {val}");
+                    }
+                } else {
+                    assert_eq!(
+                        value.to_str()?,
+                        expected["headers"][name.as_str()],
+                        "{adapter} {name}"
+                    );
+                }
                 if name == header::AUTHORIZATION || name == header::COOKIE {
                     assert!(value.is_sensitive());
                 }

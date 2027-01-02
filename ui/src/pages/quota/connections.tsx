@@ -253,7 +253,7 @@ export function ProviderConnectionBody({
 }) {
   const row = host.get().providerState?.accounts.find(account => account.id === id);
   const [adapter, setAdapter] = useState(""), [method, setMethod] = useState(""), [alias, setAlias] = useState("");
-  const [credential, setCredential] = useState(""), [project, setProject] = useState(""), [userAgent, setUserAgent] = useState(""), [organization, setOrganization] = useState(""), [workspace, setWorkspace] = useState("");
+  const [credential, setCredential] = useState(""), [project, setProject] = useState(""), [userAgent, setUserAgent] = useState(""), [organization, setOrganization] = useState(""), [workspace, setWorkspace] = useState(""), [baseUrl, setBaseUrl] = useState(""), [userId, setUserId] = useState("");
   const [remember, setRemember] = useState(true), [consent, setConsent] = useState(false), [error, setError] = useState("");
   const [enablingExp, setEnablingExp] = useState(false), [demoExpOn, setDemoExpOn] = useState(false), [demoBusy, setDemoBusy] = useState(false);
   const innerForm = useRef<HTMLDivElement>(null), secret = useRef<HTMLInputElement>(null), aliasRef = useRef<HTMLInputElement>(null), generation = useRef(0);
@@ -275,7 +275,7 @@ export function ProviderConnectionBody({
   const pending = demoBusy || host.get().connecting, workbuddy = route?.id === "workbuddy-web" && !website && !client;
   const methods = methodsOf(route);
   const easyPath = Boolean(route && (client || website || route.kind === "passive"));
-  const clear = () => { setCredential(""); setProject(""); setUserAgent(""); setOrganization(""); setWorkspace(""); setConsent(false); };
+  const clear = () => { setCredential(""); setProject(""); setUserAgent(""); setOrganization(""); setWorkspace(""); setBaseUrl(""); setUserId(""); setConsent(false); };
 
   useEffect(() => {
     generation.current++;
@@ -298,7 +298,15 @@ export function ProviderConnectionBody({
     return () => cancelAnimationFrame(frame);
   }, [capability.provider, id, hidden, offered.length]);
 
-  const label = route?.id === "deepseek-web" ? "DeepSeek 平台 userToken（不是完整请求或密码）" : cookie ? capability.provider === "mimo" ? "本站 Cookie：api-platform_serviceToken 与 userId（可带 ph / slh）" : "所选网站的会话 Cookie" : google ? "Google OAuth access token（不是 Gemini API key）" : "API key 或已授权 access token";
+  const label = route?.id === "deepseek-web" ? "DeepSeek 平台 userToken（不是完整请求或密码）"
+    : route?.id === "volcengine-ark-api" ? "火山引擎 AccessKey:SecretKey（英文冒号分隔）"
+      : route?.id === "volcengine-ark-web" ? "火山引擎控制台会话 Cookie"
+        : route?.id === "openai-org-costs" ? "OpenAI 组织 Admin Key（sk-admin-...）"
+          : route?.id === "devin-enterprise" ? "Devin 企业服务令牌（cog_...）"
+            : route?.requiresUserId ? "System Access Token"
+              : cookie ? capability.provider === "mimo" ? "本站 Cookie：api-platform_serviceToken 与 userId（可带 ph / slh）" : "所选网站的会话 Cookie"
+                : google ? "Google OAuth access token（不是 Gemini API key）"
+                  : "API key 或已授权 access token";
   const help = website ? "将在 Chrome 中打开登录页，登录完成后回到这里继续。"
     : !hidden && route?.websiteLogin ? route.id === "deepseek-web" ? "登录后从浏览器本地存储中复制 userToken 粘贴到上方。"
       : "登录后从浏览器网络请求中复制 Cookie 粘贴到上方。" + (workbuddy ? " 请同时复制同一请求的 User-Agent。" : "") : "";
@@ -365,8 +373,8 @@ export function ProviderConnectionBody({
       form.current?.querySelector<HTMLElement>('[data-provider-consent] [role="checkbox"]')?.focus();
       return;
     }
-    const input = { route, method, id, alias: displayName, credential, project, userAgent, organization, workspace, remember, consent };
-    setCredential(""); setProject(""); setUserAgent(""); setOrganization(""); setWorkspace("");
+    const input = { route, method, id, alias: displayName, credential, project, userAgent, organization, workspace, baseUrl, userId, remember, consent };
+    setCredential(""); setProject(""); setUserAgent(""); setOrganization(""); setWorkspace(""); setBaseUrl(""); setUserId("");
     const epoch = generation.current;
     setError(website ? "正在打开登录页，完成后请回到这里继续。" : client ? "正在连接并读取额度，如弹出登录窗口请按提示完成。" : "");
     const result = await host.connectProvider(input);
@@ -381,7 +389,7 @@ export function ProviderConnectionBody({
     setError(result.error);
   };
 
-  const hasOptionalAdvanced = (route?.id === "claude-web" && !website) || (route?.id === "opencode-web" && !website);
+  const hasOptionalAdvanced = (route?.id === "claude-web" && !website) || (route?.id === "opencode-web" && !website) || Boolean(route?.optionalOrg && !hidden);
   const routeNote = [cookie ? null : capability.login?.note, route?.note].filter(Boolean).join(" ");
   const quickTip = recommendedSummary(route, method);
 
@@ -457,6 +465,35 @@ export function ProviderConnectionBody({
                 <TextField ref={secret} value={credential} onChange={setCredential} type="password" label={label} required maxLength={16384} autoComplete="off" spellCheck={false} />
               </div>
             )}
+            {!hidden && !demoMode && route?.customBaseUrl ? (
+              <div data-provider-field="base-url">
+                <TextField
+                  value={baseUrl}
+                  onChange={setBaseUrl}
+                  label={route.customBaseUrl === "required" ? "站点 HTTPS 地址" : "自定义站点地址（可选）"}
+                  placeholder={route.id === "devin-enterprise" ? "https://api.devin.ai（留空使用默认）" : route.id.startsWith("packyapi") ? "https://www.packyapi.com（留空使用默认）" : "https://your-gateway.example.com"}
+                  required={route.customBaseUrl === "required"}
+                  maxLength={256}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+            ) : null}
+            {!hidden && !demoMode && route?.requiresUserId ? (
+              <div data-provider-field="user-id">
+                <TextField
+                  value={userId}
+                  onChange={setUserId}
+                  label="用户 ID（New-Api-User）"
+                  placeholder="例如：12345"
+                  required
+                  maxLength={64}
+                  pattern="[A-Za-z0-9_-]{1,64}"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+            ) : null}
             {google && !client && !demoMode ? (
               <div data-provider-field="project">
                 <TextField value={project} onChange={setProject} label="Google Cloud 项目 ID" required pattern="[a-z][a-z0-9-]{4,98}[a-z0-9]" maxLength={100} autoComplete="off" />
@@ -479,6 +516,11 @@ export function ProviderConnectionBody({
                   {route?.id === "opencode-web" && !website ? (
                     <div data-provider-field="workspace">
                       <TextField value={workspace} onChange={setWorkspace} label="工作区 ID（多工作区账号需填写）" maxLength={104} pattern="(wrk_|org_)[A-Za-z0-9_-]{1,100}" autoComplete="off" />
+                    </div>
+                  ) : null}
+                  {route?.optionalOrg && !hidden ? (
+                    <div data-provider-field="organization">
+                      <TextField value={organization} onChange={setOrganization} label="Factory 组织 ID（可选，子组织账号填写）" maxLength={128} pattern="[A-Za-z0-9._-]{1,128}" autoComplete="off" spellCheck={false} />
                     </div>
                   ) : null}
                 </div>

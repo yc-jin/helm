@@ -204,6 +204,8 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
   };
   const known = capabilities.filter(item => here(item.provider));
   const others = capabilities.filter(item => !here(item.provider));
+  const codingOthers = others.filter(item => !item.quotaOnly);
+  const gatewayOthers = others.filter(item => Boolean(item.quotaOnly));
 
   const localSummary = useMemo(() => {
     const totalTokens = usage?.rows?.reduce((sum, row) => sum + (row.totalTokens || 0), 0) ?? 0;
@@ -274,7 +276,7 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
           </span>
         ) : (
           <span className="shrink-0 text-caption text-muted-foreground">
-            {capability.mode === "planned" ? "读取待接入" : "仅统计本地用量"}
+            {capability.mode === "planned" ? "读取待接入" : capability.quotaOnly ? "额度平台" : "仅统计本地用量"}
           </span>
         )}
       </div>
@@ -435,8 +437,21 @@ export function FirstRunGuide({ host: providedHost, away = false }: { host?: Quo
 
                   {others.length ? (
                     <div data-guide-others>
-                      <Disclosure summary={known.length ? "另外 " + others.length + " 个可连接的 Agent" : "全部 " + others.length + " 个 Agent"}>
-                        <div>{others.map(row)}</div>
+                      <Disclosure summary={known.length ? "另外 " + others.length + " 个可连接的 Agent 与平台" : "全部 " + others.length + " 个 Agent 与平台"}>
+                        <div className="flex flex-col gap-3">
+                          {codingOthers.length ? (
+                            <div>
+                              {gatewayOthers.length ? <p className="pb-1 text-caption font-semibold text-muted-foreground">{"编码 Agent"}</p> : null}
+                              {codingOthers.map(row)}
+                            </div>
+                          ) : null}
+                          {gatewayOthers.length ? (
+                            <div>
+                              <p className="pb-1 text-caption font-semibold text-muted-foreground">{"API 平台与中转"}</p>
+                              {gatewayOthers.map(row)}
+                            </div>
+                          ) : null}
+                        </div>
                       </Disclosure>
                     </div>
                   ) : null}

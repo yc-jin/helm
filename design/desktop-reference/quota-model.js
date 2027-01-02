@@ -218,7 +218,7 @@ function providerStatus(row) {
 function capabilities() {
     const saved = window.providerQuotaUi?.state()?.capabilities;
     if (saved) return saved;
-    return Object.entries(window.agentCatalog.agents).filter(([, meta]) => !meta.custom).map(([provider, meta]) => ({ provider, name: meta.name, mode: provider === 'codex' ? 'official-cli' : 'not-connected', adapters: [], reason: provider === 'codex' ? '通过官方 CLI 独立授权连接。' : '界面预览 · 未读取账号连接。' }));
+    return Object.entries(window.agentCatalog.agents).filter(([, meta]) => !meta.custom).map(([provider, meta]) => ({ provider, name: meta.name, quotaOnly: Boolean(meta.quotaOnly), mode: provider === 'codex' ? 'official-cli' : 'not-connected', adapters: [], reason: provider === 'codex' ? '通过官方 CLI 独立授权连接。' : '界面预览 · 未读取账号连接。' }));
   }
 function accounts() {
     // Codex rows come from both reads: the V2 row carries the resources, the V1 row (when the

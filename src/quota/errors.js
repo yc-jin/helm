@@ -13,7 +13,7 @@ const MESSAGES = Object.freeze({
   CANCELED: '操作已取消。',
   LOGIN_CANCELED: '登录已取消。',
   RUNTIME_BUSY: '连接操作尚未结束，请稍后更换 CLI。',
-  LOGIN_BUSY_OR_ACCOUNT_LIMIT: '已有登录正在进行，或已达到 20 个连接上限。',
+  LOGIN_BUSY_OR_ACCOUNT_LIMIT: '已有登录正在进行，或已达到 64 个连接上限。',
   ACCOUNT_NOT_FOUND: '该连接已移除。',
   CODEX_REQUEST_FAILED: '服务读取失败，上次结果作为历史保留；60 秒后可重试。'
 });

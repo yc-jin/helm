@@ -3,6 +3,7 @@
 use crate::antigravity;
 use crate::batch1_extra as extra;
 use crate::batch1_sources as batch1;
+use crate::batch2_sources as batch2;
 use crate::extended_sources as extended;
 use crate::js_json::stringify;
 use crate::normalize::{normalize, number, parse_ts_ms, scalar_string, timing_ms};
@@ -2933,6 +2934,8 @@ fn parse_file_with_tail_inner(
             extra::qoder(&objects, salt, Some(&path::basename(file)))
         } else if agent == "kimi" {
             extra::kimi(&objects, salt, file)
+        } else if ["droid", "mistral", "grok", "commandcode", "amp", "muse"].contains(&agent) {
+            batch2::parse(agent, &objects, salt, file)
         } else if ["copilot", "cline", "pi"].contains(&agent) {
             batch1::parse(agent, &objects, salt, file)
         } else if agent == "deepseek" {
@@ -3038,7 +3041,10 @@ fn parse_file_with_tail_inner(
                 outcome.sessions = parsed_sessions.into_iter().filter(|entry| {
                     entry.get("key").and_then(|v| v.as_str()).is_some_and(|k| used.contains(k))
                         || entry.get("isSubagent").and_then(Value::as_bool) == Some(true)
-                        || (agent == "qoder" && entry.get("at").and_then(|v| v.as_str()).is_some())
+                        || (matches!(
+                            agent,
+                            "qoder" | "droid" | "mistral" | "grok" | "commandcode" | "amp" | "muse"
+                        ) && entry.get("at").and_then(|v| v.as_str()).is_some())
                 }).collect();
             }
             outcome.records = Some(records);
@@ -4521,7 +4527,10 @@ pub fn scan_sources_incremental_for_agents(
             continue_sessions(selected_roots, salt, audit)
         } else if agent == "cursor" {
             cursor_sessions(selected_roots, salt, audit)
-        } else if agent == "qoder" {
+        } else if matches!(
+            agent.as_str(),
+            "qoder" | "droid" | "mistral" | "grok" | "commandcode" | "amp" | "muse"
+        ) {
             seen_sessions
                 .values()
                 .filter(|entry| {

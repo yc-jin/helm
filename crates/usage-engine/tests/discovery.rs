@@ -108,6 +108,24 @@ fn chooser_persists_pause_and_path_together_and_rejects_renderer_paths(
         store.choose_source("codex", own).err().as_deref(),
         Some("SOURCE_PRODUCT_OVERLAP")
     );
+    assert_eq!(
+        store.choose_source("openrouter", selected).err().as_deref(),
+        Some("SOURCE_REJECTED")
+    );
+    assert_eq!(
+        store.choose_source("glm", selected).err().as_deref(),
+        Some("SOURCE_REJECTED")
+    );
+    let discovered = store.discover_selected_sources(None);
+    let discovered_agents: Vec<&str> = discovered["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["agent"].as_str())
+        .collect();
+    assert!(!discovered_agents.contains(&"openrouter"));
+    assert!(!discovered_agents.contains(&"glm"));
+    assert!(!discovered_agents.contains(&"newapi"));
     store.choose_source("codex", selected)?;
     let mut reopened = Store::new(own, &json!({}))?;
     assert_eq!(reopened.settings["enabled"], false);

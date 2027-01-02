@@ -204,6 +204,7 @@ impl Source {
             Decode::DeepSeek => transcript_documents::deepseek(row, Some(&self.path)),
             Decode::Kimi => transcript_more::kimi(row, None),
             Decode::Antigravity => transcript_more::antigravity(row, None, None, Some(&self.path)),
+            Decode::Batch2(format) => transcript_events::batch2(row, format.name()),
         }
     }
 
@@ -243,6 +244,35 @@ fn header_matches(file: &Path, format: Format, id: &str) -> bool {
     if format == Format::Gemini {
         return gemini_id(file).as_deref() == Some(id);
     }
+    if format == Format::Mistral {
+        if file.file_name().is_some_and(|name| name == "meta.json") {
+            return false;
+        }
+        let Some(parent_dir) = file.parent() else {
+            return false;
+        };
+        let session_dir = if parent_dir.file_name().is_some_and(|n| n == "journal") {
+            match parent_dir.parent() {
+                Some(dir) => dir,
+                None => return false,
+            }
+        } else {
+            parent_dir
+        };
+        let meta_path = session_dir.join("meta.json");
+        if crate::fs_safe::check_ancestors_no_reparse(&meta_path).is_ok() {
+            if let Ok(bytes) = policy::read_bytes(&meta_path.to_string_lossy(), &mut Audit::new()) {
+                if bytes.len() <= 1024 * 1024 {
+                    if let Ok(doc) = serde_json::from_slice::<Value>(&bytes) {
+                        if doc["session_id"].as_str() == Some(id) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
     let Ok(mut reader) = open_jsonl(file) else {
         return false;
     };
@@ -256,9 +286,14 @@ fn header_matches(file: &Path, format: Format, id: &str) -> bool {
         .filter_map(|line| serde_json::from_str::<Value>(&String::from_utf8_lossy(line)).ok())
         .any(|row| match format {
             Format::Codex => row["type"] == "session_meta" && row["payload"]["id"] == id,
-            Format::Claude | Format::Qoder | Format::WorkBuddy | Format::Qwen => {
-                row["sessionId"] == id
-            }
+            Format::Claude
+            | Format::Qoder
+            | Format::WorkBuddy
+            | Format::Qwen
+            | Format::Droid
+            | Format::CommandCode
+            | Format::Muse => row["sessionId"] == id,
+            Format::Amp => row["id"] == id || row["sessionId"] == id,
             Format::Pi => row["id"] == id,
             _ => false,
         })
@@ -326,6 +361,31 @@ pub fn file_index(
             control.check()?;
             let id = if format == Format::Gemini {
                 gemini_id(&file)
+            } else if format == Format::Mistral {
+                if file.file_name().is_some_and(|n| n == "meta.json") {
+                    continue;
+                }
+                let parent_dir = file.parent();
+                let session_dir = parent_dir.and_then(|d| {
+                    if d.file_name().is_some_and(|n| n == "journal") {
+                        d.parent()
+                    } else {
+                        Some(d)
+                    }
+                });
+                let meta_sid = session_dir.and_then(|dir| {
+                    let meta_path = dir.join("meta.json");
+                    if crate::fs_safe::check_ancestors_no_reparse(&meta_path).is_err() {
+                        return None;
+                    }
+                    let bytes = policy::read_bytes(&meta_path.to_string_lossy(), &mut Audit::new()).ok()?;
+                    if bytes.len() > 1024 * 1024 {
+                        return None;
+                    }
+                    let doc: Value = serde_json::from_slice(&bytes).ok()?;
+                    doc["session_id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+                });
+                meta_sid.or_else(|| format.file_id(&file).map(str::to_owned))
             } else {
                 format.file_id(&file).map(str::to_owned)
             };
@@ -498,6 +558,11 @@ fn main_file(
         Format::Codex
             | Format::Claude
             | Format::Qoder
+            | Format::Droid
+            | Format::Mistral
+            | Format::CommandCode
+            | Format::Amp
+            | Format::Muse
             | Format::WorkBuddy
             | Format::Gemini
             | Format::Pi
@@ -702,15 +767,32 @@ impl Sources {
             Format::DeepSeek => Decode::DeepSeek,
             Format::Kimi => Decode::Kimi,
             Format::Antigravity => Decode::Antigravity,
+            Format::Droid
+            | Format::Mistral
+            | Format::Grok
+            | Format::CommandCode
+            | Format::Amp
+            | Format::Muse => Decode::Batch2(format),
             _ => return Err(ReaderError::Unsupported),
         };
         let epoch = transcript_lines::epoch(&main).map_err(ReaderError::from)?;
+        let rows = if format == Format::Amp
+            && main.extension().is_some_and(|ext| ext == "json")
+        {
+            let bytes = policy::read_bytes(&main.to_string_lossy(), &mut Audit::new())
+                .map_err(|_| ReaderError::Unreadable)?;
+            let doc: Value =
+                serde_json::from_slice(&bytes).map_err(|_| ReaderError::Unreadable)?;
+            doc.get("messages").and_then(Value::as_array).cloned()
+        } else {
+            None
+        };
         let mut sources = vec![Source {
             path: main,
             epoch: Some(epoch),
             decode,
             side: None,
-            rows: None,
+            rows,
             plan: None,
         }];
         sources.extend(children.into_iter().map(|path| {

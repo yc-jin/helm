@@ -78,6 +78,19 @@ function roots(home, env) {
         if (env.APPDATA) { try { base = localPath(env.APPDATA); } catch { /* invalid or UNC APPDATA; use default */ } }
         return path.join(base, 'Qoder', 'SharedClientCache', 'cache', 'db', 'local.db');
       })(),
+    ])],
+    droid: homes('FACTORY_HOME', '.factory').flatMap(dir => [path.join(dir, 'sessions'), path.join(dir, 'projects')]),
+    mistral: homes('VIBE_HOME', '.vibe').map(dir => path.join(dir, 'logs', 'session')),
+    grok: homes('GROK_HOME', '.grok').map(dir => path.join(dir, 'sessions')),
+    commandcode: homes(['COMMANDCODE_HOME', 'COMMAND_CODE_HOME'], '.commandcode').map(dir => path.join(dir, 'projects')),
+    amp: [...new Set([
+      ...xdgDataDirs().map(dir => path.join(dir, 'amp', 'threads')),
+      path.join(home, '.config', 'amp', 'threads'),
+      ...(env.AMP_DATA_DIR ? (() => { try { return [path.join(localPath(env.AMP_DATA_DIR), 'threads')]; } catch { return []; } })() : []),
+    ])],
+    muse: [...new Set([
+      ...homes('MUSE_HOME', '.config/muse').map(dir => path.join(dir, 'sessions')),
+      path.join(home, '.muse', 'sessions'),
     ])]
   };
 }
@@ -102,6 +115,11 @@ function allowedFile(agent, file) {
   if (agent === 'qwen') return base.endsWith('.jsonl') && path.basename(path.dirname(file)) === 'chats';
   if (agent === 'kimi') return base === 'wire.jsonl';
   if (agent === 'qoder') return base === 'local.db' || base.endsWith('.jsonl') && !base.endsWith('.checkpoints.jsonl') && !(base === 'journal.jsonl' && file.split(path.sep).includes('subagents'));
+  if (agent === 'droid' || agent === 'muse') return base.endsWith('.jsonl') && !base.endsWith('.checkpoints.jsonl');
+  if (agent === 'commandcode') return base.endsWith('.jsonl') && !base.endsWith('.checkpoints.jsonl') && !base.endsWith('.prompts.jsonl');
+  if (agent === 'grok') return base === 'updates.jsonl' || base === 'chat_history.jsonl';
+  if (agent === 'mistral') return base === 'messages.jsonl' || base === 'meta.json' || (base.endsWith('.jsonl') && path.basename(path.dirname(file)) === 'journal');
+  if (agent === 'amp') return base.endsWith('.jsonl') || base.endsWith('.json');
   if (agent === 'cline') return base === 'ui_messages.json' && path.basename(path.dirname(path.dirname(file))) === 'tasks' || base.endsWith('.messages.json') && base === path.basename(path.dirname(file)) + '.messages.json';
   if (agent === 'copilot') return base === 'events.jsonl' && path.basename(path.dirname(path.dirname(file))) === 'session-state' || base.endsWith('.jsonl') && file.split(path.sep).includes('otel');
   if (agent === 'codex' || agent === 'claude') return base.endsWith('.jsonl') || base.endsWith('.jsonl.zst') || base.endsWith('.jsonl.zstd');

@@ -71,11 +71,26 @@ export function CostDaily({ config }: WidgetProps) {
     <WidgetFigure value={view.lower === null ? "未定价" : money(view.lower)} after={upperText(view.lower, view.upper)} />
     <WidgetColumns height={112} columns={view.columns} aria-label={label} />
     <span className="flex justify-between text-micro tabular-nums text-muted-foreground"><span>{md(view.dates[0])}</span><span>{md(view.dates.at(-1)!)}</span></span>
-    <WidgetDetails aria-label="按 Agent" rows={view.byAgent.map((item, index): DetailRow => ({
-      key: item.agent, tone: widgetTone(config.color, index, item.agent), name: agentName(item.agent), value: item.lower === null ? "未定价" : money(item.lower) + (item.missing ? "+" : ""),
-      share: view.lower && item.lower !== null ? percent(item.lower, view.lower) : undefined, open: config.size === "l" && index === 0,
-      sub: [...item.models.slice(0, 4).map(model => ({ key: model, name: model, value: "" })), ...item.missing ? [{ key: "missing", name: "未计入", value: short(item.missing) + " Token" }] : []],
-    }))} />
+    <WidgetDetails aria-label="按 Agent" rows={(() => {
+      const top = view.byAgent.slice(0, 5), rest = view.byAgent.slice(5);
+      const rows: DetailRow[] = top.map((item, index): DetailRow => ({
+        key: item.agent, tone: widgetTone(config.color, index, item.agent), name: agentName(item.agent), value: item.lower === null ? "未定价" : money(item.lower) + (item.missing ? "+" : ""),
+        share: view.lower && item.lower !== null ? percent(item.lower, view.lower) : undefined, open: config.size === "l" && index === 0,
+        sub: [...item.models.slice(0, 4).map(model => ({ key: model, name: model, value: "" })), ...item.missing ? [{ key: "missing", name: "未计入", value: short(item.missing) + " Token" }] : []],
+      }));
+      if (rest.length) {
+        const known = rest.filter(item => item.lower !== null);
+        const restLower = known.length ? known.reduce((s, item) => s + item.lower!, 0) : null;
+        const restMissing = rest.reduce((s, item) => s + item.missing, 0);
+        rows.push({
+          key: "__other__", tone: "ink:3", name: "其他 " + rest.length + " 个 Agent",
+          value: restLower === null ? "未定价" : money(restLower) + (restMissing ? "+" : ""),
+          share: view.lower && restLower !== null ? percent(restLower, view.lower) : undefined,
+          sub: rest.slice(0, 8).map(item => ({ key: item.agent, name: agentName(item.agent), value: item.lower === null ? "未定价" : money(item.lower) + (item.missing ? "+" : "") })),
+        });
+      }
+      return rows;
+    })()} />
   </>);
 }
 

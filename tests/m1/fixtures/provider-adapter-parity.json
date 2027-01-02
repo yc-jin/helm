@@ -1554,7 +1554,7 @@
       },
       "expected": {
         "schemaVersion": "AccountQuotaV2",
-        "provider": "zcode",
+        "provider": "glm",
         "fetchedAt": "2026-10-23T00:00:00.000Z",
         "incomplete": true,
         "provenance": {
@@ -1624,7 +1624,7 @@
       },
       "expected": {
         "schemaVersion": "AccountQuotaV2",
-        "provider": "zcode",
+        "provider": "glm",
         "fetchedAt": "2026-10-23T00:00:00.000Z",
         "incomplete": false,
         "provenance": {
@@ -2244,6 +2244,1862 @@
                 "observedAt": "2026-10-23T00:00:00.000Z",
                 "issues": [],
                 "kind": "subscription",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "droid-api",
+      "raw": {
+        "hasActiveSubscription": true,
+        "limits": {
+          "standard": {
+            "fiveHour": {
+              "usedPercent": 32.5,
+              "windowEnd": "2026-10-23T05:00:00Z"
+            },
+            "sevenDay": {
+              "usedPercent": "18%",
+              "windowEnd": 1793318400
+            }
+          },
+          "droidCore": {
+            "fiveHour": {
+              "usedPercent": 0,
+              "windowEnd": "2026-10-23T05:00:00Z"
+            }
+          }
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "droid",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "active",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "standard",
+            "label": "标准池",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "fiveHour",
+                "label": "5 小时",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 32.5,
+                "remainingPercent": 67.5,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "primary",
+                "cadence": "rolling",
+                "durationMins": 300,
+                "resetsAt": "2026-10-23T05:00:00.000Z"
+              },
+              {
+                "id": "sevenDay",
+                "label": "7 天",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 18,
+                "remainingPercent": 82,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "secondary",
+                "cadence": "rolling",
+                "durationMins": 10080,
+                "resetsAt": "2026-10-30T00:00:00.000Z"
+              }
+            ],
+            "balances": []
+          },
+          {
+            "id": "droidCore",
+            "label": "Droid Core",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "fiveHour",
+                "label": "5 小时",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 0,
+                "remainingPercent": 100,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "primary",
+                "cadence": "rolling",
+                "durationMins": 300,
+                "resetsAt": "2026-10-23T05:00:00.000Z"
+              }
+            ],
+            "balances": []
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "openrouter-credits",
+      "raw": {
+        "data": {
+          "total_credits": "50",
+          "total_usage": "12.345"
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "openrouter",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "openrouter-credits",
+            "label": "OpenRouter 账户余额",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "credits",
+                "label": "账户余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": "50",
+                "used": "12.345",
+                "remaining": "37.655",
+                "reserved": null,
+                "remainingMode": "total-minus-used",
+                "remainingSource": "total-minus-used",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "openrouter-key",
+      "raw": {
+        "data": {
+          "limit": "25",
+          "usage": "4.5",
+          "limit_remaining": "20.5",
+          "limit_reset": "2026-11-01T00:00:00Z",
+          "usage_daily": "0.75",
+          "usage_weekly": "2.1",
+          "usage_monthly": "4.5",
+          "is_free_tier": false
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "openrouter",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": true,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "openrouter-key",
+            "label": "OpenRouter 单 Key 额度",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "key-limit",
+                "label": "Key 额度上限",
+                "unit": "currency",
+                "currency": "USD",
+                "total": "25",
+                "used": "4.5",
+                "remaining": "20.5",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "other",
+                "cadence": "unknown",
+                "durationMins": null,
+                "resetsAt": "2026-11-01T00:00:00.000Z"
+              }
+            ],
+            "balances": [
+              {
+                "id": "daily-spend",
+                "label": "今日消费",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "0.75",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "weekly-spend",
+                "label": "本周消费",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "2.1",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "monthly-spend",
+                "label": "本月消费",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "4.5",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "ollama-cloud",
+      "raw": {
+        "included": {
+          "allowance_usd": "20",
+          "balance_usd": "14.25",
+          "period": {
+            "until": "2026-11-01T00:00:00Z"
+          }
+        },
+        "purchased": {
+          "balance_usd": "35.5"
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "ollama",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "included",
+            "label": "订阅包含额度",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "included",
+                "label": "周期包含额度",
+                "unit": "currency",
+                "currency": "USD",
+                "total": "20",
+                "used": null,
+                "remaining": "14.25",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "other",
+                "cadence": "unknown",
+                "durationMins": null,
+                "resetsAt": "2026-11-01T00:00:00.000Z"
+              }
+            ],
+            "balances": []
+          },
+          {
+            "id": "purchased",
+            "label": "预付余额",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "purchased",
+                "label": "预付余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": null,
+                "remaining": "35.5",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "minimax-cn",
+      "raw": {
+        "base_resp": {
+          "status_code": 0
+        },
+        "model_remains": [
+          {
+            "model_name": "general",
+            "current_interval_status": 1,
+            "current_interval_remaining_percent": 80,
+            "start_time": 1792713600000,
+            "end_time": 1792731600000,
+            "current_weekly_status": 1,
+            "current_weekly_remaining_percent": 65,
+            "weekly_end_time": 1793318400000
+          }
+        ]
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "minimax",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "undocumented-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "general",
+            "label": "通用模型",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "interval",
+                "label": "短周期窗口",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 20,
+                "remainingPercent": 80,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "primary",
+                "cadence": "rolling",
+                "durationMins": 300,
+                "resetsAt": "2026-10-23T05:00:00.000Z"
+              },
+              {
+                "id": "weekly",
+                "label": "每周",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 35,
+                "remainingPercent": 65,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "secondary",
+                "cadence": "calendar",
+                "durationMins": 10080,
+                "resetsAt": "2026-10-30T00:00:00.000Z"
+              }
+            ],
+            "balances": []
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "minimax-global",
+      "raw": {
+        "base_resp": {
+          "status_code": 0
+        },
+        "model_remains": [
+          {
+            "model_name": "MiniMax-M2.5",
+            "current_interval_status": 3,
+            "current_weekly_status": 1,
+            "current_weekly_used_percent": 42,
+            "weekly_end_time": 1793318400000
+          }
+        ]
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "minimax",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "undocumented-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "minimax-m2.5",
+            "label": "MiniMax-M2.5",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "interval",
+                "label": "5 小时",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unlimited",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "primary",
+                "cadence": "unknown",
+                "durationMins": null,
+                "resetsAt": null
+              },
+              {
+                "id": "weekly",
+                "label": "每周",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 42,
+                "remainingPercent": 58,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "secondary",
+                "cadence": "calendar",
+                "durationMins": 10080,
+                "resetsAt": "2026-10-30T00:00:00.000Z"
+              }
+            ],
+            "balances": []
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "volcengine-ark-api",
+      "raw": {
+        "Result": {
+          "Status": "Running",
+          "QuotaUsage": [
+            {
+              "Level": "session",
+              "Percent": 15,
+              "ResetTimestamp": 1792731600
+            },
+            {
+              "Level": "weekly",
+              "Percent": 40,
+              "ResetTimestamp": 1793318400
+            },
+            {
+              "Level": "monthly",
+              "Percent": 22.5,
+              "ResetTimestamp": 1795219200
+            }
+          ]
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "volcengine",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "active",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "ark-coding-plan",
+            "label": "方舟 Coding Plan",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "session",
+                "label": "会话窗口",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 15,
+                "remainingPercent": 85,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "primary",
+                "cadence": "unknown",
+                "durationMins": 300,
+                "resetsAt": "2026-10-23T05:00:00.000Z"
+              },
+              {
+                "id": "weekly",
+                "label": "每周",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 40,
+                "remainingPercent": 60,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "secondary",
+                "cadence": "unknown",
+                "durationMins": 10080,
+                "resetsAt": "2026-10-30T00:00:00.000Z"
+              },
+              {
+                "id": "monthly",
+                "label": "每月",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 22.5,
+                "remainingPercent": 77.5,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "secondary",
+                "cadence": "unknown",
+                "durationMins": null,
+                "resetsAt": "2026-11-21T00:00:00.000Z"
+              }
+            ],
+            "balances": []
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "volcengine-ark-web",
+      "raw": {
+        "Result": {
+          "Status": "Active",
+          "QuotaUsage": [
+            {
+              "Level": "5h",
+              "Percent": "12.5%",
+              "ResetTimestamp": 1792731600
+            }
+          ]
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "volcengine",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "undocumented-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "active",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "ark-coding-plan",
+            "label": "方舟 Coding Plan",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "session",
+                "label": "会话窗口",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 12.5,
+                "remainingPercent": 87.5,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "primary",
+                "cadence": "unknown",
+                "durationMins": 300,
+                "resetsAt": "2026-10-23T05:00:00.000Z"
+              }
+            ],
+            "balances": []
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "openai-org-costs",
+      "raw": {
+        "data": [
+          {
+            "start_time": 1792627200,
+            "results": [
+              {
+                "amount": {
+                  "value": "1.25",
+                  "currency": "usd"
+                }
+              },
+              {
+                "amount": {
+                  "value": "0.755",
+                  "currency": "USD"
+                }
+              }
+            ]
+          },
+          {
+            "start_time": 1792713600,
+            "results": [
+              {
+                "amount": {
+                  "value": "3.1",
+                  "currency": "usd"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "openaiapi",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": true,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "USD",
+            "label": "OpenAI API 费用 · USD",
+            "scope": "workspace",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "30d-spend",
+                "label": "近 30 天组织费用",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "5.105",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "latest-day-spend",
+                "label": "最近一天费用",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "3.1",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "zenmux-payg",
+      "raw": {
+        "success": true,
+        "data": {
+          "currency": "USD",
+          "total_credits": "18.5",
+          "top_up_credits": "15",
+          "bonus_credits": "3.5"
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "zenmux",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "USD",
+            "label": "USD · 总额与组成不可相加",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "total",
+                "label": "总可用余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": null,
+                "remaining": "18.5",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "topup",
+                "label": "充值余额（总额组成）",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": null,
+                "remaining": "15",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "bonus",
+                "label": "赠送余额（总额组成）",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": null,
+                "remaining": "3.5",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "promotional",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "zenmux-subscription",
+      "raw": {
+        "success": true,
+        "data": {
+          "account_status": "healthy",
+          "plan": {
+            "tier": "Pro",
+            "expires_at": "2026-11-23T00:00:00Z"
+          },
+          "quota_5_hour": {
+            "usage_percentage": 0.25,
+            "resets_at": "2026-10-23T05:00:00Z"
+          },
+          "quota_7_day": {
+            "usage_percentage": 60,
+            "resets_at": "2026-10-30T00:00:00Z"
+          }
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "zenmux",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": "Pro",
+          "state": "active",
+          "observedAt": null,
+          "validUntil": "2026-11-23T00:00:00.000Z",
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "zenmux-sub",
+            "label": "ZenMux 订阅窗口",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "five-hour",
+                "label": "5 小时",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 25,
+                "remainingPercent": 75,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "primary",
+                "cadence": "rolling",
+                "durationMins": 300,
+                "resetsAt": "2026-10-23T05:00:00.000Z"
+              },
+              {
+                "id": "seven-day",
+                "label": "7 天",
+                "unit": "percent",
+                "currency": null,
+                "total": null,
+                "used": null,
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": 60,
+                "remainingPercent": 40,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "secondary",
+                "cadence": "rolling",
+                "durationMins": 10080,
+                "resetsAt": "2026-10-30T00:00:00.000Z"
+              }
+            ],
+            "balances": []
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "aihubmix-key",
+      "raw": {
+        "success": true,
+        "data": {
+          "quota": "1250000",
+          "used_quota": "250000"
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "aihubmix",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "aihubmix-key",
+            "label": "AIHubMix Key 余额",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "key-balance",
+                "label": "Key 剩余余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "0.5",
+                "remaining": "2.5",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "aihubmix-self",
+      "raw": {
+        "success": true,
+        "data": {
+          "quota": "2500000",
+          "used_quota": "500000",
+          "details": {
+            "wallet_quota": "2000000",
+            "subscription_quota": "500000"
+          }
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "aihubmix",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "account-balance",
+            "label": "账户余额",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "quota",
+                "label": "账户余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "1",
+                "remaining": "5",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "wallet",
+                "label": "钱包余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": null,
+                "remaining": "4",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "subscription",
+                "label": "订阅余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": null,
+                "remaining": "1",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "subscription",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "newapi-self",
+      "raw": {
+        "success": true,
+        "data": {
+          "quota": "5000000",
+          "used_quota": "1250000"
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "newapi",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "account-balance",
+            "label": "账户余额",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "quota",
+                "label": "账户余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "2.5",
+                "remaining": "10",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "newapi-billing",
+      "raw": {
+        "subscription": {
+          "hard_limit_usd": "100"
+        },
+        "usage": {
+          "total_usage": "2450"
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "newapi",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "gateway-billing",
+            "label": "网关账单额度",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "billing",
+                "label": "兼容账单额度",
+                "unit": "currency",
+                "currency": "USD",
+                "total": "100",
+                "used": "24.5",
+                "remaining": "75.5",
+                "reserved": null,
+                "remainingMode": "total-minus-used",
+                "remainingSource": "total-minus-used",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "packyapi-self",
+      "raw": {
+        "success": true,
+        "data": {
+          "quota": "750000",
+          "used_quota": "100000"
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "packyapi",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "undocumented-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "account-balance",
+            "label": "账户余额",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "quota",
+                "label": "账户余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": "0.2",
+                "remaining": "1.5",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "packyapi-billing",
+      "raw": {
+        "subscription": {
+          "balances": {
+            "total_granted": "50",
+            "total_used": "12.5",
+            "total_available": "37.5"
+          }
+        },
+        "usage": null
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "packyapi",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "undocumented-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "gateway-billing",
+            "label": "网关账单额度",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "billing",
+                "label": "账单额度",
+                "unit": "currency",
+                "currency": "USD",
+                "total": "50",
+                "used": "12.5",
+                "remaining": "37.5",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "sub2api-account",
+      "raw": {
+        "account": {
+          "success": true,
+          "data": {
+            "balance": "42.8",
+            "currency": "USD",
+            "status": "active"
+          }
+        },
+        "subscriptions": {
+          "data": {
+            "quota_summary": {
+              "daily": {
+                "limit": "100000",
+                "used": "25000",
+                "remaining": "75000"
+              },
+              "weekly": {
+                "limit": "500000",
+                "used": "100000"
+              }
+            },
+            "subscriptions": [
+              {
+                "group_name": "Team Pro",
+                "expires_at": "2026-11-30T00:00:00Z"
+              }
+            ]
+          }
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "sub2api",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": false,
+        "provenance": {
+          "kind": "undocumented-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": "Team Pro",
+          "state": "active",
+          "observedAt": null,
+          "validUntil": "2026-11-30T00:00:00.000Z",
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "wallet",
+            "label": "钱包余额",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "balance",
+                "label": "钱包余额",
+                "unit": "currency",
+                "currency": "USD",
+                "total": null,
+                "used": null,
+                "remaining": "42.8",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "purchased",
+                "validFrom": null,
+                "expiresAt": null
+              }
+            ]
+          },
+          {
+            "id": "subscriptions",
+            "label": "订阅窗口",
+            "scope": "account",
+            "modelIds": [],
+            "windows": [
+              {
+                "id": "daily",
+                "label": "每日订阅额度",
+                "unit": "tokens",
+                "currency": null,
+                "total": "100000",
+                "used": "25000",
+                "remaining": "75000",
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": "reported",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "other",
+                "cadence": "unknown",
+                "durationMins": 1440,
+                "resetsAt": null
+              },
+              {
+                "id": "weekly",
+                "label": "每周订阅额度",
+                "unit": "tokens",
+                "currency": null,
+                "total": "500000",
+                "used": "100000",
+                "remaining": "400000",
+                "reserved": null,
+                "remainingMode": "total-minus-used",
+                "remainingSource": "total-minus-used",
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "role": "other",
+                "cadence": "unknown",
+                "durationMins": 10080,
+                "resetsAt": null
+              }
+            ],
+            "balances": []
+          }
+        ],
+        "resetCredits": null
+      }
+    },
+    {
+      "adapter": "devin-enterprise",
+      "raw": {
+        "total_acus": "128.5",
+        "consumption_by_date": {
+          "2026-10-22": "10.25",
+          "2026-10-23": "14.75"
+        },
+        "acus_by_product": {
+          "devin": "100",
+          "review": "28.5",
+          "terminal": "0"
+        }
+      },
+      "fetchedAt": "2026-10-23T00:00:00.000Z",
+      "options": {
+        "completePackages": true
+      },
+      "expected": {
+        "schemaVersion": "AccountQuotaV2",
+        "provider": "devin",
+        "fetchedAt": "2026-10-23T00:00:00.000Z",
+        "incomplete": true,
+        "provenance": {
+          "kind": "official-api",
+          "version": null
+        },
+        "entitlement": {
+          "plan": null,
+          "state": "unknown",
+          "observedAt": null,
+          "validUntil": null,
+          "cancelAt": null,
+          "issues": []
+        },
+        "pools": [
+          {
+            "id": "devin-acus",
+            "label": "Devin 企业 ACU 消耗",
+            "scope": "workspace",
+            "modelIds": [],
+            "windows": [],
+            "balances": [
+              {
+                "id": "total-acus",
+                "label": "企业累计 ACU 消耗",
+                "unit": "credits",
+                "currency": null,
+                "total": null,
+                "used": "128.5",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "latest-day-acus",
+                "label": "最近一天 (2026-10-23)",
+                "unit": "credits",
+                "currency": null,
+                "total": null,
+                "used": "14.75",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "product-devin",
+                "label": "Devin 会话",
+                "unit": "credits",
+                "currency": null,
+                "total": null,
+                "used": "100",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
+                "validFrom": null,
+                "expiresAt": null
+              },
+              {
+                "id": "product-review",
+                "label": "Devin Review",
+                "unit": "credits",
+                "currency": null,
+                "total": null,
+                "used": "28.5",
+                "remaining": null,
+                "reserved": null,
+                "remainingMode": "reported-only",
+                "remainingSource": null,
+                "usedPercent": null,
+                "remainingPercent": null,
+                "availability": "unknown",
+                "requiresEntitlement": false,
+                "observedAt": "2026-10-23T00:00:00.000Z",
+                "issues": [],
+                "kind": "unknown",
                 "validFrom": null,
                 "expiresAt": null
               }

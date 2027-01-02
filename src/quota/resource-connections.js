@@ -4,7 +4,7 @@ function projectResourceConnections(input) {
   const base = projectConnections(input);
   return { ...base, schemaVersion: 'SourceConnectionsV2', rows: base.rows.map(row => {
     if (row.quota.capability !== 'supported' || !Array.isArray(input.quota?.accounts)) return row;
-    const accounts = input.quota.accounts.filter(a => a?.provider === row.agent).slice(0, 20);
+    const accounts = input.quota.accounts.filter(a => a?.provider === row.agent).slice(0, 64);
     const freshness = { fresh: 0, stale: 0, cached: 0, missing: 0 }, resourceCoverage = { fresh: 0, stale: 0, cached: 0, missing: 0 };
     let partialConnections = 0;
     for (const account of accounts) {

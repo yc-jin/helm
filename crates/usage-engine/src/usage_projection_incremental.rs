@@ -154,12 +154,13 @@ pub fn project_incremental(options: &ProjectionOptions, prior: Option<&Prior>) -
         .as_object()
         .map(|catalog| {
             catalog
-                .keys()
-                .map(|agent| {
+                .iter()
+                .filter(|(_, meta)| meta.get("quotaOnly") != Some(&json!(true)))
+                .map(|(agent, meta)| {
                     options.statuses.get(agent).cloned().unwrap_or_else(|| {
                         json!({
                             "agent": agent,
-                            "label": catalog.get(agent).and_then(|m| m.get("label")),
+                            "label": meta.get("label"),
                             "status": "unverified",
                             "lastSuccess": null,
                             "realSampleVerified": false

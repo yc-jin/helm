@@ -214,6 +214,19 @@ fn site(adapter: &str) -> Option<Site> {
             ],
             &["qoder.com.cn", "qoder.cn", "aliyun.com", "alibabacloud.com", "weixin.qq.com"],
         ),
+        "volcengine-ark-web" => (
+            "https://console.volcengine.com/ark",
+            &["console.volcengine.com", "volcengine.com"],
+            allowed_cookie_names("volcengine"),
+            &[
+                "console.volcengine.com",
+                "volcengine.com",
+                "www.volcengine.com",
+                "sso.volcengine.com",
+                "passport.volcengine.com",
+            ],
+            &["volcengine.com", "bytedance.com", "volccdn.com"],
+        ),
         _ => return None,
     };
     Some(Site {
@@ -709,6 +722,21 @@ mod tests {
                 "mimo-web",
                 &["https://platform.xiaomimimo.com/", "https://account.xiaomi.com/pass/serviceLogin"],
                 "https://xiaomi.com/unlisted",
+            ),
+            (
+                "qoder-web",
+                &["https://qoder.com/account/usage", "https://accounts.google.com/ServiceLogin", "https://github.com/login"],
+                "https://qoder.com.cn/account/usage",
+            ),
+            (
+                "qoder-cn-web",
+                &["https://qoder.com.cn/account/usage", "https://passport.aliyun.com/login", "https://open.weixin.qq.com/connect/qrconnect"],
+                "https://qoder.com/account/usage",
+            ),
+            (
+                "volcengine-ark-web",
+                &["https://console.volcengine.com/ark", "https://sso.volcengine.com/login", "https://passport.volcengine.com/auth"],
+                "https://ark.cn-beijing.volces.com/api/v3",
             ),
         ];
 

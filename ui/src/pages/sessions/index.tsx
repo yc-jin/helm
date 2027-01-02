@@ -180,7 +180,9 @@ export function SessionsPage() {
   const agentOptions = useMemo(() => {
     const recorded = new Set<string>();
     for (const session of effectiveList?.sessions ?? []) recorded.add(session.agent);
-    return Object.entries(catalog).map(([id, meta]) => ({ id, name: meta.name, recorded: recorded.has(id) }));
+    return Object.entries(catalog)
+      .filter(([, meta]) => !meta.quotaOnly)
+      .map(([id, meta]) => ({ id, name: meta.name, recorded: recorded.has(id) }));
   }, [catalog, effectiveList]);
   // The first project starts open until the person folds or opens something themselves.
   const isOpen = (id: string) => opened.has(id) || !touched && !opened.size && list[0]?.id === id;
@@ -189,7 +191,7 @@ export function SessionsPage() {
     const request = data.drill;
     if (!request || request.seq === drill.current) return;
     drill.current = request.seq;
-    if (request.agent === "all" || catalog[request.agent]) setAgent(request.agent);
+    if (request.agent === "all" || (catalog[request.agent] && !catalog[request.agent].quotaOnly)) setAgent(request.agent);
     if (ranges.some(item => item.value === request.range)) setRange(request.range as SessionRange);
     if (typeof request.query === "string") { setQuery(request.query); setScope("sessions"); setContent(null); }
     reset();

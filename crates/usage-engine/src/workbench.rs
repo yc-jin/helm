@@ -194,7 +194,7 @@ use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
-const FORMATS: [(&str, &[&str]); 11] = [
+const FORMATS: [(&str, &[&str]); 17] = [
     ("codex", &["JSONL"]),
     ("claude", &["JSONL"]),
     ("opencode", &["SQLite", "JSON"]),
@@ -206,6 +206,12 @@ const FORMATS: [(&str, &[&str]); 11] = [
     ("deepseek", &["JSONL", "Zstandard"]),
     ("antigravity", &["JSONL", "SQLite 配对"]),
     ("qoder", &["JSONL", "SQLite"]),
+    ("droid", &["JSONL"]),
+    ("mistral", &["JSONL", "meta.json"]),
+    ("grok", &["JSONL"]),
+    ("commandcode", &["JSONL"]),
+    ("amp", &["JSON", "JSONL"]),
+    ("muse", &["JSONL"]),
 ];
 
 fn hash(value: &Value) -> String {
@@ -479,6 +485,9 @@ pub fn build(ctx: BuildContext<'_>, value: &Value, snapshot: &Value, calendar: O
     let disabled = ctx.disabled_sources;
     let mut source_rows: Vec<Value> = Vec::new();
     for (agent, meta) in catalog.as_object().unwrap() {
+        if meta.get("quotaOnly") == Some(&json!(true)) {
+            continue;
+        }
         let source = ctx.state.get("customSources").and_then(|s| s.get(agent));
         let status = statuses.get(agent).cloned().unwrap_or(json!({}));
         let row = summary(sources.get(agent));
@@ -496,7 +505,10 @@ pub fn build(ctx: BuildContext<'_>, value: &Value, snapshot: &Value, calendar: O
             None => {
                 if ["claude", "opencode", "mimo", "cursor", "deepseek", "antigravity"].contains(&agent.as_str()) {
                     "exclusive".to_string()
-                } else if agent == "zcode" || agent == "qoder" {
+                } else if matches!(
+                    agent.as_str(),
+                    "zcode" | "qoder" | "droid" | "mistral" | "grok" | "commandcode" | "amp" | "muse"
+                ) {
                     "schema-dependent".to_string()
                 } else {
                     "inclusive".to_string()
@@ -915,6 +927,9 @@ pub fn build_compact(
     let disabled = ctx.disabled_sources;
     let mut source_rows: Vec<Value> = Vec::new();
     for (agent, meta) in catalog.as_object().unwrap() {
+        if meta.get("quotaOnly") == Some(&json!(true)) {
+            continue;
+        }
         let source = ctx.custom_sources.and_then(|s| s.get(agent));
         let status = statuses.get(agent).cloned().unwrap_or(json!({}));
         let row = summary_acc(sources.get(agent));
@@ -947,7 +962,10 @@ pub fn build_compact(
                     .contains(&agent.as_str())
                 {
                     "exclusive".to_string()
-                } else if agent == "zcode" || agent == "qoder" {
+                } else if matches!(
+                    agent.as_str(),
+                    "zcode" | "qoder" | "droid" | "mistral" | "grok" | "commandcode" | "amp" | "muse"
+                ) {
                     "schema-dependent".to_string()
                 } else {
                     "inclusive".to_string()

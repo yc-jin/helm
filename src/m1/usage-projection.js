@@ -62,7 +62,7 @@ function projectUsage({records,estimate:estimateRecord,sequence,updatedAt,device
       coverageStart: daily[0]?.date || null, daily, hourly,
       priceCatalog,
       sourceCatalog:sourceCatalog, catalogRevision:registry.revision(sourceCatalog),
-      sources: Object.keys(sourceCatalog).map(agent => statuses[agent] || { agent, label: sourceCatalog[agent]?.label, status: 'unverified', lastSuccess: null, realSampleVerified: false }),
+      sources: Object.keys(sourceCatalog).filter(agent => !sourceCatalog[agent]?.quotaOnly).map(agent => statuses[agent] || { agent, label: sourceCatalog[agent]?.label, status: 'unverified', lastSuccess: null, realSampleVerified: false }),
       deferred: [{ agent: 'trae', status: 'variant-and-connection-unverified' }],
       recovered: (recovered || []).map(entry => ({ ...entry }))
     };

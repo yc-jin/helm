@@ -1316,6 +1316,9 @@ async fn website_login_inner(
                     Err(AccountError::AuthRequired)
                     | Err(AccountError::Observation(ObservationError::Http(
                         ProviderHttpError::AuthRequired,
+                    )))
+                    | Err(AccountError::Observation(ObservationError::Adapter(
+                        quota_engine::provider_adapters::AdapterError::AuthRequired,
                     ))) => {
                         last_digest = Some(digest);
                         continue;
@@ -1577,6 +1580,19 @@ pub async fn quota_provider_guide(
         (_, Some("kilo")) => Some("https://app.kilo.ai/credits"),
         ("qoder-cn-web", _) => Some("https://qoder.com.cn/account/usage"),
         (_, Some("qoder")) => Some("https://qoder.com/account/usage"),
+        (_, Some("droid")) => Some("https://docs.factory.ai/cli/getting-started/quickstart"),
+        (_, Some("openrouter")) => Some("https://openrouter.ai/settings/keys"),
+        (_, Some("ollama")) => Some("https://ollama.com/settings/keys"),
+        ("minimax-global", _) => Some("https://platform.minimax.io"),
+        (_, Some("minimax")) => Some("https://platform.minimaxi.com"),
+        (_, Some("volcengine")) => Some("https://console.volcengine.com/ark"),
+        (_, Some("openaiapi")) => Some("https://platform.openai.com/settings/organization/admin-keys"),
+        (_, Some("zenmux")) => Some("https://zenmux.ai/docs"),
+        (_, Some("aihubmix")) => Some("https://aihubmix.com/token"),
+        (_, Some("packyapi")) => Some("https://www.packyapi.com"),
+        (_, Some("newapi")) => Some("https://docs.newapi.pro"),
+        (_, Some("sub2api")) => Some("https://github.com/Wei-Shaw/sub2api"),
+        (_, Some("devin")) => Some("https://docs.devin.ai/api-reference/overview"),
         ("zai-cn", _) => Some("https://bigmodel.cn/coding-plan/personal/usage"),
         (_, Some(_)) => Some("https://z.ai/manage-apikey/coding-plan/personal/my-plan"),
         _ => None,
@@ -1655,6 +1671,8 @@ pub enum ProviderAction {
         user_agent: Option<String>,
         organization: Option<String>,
         workspace: Option<String>,
+        base_url: Option<String>,
+        user_id: Option<String>,
     },
 }
 
@@ -1693,6 +1711,8 @@ pub async fn quota_provider_action(
             user_agent,
             organization,
             workspace,
+            base_url,
+            user_id,
         } => {
             let mut draft = ManualConnect {
                 alias: String::new(),
@@ -1703,6 +1723,8 @@ pub async fn quota_provider_action(
                 user_agent,
                 organization,
                 workspace,
+                base_url,
+                user_id,
             };
             match host.accounts.adapter(&id) {
                 Ok(adapter) => {
@@ -1962,6 +1984,8 @@ mod tests {
             user_agent: None,
             organization: None,
             workspace: None,
+            base_url: None,
+            user_id: None,
         };
         host.accounts.connect(request, |read| host.observe(read)).await?;
         let state = host.accounts.provider_state(now_ms())?;

@@ -397,11 +397,13 @@ export function RequestLogsPane({ active }: { active: boolean }) {
 
   const agentOptions = useMemo(() => {
     const recorded = new Set((data?.agents ?? []).map(f => f.id));
-    return Object.entries(catalog).map(([id, meta]) => ({
-      id,
-      name: meta.name,
-      recorded: recorded.has(id),
-    }));
+    return Object.entries(catalog)
+      .filter(([, meta]) => !meta.quotaOnly)
+      .map(([id, meta]) => ({
+        id,
+        name: meta.name,
+        recorded: recorded.has(id),
+      }));
   }, [catalog, data?.agents]);
 
   const inspectedAnalysis = useMemo(() => {

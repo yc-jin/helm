@@ -69,10 +69,12 @@ class ProviderQuotaService {
       if (fs.existsSync(this.file)) {
         if (fs.statSync(this.file).size > CACHE_LIMIT) throw new Error();
         const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-        if (saved?.schemaVersion !== 'ProviderQuotaCacheV1' || !Array.isArray(saved.connections) || saved.connections.length > 20) throw new Error();
+        if (saved?.schemaVersion !== 'ProviderQuotaCacheV1' || !Array.isArray(saved.connections) || saved.connections.length > 64) throw new Error();
         const ids = new Set();
         this.rows = saved.connections.map(row => {
-          const route = Object.hasOwn(routes, row?.adapter) && routes[row.adapter], quota = row?.quota === null ? null : projectResources(row?.quota);
+          const route = Object.hasOwn(routes, row?.adapter) && routes[row.adapter];
+          const rawQuota = row?.quota && ['zai-cn', 'zai-global'].includes(row.adapter) && row.quota.provider === 'zcode' ? { ...row.quota, provider: 'glm' } : row?.quota;
+          const quota = rawQuota === null ? null : projectResources(rawQuota);
           if (!route || !idValid(row.id) || ids.has(row.id) || typeof row.alias !== 'string' || row.alias.length > 48 || /[\x00-\x1f]/.test(row.alias) || row.quota !== null && (!quota || quota.provider !== route.provider)) throw new Error();
           ids.add(row.id); return { id: row.id, adapter: row.adapter, provider: route.provider, alias: row.alias, quota, status: 'cached', lastAttempt: null, errorCode: null, nextRefreshAt: null };
         });
@@ -126,7 +128,7 @@ class ProviderQuotaService {
     this.allowed(request.adapter, request.id);
     if (this.pendingWebsite) throw new Error('PROVIDER_LOGIN_BUSY');
     const existing = request.id === null ? null : this.account(request.id);
-    if (existing ? existing.adapter !== request.adapter || this.busy.has(existing.id) : this.rows.length >= 20) throw new Error('PROVIDER_ACTION_INVALID');
+    if (existing ? existing.adapter !== request.adapter || this.busy.has(existing.id) : this.rows.length >= 64) throw new Error('PROVIDER_ACTION_INVALID');
     if (this.fixture) throw new Error('PROVIDER_FIXTURE_BLOCKED');
     if (!this.secretStore?.available()) throw new Error('PROVIDER_SECURE_STORAGE_REQUIRED');
     const login = supplied ? async () => supplied : client ? this.clientLogin : this.websiteLogin;
@@ -139,7 +141,7 @@ class ProviderQuotaService {
       const quota = projectResources(observation?.resources ?? observation);
       if (!quota || quota.provider !== routes[request.adapter].provider || !quota.fetchedAt || Date.parse(quota.fetchedAt) > this.now() + 60000 || Date.parse(quota.fetchedAt) < this.now() - 60000) throw new Error('PROVIDER_RESPONSE_INVALID');
       if (this.closed || active.abort.signal.aborted || existing && !this.rows.includes(existing)) throw new Error('PROVIDER_CANCELED');
-      if (!existing && this.rows.length >= 20 || existing && this.busy.has(existing.id)) throw new Error('PROVIDER_ACTION_INVALID');
+      if (!existing && this.rows.length >= 64 || existing && this.busy.has(existing.id)) throw new Error('PROVIDER_ACTION_INVALID');
       const credential = normalizeCredential(request.adapter, result?.credential), id = connectionId;
       if (!credential) throw new Error('PROVIDER_LOGIN_FAILED');
       const expiresAt = result.expiresAt ?? null;
@@ -171,10 +173,10 @@ class ProviderQuotaService {
   async connect(request) {
     this.allowed(request?.adapter, null);
     const route = request && Object.hasOwn(routes, request.adapter) ? routes[request.adapter] : null, google = route?.kind === 'google-internal';
-    const browserContext = manualBrowserContext(request?.adapter, request?.userAgent, request?.organization, request?.workspace);
-    const remember = request?.remember === true, keys = request && Object.keys(request).filter(key => !['remember', 'userAgent', 'organization', 'workspace'].includes(key)).sort().join(',');
+    const browserContext = manualBrowserContext(request?.adapter, request?.userAgent, request?.organization, request?.workspace, request?.baseUrl, request?.userId);
+    const remember = request?.remember === true, keys = request && Object.keys(request).filter(key => !['remember', 'userAgent', 'organization', 'workspace', 'baseUrl', 'userId'].includes(key)).sort().join(',');
     const selectedCredential = route?.kind === 'passive' ? null : normalizeCredential(request?.adapter, request?.credential);
-    if (browserContext === undefined || this.closed || !route || route.clientOnly || route.kind === 'local-report' || keys !== (google ? 'adapter,alias,credential,project' : 'adapter,alias,credential') || request.remember !== undefined && typeof request.remember !== 'boolean' || google && !validProject(request.project) || (route.kind === 'passive' ? request.credential !== null : !selectedCredential) || typeof request.alias !== 'string' || !request.alias.trim() || request.alias.length > 48 || /[\x00-\x1f]/.test(request.alias) || this.rows.length >= 20) throw new Error('PROVIDER_ACTION_INVALID');
+    if (browserContext === undefined || this.closed || !route || route.clientOnly || route.kind === 'local-report' || keys !== (google ? 'adapter,alias,credential,project' : 'adapter,alias,credential') || request.remember !== undefined && typeof request.remember !== 'boolean' || google && !validProject(request.project) || (route.kind === 'passive' ? request.credential !== null : !selectedCredential) || typeof request.alias !== 'string' || !request.alias.trim() || request.alias.length > 48 || /[\x00-\x1f]/.test(request.alias) || this.rows.length >= 64) throw new Error('PROVIDER_ACTION_INVALID');
     if (remember && route.kind !== 'passive') return this.loginWebsite({ adapter: request.adapter, alias: request.alias, id: null, consent: true }, false, { credential: selectedCredential, expiresAt: null, context: google ? request.project : browserContext });
     const row = { id: randomUUID(), adapter: request.adapter, provider: routes[request.adapter].provider, alias: request.alias.trim(), quota: null, status: 'cached', lastAttempt: null, errorCode: null, nextRefreshAt: null };
     this.persist([...this.rows, row]);
@@ -182,12 +184,12 @@ class ProviderQuotaService {
     if (google || browserContext) this.contexts.set(row.id, google ? request.project : browserContext);
     void this.refresh(row.id).catch(() => {}); return this.state();
   }
-  async supply(id, token, project, remember = false, userAgent, organization, workspace) {
-    const row = this.account(id), browserContext = manualBrowserContext(row.adapter, userAgent, organization, workspace), google = routes[row.adapter].kind === 'google-internal', selectedCredential = normalizeCredential(row.adapter, token); if (browserContext === undefined || this.closed || routes[row.adapter].kind === 'passive' || routes[row.adapter].clientOnly || !selectedCredential || this.busy.has(id) || this.pendingWebsite?.id === id || (google ? !validProject(project) : project !== undefined)) throw new Error('PROVIDER_ACTION_INVALID');
+  async supply(id, token, project, remember = false, userAgent, organization, workspace, baseUrl, userId) {
+    const row = this.account(id), browserContext = manualBrowserContext(row.adapter, userAgent, organization, workspace, baseUrl, userId), google = routes[row.adapter].kind === 'google-internal', selectedCredential = normalizeCredential(row.adapter, token); if (browserContext === undefined || this.closed || routes[row.adapter].kind === 'passive' || routes[row.adapter].clientOnly || !selectedCredential || this.busy.has(id) || this.pendingWebsite?.id === id || (google ? !validProject(project) : project !== undefined)) throw new Error('PROVIDER_ACTION_INVALID');
     if (typeof remember !== 'boolean') throw new Error('PROVIDER_ACTION_INVALID');
     if (remember) return this.loginWebsite({ adapter: row.adapter, alias: row.alias, id, consent: true }, false, { credential: selectedCredential, expiresAt: null, context: google ? project : browserContext });
     if (this.remembered.has(id)) { this.secretStore.remove(id); this.remembered.delete(id); }
-    if (google || browserContext) this.contexts.set(id, google ? project : browserContext); else if (WEBSITE_ADAPTERS.includes(row.adapter)) this.contexts.delete(id);
+    if (google || browserContext) this.contexts.set(id, google ? project : browserContext); else this.contexts.delete(id);
     this.identities.forget(id); this.secrets.set(id, selectedCredential); row.nextRefreshAt = null; void this.refresh(id).catch(() => {}); return this.state();
   }
   diagnostics() { return this.metrics.state(); }
@@ -298,24 +300,45 @@ function installProviderQuota(ipcMain, valid, service, openExternal, copyPassive
   handle('quota:providerWebsiteCancel', (...args) => { if (args.length) throw new Error('PROVIDER_ACTION_INVALID'); return service.cancelWebsite(); });
   handle('quota:providerPassiveGuide', async id => { const row = service.account(id); if (routes[row.adapter].kind !== 'passive') throw new Error('PROVIDER_ACTION_INVALID'); await copyPassive(id); return service.state(); });
   handle('quota:providerAction', request => {
-    if (!request || Object.keys(request).some(key => !['action', 'id', 'credential', 'project', 'remember', 'userAgent', 'organization', 'workspace'].includes(key)) || !idValid(request.id)) throw new Error('PROVIDER_ACTION_INVALID');
-    if (request.action === 'credential') return service.supply(request.id, request.credential, request.project, request.remember, request.userAgent, request.organization, request.workspace);
-    if (request.organization !== undefined || request.workspace !== undefined || request.userAgent !== undefined || request.credential !== undefined || request.project !== undefined || request.remember !== undefined || !['refresh', 'cancel', 'remove'].includes(request.action)) throw new Error('PROVIDER_ACTION_INVALID');
+    if (!request || Object.keys(request).some(key => !['action', 'id', 'credential', 'project', 'remember', 'userAgent', 'organization', 'workspace', 'baseUrl', 'userId'].includes(key)) || !idValid(request.id)) throw new Error('PROVIDER_ACTION_INVALID');
+    if (request.action === 'credential') return service.supply(request.id, request.credential, request.project, request.remember, request.userAgent, request.organization, request.workspace, request.baseUrl, request.userId);
+    if (request.baseUrl !== undefined || request.userId !== undefined || request.organization !== undefined || request.workspace !== undefined || request.userAgent !== undefined || request.credential !== undefined || request.project !== undefined || request.remember !== undefined || !['refresh', 'cancel', 'remove'].includes(request.action)) throw new Error('PROVIDER_ACTION_INVALID');
     return service[request.action](request.id);
   });
   handle('quota:providerGuide', async adapter => {
     if (!Object.hasOwn(routes, adapter)) throw new Error('PROVIDER_ACTION_INVALID');
-    const urls = { claude: 'https://code.claude.com/docs/en/statusline', antigravity:'https://antigravity.google/docs/cli/statusline/', workbuddy: 'https://open.workbuddy.cn/en/docs/third-party-app', deepseek: 'https://platform.deepseek.com/api_keys', opencode: 'https://opencode.ai/go', gemini: 'https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/server.ts', mimo: 'https://platform.xiaomimimo.com', cursor: 'https://cursor.com/dashboard', copilot: 'https://github.com/settings/copilot', cline: 'https://app.cline.bot', kimi: 'https://www.kimi.com/code/console', kilo: 'https://app.kilo.ai/credits', qoder: 'https://qoder.com/account/usage' };
-    await openExternal((adapter === 'opencode-zen' ? 'https://opencode.ai/console' : adapter === 'opencode-go' ? 'https://opencode.ai/auth' : adapter === 'qoder-cn-web' ? 'https://qoder.com.cn/account/usage' : null) || urls[routes[adapter].provider] || (adapter === 'zai-cn' ? 'https://bigmodel.cn/coding-plan/personal/usage' : 'https://z.ai/manage-apikey/coding-plan/personal/my-plan')); return service.state();
+    const urls = { claude: 'https://code.claude.com/docs/en/statusline', antigravity:'https://antigravity.google/docs/cli/statusline/', workbuddy: 'https://open.workbuddy.cn/en/docs/third-party-app', deepseek: 'https://platform.deepseek.com/api_keys', opencode: 'https://opencode.ai/go', gemini: 'https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/server.ts', mimo: 'https://platform.xiaomimimo.com', cursor: 'https://cursor.com/dashboard', copilot: 'https://github.com/settings/copilot', cline: 'https://app.cline.bot', kimi: 'https://www.kimi.com/code/console', kilo: 'https://app.kilo.ai/credits', qoder: 'https://qoder.com/account/usage', droid: 'https://docs.factory.ai/cli/getting-started/quickstart', openrouter: 'https://openrouter.ai/settings/keys', ollama: 'https://ollama.com/settings/keys', minimax: 'https://platform.minimaxi.com', volcengine: 'https://console.volcengine.com/ark', openaiapi: 'https://platform.openai.com/settings/organization/admin-keys', zenmux: 'https://zenmux.ai/docs', aihubmix: 'https://aihubmix.com/token', packyapi: 'https://www.packyapi.com', newapi: 'https://docs.newapi.pro', sub2api: 'https://github.com/Wei-Shaw/sub2api', devin: 'https://docs.devin.ai/api-reference/overview' };
+    await openExternal((adapter === 'opencode-zen' ? 'https://opencode.ai/console' : adapter === 'opencode-go' ? 'https://opencode.ai/auth' : adapter === 'qoder-cn-web' ? 'https://qoder.com.cn/account/usage' : adapter === 'minimax-global' ? 'https://platform.minimax.io' : null) || urls[routes[adapter].provider] || (adapter === 'zai-cn' ? 'https://bigmodel.cn/coding-plan/personal/usage' : 'https://z.ai/manage-apikey/coding-plan/personal/my-plan')); return service.state();
   });
 }
 const readMessage = code => MESSAGES[code] ?? LOGIN_MESSAGES[code] ?? null;
 module.exports = { readMessage, ProviderQuotaService, installProviderQuota, MESSAGES, runWorker };
 
-function manualBrowserContext(adapter, userAgent, organization, workspace) {
-  if (organization !== undefined && (adapter !== 'claude-web' || typeof organization !== 'string' || !/^[a-f0-9-]{36}$/i.test(organization))) return undefined;
+function manualBrowserContext(adapter, userAgent, organization, workspace, baseUrl, userId) {
+  const route = Object.hasOwn(routes, adapter) ? routes[adapter] : null;
+  const { validGatewayBaseUrl } = require('./provider-secret-store');
+  if (organization !== undefined) {
+    const ok = adapter === 'claude-web' ? typeof organization === 'string' && /^[a-f0-9-]{36}$/i.test(organization) : route?.optionalOrg === true && typeof organization === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(organization);
+    if (!ok) return undefined;
+  }
   if (workspace !== undefined && (adapter !== 'opencode-web' || typeof workspace !== 'string' || !/^(?:wrk_|org_)[A-Za-z0-9_-]{1,100}$/.test(workspace))) return undefined;
-  if (adapter === 'workbuddy-web') return typeof userAgent === 'string' && userAgent.length > 0 && userAgent.length <= 512 && !/[^\x20-\x7e]/.test(userAgent) ? { userAgent } : undefined;
+  if (adapter === 'workbuddy-web') {
+    if (baseUrl !== undefined || userId !== undefined) return undefined;
+    return typeof userAgent === 'string' && userAgent.length > 0 && userAgent.length <= 512 && !/[^\x20-\x7e]/.test(userAgent) ? { userAgent } : undefined;
+  }
   if (userAgent !== undefined) return undefined;
-  return organization ? { organization } : workspace ? { workspace } : null;
+  const out = {};
+  if (organization) out.organization = organization;
+  if (workspace) out.workspace = workspace;
+  if (baseUrl !== undefined) {
+    if (!route?.customBaseUrl) return undefined;
+    const normalized = validGatewayBaseUrl(baseUrl);
+    if (!normalized) return undefined;
+    out.baseUrl = normalized;
+  } else if (route?.customBaseUrl === 'required') return undefined;
+  if (userId !== undefined) {
+    if (!route?.requiresUserId || typeof userId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) return undefined;
+    out.userId = userId;
+  } else if (route?.requiresUserId) return undefined;
+  return Object.keys(out).length ? out : null;
 }

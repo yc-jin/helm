@@ -6,7 +6,12 @@ const CLAUDE_D = "M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.
 const WORKBUDDY_HEAD_D = "M28.5931 3.12762C28.9853 2.77585 29.0091 2.76226 29.2968 2.74499C29.7628 2.71096 30.1894 2.93488 30.916 3.59634C32.6132 5.13875 34.9769 8.30904 36.4462 11.0168L37.0138 12.0682L37.8156 12.4668C38.5896 12.8579 39.8593 13.6593 40.3898 14.0895C40.6297 14.2878 40.6638 14.2925 40.9133 14.1954C42.0388 13.7572 43.6506 14.3382 45.0727 15.7024C46.3529 16.9294 47.5794 19.026 48.0491 20.7757C48.1177 21.0574 48.2087 21.6628 48.2419 22.1134C48.349 23.6964 47.8414 24.9608 46.8637 25.5331C46.664 25.6484 46.6505 25.6795 46.6561 26.1774C46.7011 28.5481 46.0621 30.9144 44.7785 33.2221C43.3293 35.8133 40.7489 38.4945 37.2566 41.0199C35.3813 42.3846 30.9445 44.9701 28.9382 45.8778C24.1324 48.0414 20.2794 48.8709 16.9329 48.4609C14.9368 48.219 12.6769 47.44 11.34 46.5355C10.9885 46.2925 10.9325 46.2774 10.6637 46.3543C9.2327 46.7651 7.35867 45.9207 5.76659 44.1535C5.13165 43.4471 4.1065 41.7127 3.77404 40.7843C3.0054 38.6118 3.15852 36.6506 4.18236 35.4799C4.44671 35.1785 4.45511 35.1658 4.39735 34.6589C4.30195 33.8289 4.25837 32.6008 4.30192 31.808L4.33666 31.0674L3.22502 29.101C1.5033 26.0375 0.409325 23.4645 -0.012563 21.4992C-0.235219 20.4218 -0.221193 19.9436 0.0522186 19.5899C0.21871 19.3763 0.764928 19.1545 1.42322 19.0329C3.08041 18.742 6.69466 19.0056 10.7155 19.7155L11.1329 19.788L12.0511 18.976C13.5747 17.6264 14.587 16.8696 16.4531 15.706C18.3981 14.4891 20.5929 13.4877 23.0648 12.695L23.8577 12.4414L24.2939 11.2964C25.8547 7.17615 27.4533 4.13844 28.5931 3.12762ZM15.5182 24.243C13.7542 25.2615 12.8718 25.7706 12.2236 26.3413C9.59893 28.6526 8.61811 32.3134 9.73545 35.6274C10.0114 36.4457 10.5201 37.3283 11.5386 39.0923C12.5571 40.8564 13.0671 41.7383 13.6378 42.3864C15.9491 45.0112 19.6103 45.9929 22.9243 44.8755C23.7426 44.5995 24.6249 44.0899 26.3888 43.0714L36.5375 37.2121C38.3016 36.1936 39.184 35.6845 39.8321 35.1137C42.4568 32.8024 43.4373 29.1409 42.3198 25.8269C42.0438 25.0086 41.5342 24.1264 40.5158 22.3624C39.4973 20.5983 38.9882 19.7159 38.4175 19.0678C36.1062 16.4432 32.4454 15.4622 29.1314 16.5796C28.3131 16.8556 27.431 17.3651 25.6669 18.3836L15.5182 24.243Z";
 const MIMO_D = "M315.261 6.88082V50.7653C315.261 53.1848 313.301 55.1452 310.882 55.1452C308.462 55.1452 306.502 53.1848 306.502 50.7653V6.88082C306.502 4.46138 308.462 2.50094 310.882 2.50094C313.301 2.50094 315.261 4.46138 315.261 6.88082ZM247.733 22.4184C245.313 22.4184 243.353 24.3789 243.353 26.7983V50.8254C243.353 53.2448 245.313 55.2052 247.733 55.2052C250.152 55.2052 252.112 53.2448 252.112 50.8254V26.7983C252.112 24.3789 250.152 22.4184 247.733 22.4184ZM297.207 6.44755C297.203 6.38749 297.19 6.33172 297.181 6.27596C297.168 6.19016 297.16 6.10865 297.143 6.02286C297.13 5.95422 297.108 5.88559 297.091 5.82124C297.074 5.7526 297.057 5.67968 297.035 5.61104C297.014 5.5424 296.988 5.47806 296.967 5.40942C296.941 5.34078 296.92 5.27215 296.894 5.20351C296.868 5.13916 296.838 5.07911 296.808 5.01905C296.778 4.95041 296.744 4.88178 296.709 4.81314C296.679 4.75308 296.641 4.69731 296.606 4.64155C296.568 4.5772 296.529 4.50856 296.486 4.44422C296.443 4.37987 296.396 4.3241 296.353 4.26405C296.315 4.20828 296.276 4.15251 296.233 4.10104C296.143 3.9895 296.045 3.88226 295.942 3.7793C295.839 3.67635 295.731 3.58197 295.62 3.4876C295.568 3.4447 295.517 3.41038 295.465 3.37177C295.401 3.32458 295.341 3.2774 295.277 3.2345C295.217 3.1916 295.152 3.15728 295.088 3.12296C295.028 3.08865 294.968 3.05004 294.908 3.01572C294.844 2.9814 294.779 2.95137 294.715 2.92134C294.65 2.89132 294.586 2.857 294.518 2.83126C294.457 2.80552 294.393 2.78407 294.329 2.76262C294.256 2.73688 294.187 2.71114 294.114 2.68541C294.054 2.66825 293.99 2.65109 293.926 2.63822C293.848 2.61677 293.775 2.59961 293.698 2.58245C293.63 2.56958 293.561 2.561 293.488 2.55242C293.415 2.54384 293.346 2.52668 293.274 2.52239C293.153 2.50952 293.029 2.50523 292.909 2.50523C292.888 2.50523 292.866 2.50523 292.845 2.50523C292.819 2.50523 292.797 2.50523 292.772 2.50523C292.652 2.50523 292.532 2.50952 292.416 2.52239C292.339 2.53097 292.266 2.54384 292.193 2.55671C292.128 2.56529 292.06 2.57387 291.995 2.58674C291.914 2.6039 291.837 2.62535 291.755 2.6468C291.695 2.66396 291.635 2.67254 291.579 2.69399C291.502 2.71543 291.425 2.74546 291.352 2.77549C291.292 2.79694 291.232 2.8141 291.176 2.83984C291.103 2.86987 291.034 2.90418 290.966 2.9385C290.906 2.96853 290.846 2.99427 290.79 3.0243C290.721 3.06291 290.657 3.10151 290.588 3.14441C290.533 3.17873 290.477 3.20876 290.421 3.24737C290.344 3.29885 290.275 3.35461 290.202 3.40609C290.159 3.43612 290.117 3.46615 290.078 3.50046C289.962 3.59484 289.855 3.69351 289.752 3.79646L270.295 23.2549L250.834 3.79217C249.122 2.08055 246.351 2.08055 244.64 3.79217C242.928 5.50379 242.928 8.275 244.64 9.98662L267.198 32.5466C268.91 34.2582 271.681 34.2582 273.392 32.5466L288.474 17.4637V50.834C288.474 53.2534 290.434 55.2138 292.853 55.2138C295.272 55.2138 297.233 53.2534 297.233 50.834V6.88511C297.233 6.73925 297.224 6.5934 297.211 6.44755H297.207ZM328.915 22.4184C326.495 22.4184 324.535 24.3789 324.535 26.7983V50.8254C324.535 53.2448 326.495 55.2052 328.915 55.2052C331.334 55.2052 333.294 53.2448 333.294 50.8254V26.7983C333.294 24.3789 331.334 22.4184 328.915 22.4184ZM378.385 6.44755C378.38 6.38749 378.368 6.33172 378.359 6.27596C378.346 6.19445 378.338 6.10865 378.32 6.02715C378.308 5.95851 378.286 5.88987 378.269 5.82124C378.252 5.7526 378.235 5.67968 378.213 5.61104C378.192 5.5424 378.166 5.47806 378.145 5.40942C378.119 5.34078 378.097 5.27215 378.072 5.20351C378.046 5.13916 378.016 5.07911 377.986 5.01905C377.956 4.95041 377.921 4.88178 377.887 4.81314C377.857 4.75308 377.819 4.69731 377.784 4.64155C377.746 4.5772 377.707 4.50856 377.664 4.44422C377.621 4.37987 377.574 4.3241 377.531 4.26405C377.493 4.20828 377.454 4.15251 377.411 4.10104C377.321 3.9895 377.222 3.88226 377.119 3.7793C377.016 3.67635 376.909 3.58197 376.798 3.4876C376.746 3.4447 376.695 3.41038 376.643 3.37177C376.579 3.32458 376.519 3.2774 376.454 3.2345C376.394 3.1916 376.33 3.15728 376.266 3.12296C376.206 3.08865 376.146 3.05004 376.086 3.01572C376.021 2.9814 375.957 2.95137 375.893 2.92134C375.828 2.89132 375.764 2.857 375.695 2.83126C375.635 2.80552 375.571 2.78407 375.507 2.76262C375.434 2.73688 375.365 2.71114 375.288 2.68541C375.228 2.66825 375.163 2.65538 375.099 2.63822C375.022 2.61677 374.949 2.59961 374.872 2.58245C374.803 2.56958 374.734 2.561 374.661 2.55242C374.589 2.54384 374.52 2.52668 374.447 2.52239C374.327 2.50952 374.203 2.50523 374.082 2.50523C374.061 2.50523 374.04 2.50523 374.018 2.50523C373.992 2.50523 373.971 2.50523 373.945 2.50523C373.825 2.50523 373.705 2.50952 373.589 2.52239C373.512 2.53097 373.439 2.54384 373.366 2.55671C373.302 2.56529 373.233 2.57387 373.169 2.58674C373.087 2.6039 373.01 2.62535 372.929 2.6468C372.868 2.65967 372.808 2.67254 372.753 2.69399C372.675 2.71543 372.598 2.74546 372.525 2.77549C372.465 2.79694 372.41 2.8141 372.349 2.83984C372.277 2.86987 372.208 2.90418 372.139 2.9385C372.079 2.96853 372.019 2.99427 371.963 3.0243C371.895 3.06291 371.83 3.10151 371.762 3.14441C371.706 3.17873 371.65 3.20876 371.595 3.24737C371.517 3.29885 371.449 3.35461 371.376 3.40609C371.333 3.43612 371.29 3.46615 371.251 3.50046C371.136 3.59484 371.028 3.69351 370.925 3.79646L351.468 23.2549L332.007 3.79217C330.296 2.08055 327.525 2.08055 325.813 3.79217C324.102 5.50379 324.102 8.275 325.813 9.98662L348.371 32.5466C350.083 34.2582 352.854 34.2582 354.565 32.5466L369.647 17.4637V50.834C369.647 53.2534 371.607 55.2138 374.027 55.2138C376.446 55.2138 378.406 53.2534 378.406 50.834V6.88511C378.406 6.73925 378.398 6.5934 378.385 6.44755ZM419.855 45.4202C412.958 48.7362 404.439 47.4407 398.863 41.8597C393.286 36.283 391.987 27.7635 395.302 20.8655C396.203 18.9952 395.615 16.743 393.951 15.499C391.721 13.8303 388.534 14.6367 387.337 17.1506C382.503 27.3302 384.433 39.8607 392.647 48.0756C400.861 56.2906 413.391 58.221 423.57 53.3864C426.083 52.1938 426.885 49.0022 425.221 46.7715C423.977 45.1071 421.725 44.5194 419.855 45.4202ZM431.076 9.64344C422.862 1.4285 410.333 -0.501905 400.154 4.33268C397.64 5.52524 396.838 8.71684 398.502 10.9475C399.746 12.612 401.998 13.1997 403.868 12.2988C410.766 8.98281 419.285 10.2783 424.861 15.8593C430.437 21.4361 431.737 29.9556 428.421 36.8535C427.52 38.7239 428.108 40.976 429.772 42.2201C432.003 43.8888 435.19 43.0823 436.387 40.5685C441.221 30.3888 439.291 17.8541 431.076 9.64344Z";
 
-export const INLINE_AGENTS = new Set(["codex", "claude", "opencode", "cursor", "deepseek", "gemini", "zcode", "workbuddy", "mimo"]);
+export const INLINE_AGENTS = new Set([
+  "codex", "claude", "opencode", "cursor", "deepseek", "gemini", "zcode", "workbuddy", "mimo",
+  "droid", "mistral", "grok", "commandcode", "amp", "muse",
+  "glm", "minimax", "ollama", "openrouter", "openaiapi", "volcengine",
+  "zenmux", "aihubmix", "aicodemirror", "packyapi", "newapi", "sub2api", "devin",
+]);
 
 let htmlUid = 0;
 
@@ -24,7 +29,7 @@ export function renderInlineMarkHtml(agent: string, cls: string): string | null 
   const uid = "am" + (++htmlUid);
   const safeCls = escAttr(cls);
   const baseAttr = `class="${safeCls} ff-agent-svg" aria-hidden="true" shape-rendering="geometricPrecision"`;
-  if (agent === "codex") {
+  if (agent === "codex" || agent === "openaiapi") {
     return `<svg ${baseAttr} viewBox="-1.6 -1.6 27.2 27.2" fill="currentColor" fill-rule="evenodd"><path d="${CODEX_D}"/></svg>`;
   }
   if (agent === "claude") {
@@ -51,6 +56,60 @@ export function renderInlineMarkHtml(agent: string, cls: string): string | null 
   if (agent === "workbuddy") {
     return `<svg ${baseAttr} viewBox="0 0 40 40" fill="none"><defs><clipPath id="${uid}c"><rect width="40" height="40" rx="20"/></clipPath><linearGradient id="${uid}b" x1="20" y1="0" x2="20" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#0EC8A9"/><stop offset="1" stop-color="#01C886"/></linearGradient><radialGradient id="${uid}g" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFE355" stop-opacity="0.52"/><stop offset="1" stop-color="#FFE355" stop-opacity="0"/></radialGradient><linearGradient id="${uid}h" x1="14.66" y1="11.08" x2="33.38" y2="43.49" gradientUnits="userSpaceOnUse"><stop stop-color="white" stop-opacity="0.82"/><stop offset="0.44" stop-color="white"/></linearGradient></defs><g clip-path="url(#${uid}c)"><rect width="40" height="40" rx="20" fill="url(#${uid}b)"/><circle cx="31.34" cy="40.5" r="18" fill="url(#${uid}g)"/><path d="${WORKBUDDY_HEAD_D}" fill="url(#${uid}h)"/><rect x="16.5" y="31.33" width="4.01" height="8.33" rx="2" transform="rotate(-30 16.5 31.33)" fill="white"/><rect x="27.31" y="25.09" width="4.01" height="8.33" rx="2" transform="rotate(-30 27.31 25.09)" fill="white"/></g></svg>`;
   }
+  if (agent === "droid") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8"/></svg>`;
+  }
+  if (agent === "mistral") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24"><path fill="#FFD800" d="M3 4h3.6v3.2H3zm14.4 0H21v3.2h-3.6z"/><path fill="#FFAF00" d="M3 7.2h7.2v3.2H3zm10.8 0H21v3.2h-7.2z"/><path fill="#FF8205" d="M3 10.4h18v3.2H3z"/><path fill="#FA500F" d="M3 13.6h3.6v3.2H3zm7.2 0h3.6v3.2h-3.6zm7.2 0H21v3.2h-3.6z"/><path fill="#E10500" d="M2 16.8h5.6V20H2zm14.4 0H22V20h-5.6z"/></svg>`;
+  }
+  if (agent === "grok") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18.3 8.2a7.5 7.5 0 1 1-3.1-3.4"/><path d="M5.5 18.5 19.5 4.5"/></svg>`;
+  }
+  if (agent === "commandcode") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>`;
+  }
+  if (agent === "amp") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13.5 12 6.5l7 7"/><path d="M5 18.5 12 11.5l7 7"/><path d="M8.5 7 12 3.5 15.5 7"/></svg>`;
+  }
+  if (agent === "muse") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 18 7.5 6l4.2 8.2L16.5 6l4 12"/></svg>`;
+  }
+  if (agent === "glm") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 5h15v2.8L9.6 16.2h9.9V19h-15v-2.8l9.9-8.4H4.5V5z"/></svg>`;
+  }
+  if (agent === "minimax") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="#E8455C" stroke-width="2" stroke-linecap="round"><path d="M3 12v1M6 9v6M9 5v14M12 7.5v9M15 4v16M18 8.5v7M21 11v2"/></svg>`;
+  }
+  if (agent === "ollama") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9V5.5a1.5 1.5 0 0 1 3 0V7h2V5.5a1.5 1.5 0 0 1 3 0V9"/><path d="M7 9a5 5 0 0 0-2 4v3a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-3a5 5 0 0 0-2-4"/><circle cx="9.5" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1" fill="currentColor" stroke="none"/><path d="M10.5 16c.8.6 2.2.6 3 0"/></svg>`;
+  }
+  if (agent === "openrouter") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h4.2l3.3-3.3M12.7 12l3.3 3.3"/><circle cx="16.2" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="16.2" cy="15.5" r="1.1" fill="currentColor" stroke="none"/></svg>`;
+  }
+  if (agent === "volcengine") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none"><path fill="#3370FF" d="M2 19 8.2 5.5l4.4 9.2L10.3 19H2z"/><path fill="#00C4A7" d="M10.5 19 15.6 8l6.4 11h-11.5z"/><path fill="#6DA2FF" opacity=".75" d="M8.2 5.5 12.6 14.7 15.6 8 12 4.5z"/></svg>`;
+  }
+  if (agent === "zenmux") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9.5" r="5"/><circle cx="10.2" cy="9" r=".9" fill="currentColor" stroke="none"/><circle cx="13.8" cy="9" r=".9" fill="currentColor" stroke="none"/><path d="M8.2 13.5c-1.8 1.3-2.5 3.2-2.2 5.5M10.4 14.3c-.6 1.8-.5 3.6.1 5.2M13.6 14.3c.6 1.8.5 3.6-.1 5.2M15.8 13.5c1.8 1.3 2.5 3.2 2.2 5.5"/></svg>`;
+  }
+  if (agent === "aihubmix") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="#5A67F2" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5c0 5.5 3.3 9.5 7.5 9.5s7.5-4 7.5-9.5"/><path d="M12 5.5v11.5"/><path d="M8 19h8"/></svg>`;
+  }
+  if (agent === "aicodemirror") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 4.5 19 19.5M19 4.5 5 19.5"/></svg>`;
+  }
+  if (agent === "packyapi") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="6"/><path d="M7.5 15V9.5h3.2a2 2 0 1 1 0 4H7.5"/><path d="M14 14.5c1.2-.9 2.5-1.7 3.8-3.8"/></svg>`;
+  }
+  if (agent === "newapi") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 7.2c.7 2.8 2 4.1 4.8 4.8-2.8.7-4.1 2-4.8 4.8-.7-2.8-2-4.1-4.8-4.8 2.8-.7 4.1-2 4.8-4.8Z"/></svg>`;
+  }
+  if (agent === "sub2api") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 6.8C16 5.2 13.7 4.5 11.2 4.8 8 5.2 6 7 6.3 9.2c.3 2.1 2.4 2.8 5.7 3.3 3.3.5 5.4 1.2 5.7 3.3.3 2.2-1.7 4-4.9 4.4-2.5.3-4.8-.4-6.3-2"/></svg>`;
+  }
+  if (agent === "devin") {
+    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="4.2" r="2"/><circle cx="18.7" cy="8.1" r="2"/><circle cx="18.7" cy="15.9" r="2"/><circle cx="12" cy="19.8" r="2"/><circle cx="5.3" cy="15.9" r="2"/><circle cx="5.3" cy="8.1" r="2"/><circle cx="12" cy="12" r="1.5" opacity=".45"/></svg>`;
+  }
   return null;
 }
 
@@ -66,6 +125,7 @@ export function InlineAgentSvg({ agent, size, className, label }: { agent: strin
   };
   switch (agent) {
     case "codex":
+    case "openaiapi":
       return (
         <svg {...common} viewBox="-1.6 -1.6 27.2 27.2" fill="currentColor" fillRule="evenodd">
           <path d={CODEX_D} />
@@ -152,6 +212,145 @@ export function InlineAgentSvg({ agent, size, className, label }: { agent: strin
             <rect x="16.5" y="31.33" width="4.01" height="8.33" rx="2" transform="rotate(-30 16.5 31.33)" fill="white" />
             <rect x="27.31" y="25.09" width="4.01" height="8.33" rx="2" transform="rotate(-30 27.31 25.09)" fill="white" />
           </g>
+        </svg>
+      );
+    case "droid":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8" />
+        </svg>
+      );
+    case "mistral":
+      return (
+        <svg {...common} viewBox="0 0 24 24">
+          <path fill="#FFD800" d="M3 4h3.6v3.2H3zm14.4 0H21v3.2h-3.6z" />
+          <path fill="#FFAF00" d="M3 7.2h7.2v3.2H3zm10.8 0H21v3.2h-7.2z" />
+          <path fill="#FF8205" d="M3 10.4h18v3.2H3z" />
+          <path fill="#FA500F" d="M3 13.6h3.6v3.2H3zm7.2 0h3.6v3.2h-3.6zm7.2 0H21v3.2h-3.6z" />
+          <path fill="#E10500" d="M2 16.8h5.6V20H2zm14.4 0H22V20h-5.6z" />
+        </svg>
+      );
+    case "grok":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+          <path d="M18.3 8.2a7.5 7.5 0 1 1-3.1-3.4" />
+          <path d="M5.5 18.5 19.5 4.5" />
+        </svg>
+      );
+    case "commandcode":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z" />
+        </svg>
+      );
+    case "amp":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 13.5 12 6.5l7 7" />
+          <path d="M5 18.5 12 11.5l7 7" />
+          <path d="M8.5 7 12 3.5 15.5 7" />
+        </svg>
+      );
+    case "muse":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3.5 18 7.5 6l4.2 8.2L16.5 6l4 12" />
+        </svg>
+      );
+    case "glm":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M4.5 5h15v2.8L9.6 16.2h9.9V19h-15v-2.8l9.9-8.4H4.5V5z" />
+        </svg>
+      );
+    case "minimax":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="#E8455C" strokeWidth="2" strokeLinecap="round">
+          <path d="M3 12v1M6 9v6M9 5v14M12 7.5v9M15 4v16M18 8.5v7M21 11v2" />
+        </svg>
+      );
+    case "ollama":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 9V5.5a1.5 1.5 0 0 1 3 0V7h2V5.5a1.5 1.5 0 0 1 3 0V9" />
+          <path d="M7 9a5 5 0 0 0-2 4v3a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-3a5 5 0 0 0-2-4" />
+          <circle cx="9.5" cy="13" r="1" fill="currentColor" stroke="none" />
+          <circle cx="14.5" cy="13" r="1" fill="currentColor" stroke="none" />
+          <path d="M10.5 16c.8.6 2.2.6 3 0" />
+        </svg>
+      );
+    case "openrouter":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M8.5 12h4.2l3.3-3.3M12.7 12l3.3 3.3" />
+          <circle cx="16.2" cy="8.5" r="1.1" fill="currentColor" stroke="none" />
+          <circle cx="16.2" cy="15.5" r="1.1" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "volcengine":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none">
+          <path fill="#3370FF" d="M2 19 8.2 5.5l4.4 9.2L10.3 19H2z" />
+          <path fill="#00C4A7" d="M10.5 19 15.6 8l6.4 11h-11.5z" />
+          <path fill="#6DA2FF" opacity="0.75" d="M8.2 5.5 12.6 14.7 15.6 8 12 4.5z" />
+        </svg>
+      );
+    case "zenmux":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="9.5" r="5" />
+          <circle cx="10.2" cy="9" r="0.9" fill="currentColor" stroke="none" />
+          <circle cx="13.8" cy="9" r="0.9" fill="currentColor" stroke="none" />
+          <path d="M8.2 13.5c-1.8 1.3-2.5 3.2-2.2 5.5M10.4 14.3c-.6 1.8-.5 3.6.1 5.2M13.6 14.3c.6 1.8.5 3.6-.1 5.2M15.8 13.5c1.8 1.3 2.5 3.2 2.2 5.5" />
+        </svg>
+      );
+    case "aihubmix":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="#5A67F2" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4.5 7.5c0 5.5 3.3 9.5 7.5 9.5s7.5-4 7.5-9.5" />
+          <path d="M12 5.5v11.5" />
+          <path d="M8 19h8" />
+        </svg>
+      );
+    case "aicodemirror":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+          <path d="M5 4.5 19 19.5M19 4.5 5 19.5" />
+        </svg>
+      );
+    case "packyapi":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="6" width="18" height="12" rx="6" />
+          <path d="M7.5 15V9.5h3.2a2 2 0 1 1 0 4H7.5" />
+          <path d="M14 14.5c1.2-.9 2.5-1.7 3.8-3.8" />
+        </svg>
+      );
+    case "newapi":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <circle cx="12" cy="12" r="8.5" />
+          <path fill="currentColor" stroke="none" d="M12 7.2c.7 2.8 2 4.1 4.8 4.8-2.8.7-4.1 2-4.8 4.8-.7-2.8-2-4.1-4.8-4.8 2.8-.7 4.1-2 4.8-4.8Z" />
+        </svg>
+      );
+    case "sub2api":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M17.5 6.8C16 5.2 13.7 4.5 11.2 4.8 8 5.2 6 7 6.3 9.2c.3 2.1 2.4 2.8 5.7 3.3 3.3.5 5.4 1.2 5.7 3.3.3 2.2-1.7 4-4.9 4.4-2.5.3-4.8-.4-6.3-2" />
+        </svg>
+      );
+    case "devin":
+      return (
+        <svg {...common} viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="12" cy="4.2" r="2" />
+          <circle cx="18.7" cy="8.1" r="2" />
+          <circle cx="18.7" cy="15.9" r="2" />
+          <circle cx="12" cy="19.8" r="2" />
+          <circle cx="5.3" cy="15.9" r="2" />
+          <circle cx="5.3" cy="8.1" r="2" />
+          <circle cx="12" cy="12" r="1.5" opacity="0.45" />
         </svg>
       );
     default:

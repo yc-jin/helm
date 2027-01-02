@@ -107,6 +107,12 @@ pub enum Format {
     Kimi,
     Antigravity,
     Qoder,
+    Droid,
+    Mistral,
+    Grok,
+    CommandCode,
+    Amp,
+    Muse,
 }
 
 impl Format {
@@ -130,6 +136,12 @@ impl Format {
             "kimi" => Ok(Self::Kimi),
             "antigravity" => Ok(Self::Antigravity),
             "qoder" => Ok(Self::Qoder),
+            "droid" => Ok(Self::Droid),
+            "mistral" => Ok(Self::Mistral),
+            "grok" => Ok(Self::Grok),
+            "commandcode" => Ok(Self::CommandCode),
+            "amp" => Ok(Self::Amp),
+            "muse" => Ok(Self::Muse),
             _ => Err(ReaderError::Unsupported),
         }
     }
@@ -154,6 +166,12 @@ impl Format {
             Self::Kimi => "kimi",
             Self::Antigravity => "antigravity",
             Self::Qoder => "qoder",
+            Self::Droid => "droid",
+            Self::Mistral => "mistral",
+            Self::Grok => "grok",
+            Self::CommandCode => "commandcode",
+            Self::Amp => "amp",
+            Self::Muse => "muse",
         }
     }
 
@@ -177,7 +195,20 @@ impl Format {
             | Self::WorkBuddy
             | Self::Continue
             | Self::Qwen
-            | Self::Qoder => (!stem.is_empty()).then_some(stem),
+            | Self::Qoder
+            | Self::Droid
+            | Self::CommandCode
+            | Self::Amp
+            | Self::Muse => (!stem.is_empty()).then_some(stem),
+            Self::Grok => file.parent()?.file_name()?.to_str(),
+            Self::Mistral => {
+                let parent = file.parent()?;
+                if parent.file_name()? == "journal" {
+                    parent.parent()?.file_name()?.to_str()
+                } else {
+                    parent.file_name()?.to_str()
+                }
+            }
             Self::Pi => stem.rsplit('_').next().filter(|id| !id.is_empty()),
             Self::DeepSeek => file.parent()?.file_name()?.to_str(),
             Self::Kimi => {
@@ -203,7 +234,7 @@ impl Format {
         }
         file.extension().is_some_and(|extension| match self {
             Self::Cline | Self::Kilo | Self::Continue => extension == "json",
-            Self::Gemini => extension == "json" || extension == "jsonl",
+            Self::Gemini | Self::Amp => extension == "json" || extension == "jsonl",
             Self::DeepSeek => extension == "jsonl" || extension == "zstd",
             Self::OpenCode | Self::MiMo | Self::ZCode => false,
             _ => extension == "jsonl",
@@ -242,6 +273,7 @@ pub enum Decode {
     DeepSeek,
     Kimi,
     Antigravity,
+    Batch2(Format),
 }
 
 pub(crate) fn jsonl_file_name(file: &Path) -> bool {

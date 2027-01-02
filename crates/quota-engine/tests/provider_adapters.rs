@@ -3,14 +3,14 @@ use serde_json::{json, Value};
 use usage_engine::js_json::stringify;
 
 #[test]
-fn all_twenty_provider_routes_match_the_electron_wire_fixture() {
+fn all_provider_routes_match_the_electron_wire_fixture() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../tests/m1/fixtures/provider-adapter-parity.json"
     ))
     .expect("Electron parity fixture");
     assert_eq!(fixture["syntheticOnly"], true);
     let rows = fixture["rows"].as_array().expect("parity rows");
-    assert_eq!(rows.len(), 23);
+    assert_eq!(rows.len(), 42);
     for row in rows {
         let adapter = row["adapter"].as_str().expect("adapter id");
         let actual = from_provider(
@@ -279,4 +279,52 @@ fn empty_and_failed_observations_preserve_the_electron_error_contract() {
     assert_eq!(qoder_expired["pools"][0]["windows"], json!([]));
     assert_eq!(qoder_expired["pools"][0]["balances"][0]["availability"], "unavailable");
     assert_eq!(qoder_expired["pools"][1]["balances"].as_array().unwrap().len(), 2);
+
+    // Batch-2 gateway edge contracts: honest null usage, sanitized MiniMax pool ids, ZenMux 1% scale
+    let newapi_no_usage = parse(
+        "newapi-billing",
+        json!({ "subscription": { "hard_limit_usd": "100" }, "usage": null }),
+    )
+    .expect("newapi billing without usage");
+    assert_eq!(newapi_no_usage["incomplete"], true);
+    assert_eq!(newapi_no_usage["pools"][0]["balances"][0]["total"], "100");
+    assert!(newapi_no_usage["pools"][0]["balances"][0]["used"].is_null());
+    assert!(newapi_no_usage["pools"][0]["balances"][0]["remaining"].is_null());
+    assert_eq!(
+        newapi_no_usage["pools"][0]["balances"][0]["remainingMode"],
+        "reported-only"
+    );
+
+    assert_eq!(
+        parse(
+            "minimax-cn",
+            json!({ "base_resp": { "status_code": "1004" }, "model_remains": [] })
+        ),
+        Err(AdapterError::AuthRequired)
+    );
+    let mm = parse(
+        "minimax-cn",
+        json!({
+            "base_resp": { "status_code": "0" },
+            "model_remains": [
+                { "model_name": "MiniMax M2.5 / Pro", "current_interval_status": 1, "current_interval_remaining_percent": 80 },
+                { "model_name": "MiniMax M2.5 : Pro", "current_interval_status": 1, "current_interval_remaining_percent": 60 },
+                { "model_name": "   ", "current_interval_status": 1, "current_interval_remaining_percent": 90 }
+            ]
+        }),
+    )
+    .expect("minimax sanitized pool ids");
+    let mm_pools = mm["pools"].as_array().unwrap();
+    assert_eq!(mm_pools[0]["id"], "minimax-m2.5-pro");
+    assert_eq!(mm_pools[1]["id"], "minimax-m2.5-pro-2");
+    assert_eq!(mm_pools[2]["id"], "general");
+    assert_eq!(mm_pools[2]["label"], "通用模型");
+
+    let zm = parse(
+        "zenmux-subscription",
+        json!({ "success": true, "data": { "quota_5_hour": { "usage_percentage": 1 } } }),
+    )
+    .expect("zenmux 1 percent stays 1 percent");
+    assert_eq!(zm["pools"][0]["windows"][0]["usedPercent"], 1.0);
+    assert_eq!(zm["pools"][0]["windows"][0]["remainingPercent"], 99.0);
 }

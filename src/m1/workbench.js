@@ -7,7 +7,7 @@ const {directory,projectName}=require('./sessions');
 const {localDay}=require('./usage-math');
 const PERIODS=['daily','weekly','monthly','total'];
 const FIELDS=['inputUncached','output','cacheRead','cacheWrite','reasoning'];
-const FORMATS={codex:['JSONL'],claude:['JSONL'],opencode:['SQLite','JSON'],workbuddy:['JSONL','SQLite'],mimo:['SQLite'],gemini:['JSON','JSONL'],cursor:['SDK SQLite','NDJSON','CSV'],zcode:['SQLite'],deepseek:['JSONL','Zstandard'],antigravity:['JSONL','SQLite 配对'],qoder:['JSONL','SQLite']};
+const FORMATS={codex:['JSONL'],claude:['JSONL'],opencode:['SQLite','JSON'],workbuddy:['JSONL','SQLite'],mimo:['SQLite'],gemini:['JSON','JSONL'],cursor:['SDK SQLite','NDJSON','CSV'],zcode:['SQLite'],deepseek:['JSONL','Zstandard'],antigravity:['JSONL','SQLite 配对'],qoder:['JSONL','SQLite'],droid:['JSONL'],mistral:['JSONL','meta.json'],grok:['JSONL'],commandcode:['JSONL'],amp:['JSON','JSONL'],muse:['JSONL']};
 const SCOPE=/^(?:all|unknown|[a-f0-9]{64})$/;
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const emptySettings=()=>({version:1,budgets:{},acknowledged:{}});
@@ -108,9 +108,9 @@ function build(store,value={}, {snapshot=store.snapshot(),cachedDate}={}){
     issues.push(maintenanceIssue(store,config,selection,code,agent,evidence,target,extra));
   }
   const statuses=new Map(snapshot.sources.map(s=>[s.agent,s]));
-  const sourceRows=Object.entries(catalog).map(([agent,meta])=>{
+  const sourceRows=Object.entries(catalog).filter(([,meta])=>!meta?.quotaOnly).map(([agent,meta])=>{
     const source=store.state.customSources?.[agent],status=statuses.get(agent)||{},row=summary(sources.get(agent)),known=Object.fromEntries(FIELDS.map(f=>[f,{records:row.knownRecords[f]||0,coverage:row.records?(row.knownRecords[f]||0)/row.records:null}]));
-    const input=source?(source.definition.template==='mapped'?source.definition.inputSemantics:source.definition.template==='claude'?'exclusive':'inclusive'):['claude','opencode','mimo','cursor','deepseek','antigravity'].includes(agent)?'exclusive':agent==='zcode'||agent==='qoder'?'schema-dependent':'inclusive';
+    const input=source?(source.definition.template==='mapped'?source.definition.inputSemantics:source.definition.template==='claude'?'exclusive':'inclusive'):['claude','opencode','mimo','cursor','deepseek','antigravity'].includes(agent)?'exclusive':['zcode','qoder','droid','mistral','grok','commandcode','amp','muse'].includes(agent)?'schema-dependent':'inclusive';
     const output=source?(source.definition.template==='mapped'&&!source.definition.outputIncludesReasoning?'excludes-reasoning':'includes-reasoning'):['opencode','mimo','gemini'].includes(agent)?'excludes-reasoning':agent==='zcode'?'schema-dependent':'includes-reasoning';
     const errors=[...new Set((status.errors||[]).filter(code=>/^[A-Z_]+$/.test(code)))];
     const evidence={records:status.observedRecords||row.records,codes:errors};

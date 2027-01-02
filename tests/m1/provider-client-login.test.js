@@ -28,9 +28,9 @@ test('successful ZCode empty bucket response preserves encrypted login and unkno
   assert.throws(() => fromProvider('zcode-device', { code: 0, data: {} }, now()), /RESPONSE_INVALID/); assert.throws(() => fromProvider('zcode-device', { code: 401, data: { balances: [] } }, now()), /AUTH_REQUIRED/);
   assert.throws(() => fromProvider('opencode-go', { usage: {} }, now()), /QUOTA_UNAVAILABLE/);
 });
-test('all fifteen Agents expose a connection route and every provider source remains explicit', () => {
-  const all = capabilities().filter(row => row.mode !== 'planned'); assert.equal(all.length, 15);
-  for (const item of all) assert(item.provider === 'codex' || item.adapters.some(route => route.websiteLogin || route.clientLogin), item.provider);
+test('all connected built-ins expose a connection route and every provider source remains explicit', () => {
+  const all = capabilities().filter(row => row.mode !== 'planned'); assert.equal(all.length, 28);
+  for (const item of all) assert(item.provider === 'codex' || item.adapters.some(route => route.websiteLogin || route.clientLogin || route.customBaseUrl), item.provider);
   assert(all.find(row => row.provider === 'gemini').adapters.some(row => row.id === 'gemini-web'));
 });
 test('explicit client import reads only fixed bounded contracts, rejects expired, missing scopes, links and executable config', t => {

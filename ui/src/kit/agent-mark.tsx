@@ -4,6 +4,9 @@ const dots: Record<string, string> = {
   codex: "bg-agent-codex", claude: "bg-agent-claude", opencode: "bg-agent-opencode", workbuddy: "bg-agent-workbuddy", mimo: "bg-agent-mimo",
   gemini: "bg-agent-gemini", cursor: "bg-agent-cursor", zcode: "bg-agent-zcode", deepseek: "bg-agent-deepseek", antigravity: "bg-agent-antigravity",
   copilot: "bg-agent-copilot", cline: "bg-agent-cline", pi: "bg-agent-pi", "continue": "bg-agent-continue", kilo: "bg-agent-kilo", qwen: "bg-agent-qwen", kimi: "bg-agent-kimi", qoder: "bg-agent-qoder",
+  droid: "bg-agent-droid", mistral: "bg-agent-mistral", grok: "bg-agent-grok", commandcode: "bg-agent-commandcode", amp: "bg-agent-amp", muse: "bg-agent-muse",
+  glm: "bg-agent-glm", minimax: "bg-agent-minimax", ollama: "bg-agent-ollama", openrouter: "bg-agent-openrouter", openaiapi: "bg-agent-openaiapi", volcengine: "bg-agent-volcengine",
+  zenmux: "bg-agent-zenmux", aihubmix: "bg-agent-aihubmix", aicodemirror: "bg-agent-aicodemirror", packyapi: "bg-agent-packyapi", newapi: "bg-agent-newapi", sub2api: "bg-agent-sub2api", devin: "bg-agent-devin",
 };
 const marks = {
   12: "h-3 w-3 min-w-3 max-w-none",

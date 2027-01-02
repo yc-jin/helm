@@ -740,6 +740,12 @@ fn read_saved_roots_for_agent(usage_dir: &Path, agent: &str) -> Vec<String> {
             "trae" => &[".trae/sessions"],
             "windsurf" => &[".codeium/windsurf"],
             "workbuddy" => &[".workbuddy/projects"],
+            "droid" => &[".factory/sessions", ".factory/projects"],
+            "mistral" => &[".vibe/logs/session"],
+            "grok" => &[".grok/sessions"],
+            "commandcode" => &[".commandcode/projects"],
+            "amp" => &[".local/share/amp/threads", ".config/amp/threads"],
+            "muse" => &[".config/muse/sessions", ".muse/sessions"],
             _ => &[],
         };
         for rel in rels {

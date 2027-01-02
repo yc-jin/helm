@@ -23,7 +23,7 @@ pub fn project_resource_connections(input: Inputs<'_>) -> Value {
         for account in accounts
             .iter()
             .filter(|account| account["provider"] == row["agent"])
-            .take(20)
+            .take(64)
         {
             let quota = &account["quota"];
             let coverage = &quota["coverage"];

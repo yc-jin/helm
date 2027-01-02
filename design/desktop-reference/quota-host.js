@@ -53,9 +53,12 @@
  function move(key,step){const keys=model.gridView().live.map(i=>i.key),from=keys.indexOf(key),to=from+step;if(from<0||to<0||to>=keys.length)return;[keys[from],keys[to]]=[keys[to],keys[from]];context.prefs.order=keys;save();}
  // 未隐藏的全部卡片，不跟随筛选；只复制本机显式请求的摘要。
  async function copySummary(){const grid=model.gridView();context.live=grid.live;const text=model.summary();if(!text){message='还没有可复制的额度。';publish();return false;}try{const result=await window.usageBridge?.copyText(text);message=result?.ok===false?'额度摘要未能复制。':'已复制 '+(text.split('\n').length-1)+' 张卡片的额度摘要。';publish();return result?.ok!==false;}catch{message='额度摘要未能复制。';publish();return false;}}
- async function connectProvider({route,method,id,alias,credential,project,userAgent,organization,workspace,remember,consent}){
+ async function connectProvider({route,method,id,alias,credential,project,userAgent,organization,workspace,baseUrl,userId,remember,consent}){
   if(!bridge||connecting)return{ok:false,error:''};const website=route?.websiteLogin&&method==='website',client=route?.clientLogin&&['client','client-new'].includes(method),fresh=method==='client-new';if((website||client)&&!consent)return{ok:false,error:''};connecting=true;publish();
   const params=route?.kind==='google-internal'?{project}:route?.id==='workbuddy-web'&&!website?{userAgent}:route?.id==='claude-web'&&!website&&organization?{organization}:route?.id==='opencode-web'&&!website&&workspace?{workspace}:{};
+  if(route?.optionalOrg&&!website&&!client&&organization&&organization.trim())params.organization=organization.trim();
+  if(route?.customBaseUrl&&!website&&!client&&baseUrl&&baseUrl.trim())params.baseUrl=baseUrl.trim();
+  if(route?.requiresUserId&&!website&&!client&&userId&&userId.trim())params.userId=userId.trim();
   const priorAccounts=(providerState?.accounts||[]).filter(item=>item?.adapter===route?.id);
   const priorStamp=id?priorAccounts.find(item=>item.id===id)?.lastAttempt||'':null;
   try{const result=website||client?await bridge[website?'providerWebsiteLogin':'providerClientLogin']({adapter:route.id,alias,id,consent:true,...(fresh?{fresh:true}:{})}):id?await bridge.providerAction({action:'credential',id,credential,...params,remember}):await bridge.providerConnect({adapter:route.id,alias,credential:route.kind==='passive'?null:credential,...params,remember:route.kind!=='passive'&&remember});
@@ -96,12 +99,30 @@
    opencode:[{id:'opencode-zen',name:'OpenCode 登录',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:null,kind:'oauth',provenance:'official',note:'在浏览器授权连接 OpenCode 额度。'}],
    zcode:[{id:'zcode-device',name:'ZCode 浏览器授权',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:null,kind:'oauth',provenance:'official',note:'在浏览器授权连接 ZCode 额度。'}],
    mimo:[{id:'mimo-web',name:'MiMo Code 网页登录',experimental:false,websiteLogin:true,clientLogin:false,clientOnly:false,clientMode:null,kind:'cookie',provenance:'web',note:'通过浏览器登录读取 MiMo Code 额度。'}],
-   qoder:[{id:'qoder-web',name:'Qoder 账户登录',experimental:false,websiteLogin:true,clientLogin:true,clientOnly:false,clientMode:null,kind:'cookie',provenance:'web',note:'读取 Qoder 积分池周期。'}]
+   qoder:[{id:'qoder-web',name:'Qoder 账户登录',experimental:false,websiteLogin:true,clientLogin:true,clientOnly:false,clientMode:null,kind:'cookie',provenance:'web',note:'读取 Qoder 积分池周期。'}],
+   copilot:[{id:'copilot-api',name:'GitHub Copilot 订阅额度',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:null,kind:'oauth',provenance:'official',note:'复用本机 GitHub 登录读取 Copilot 配额。'}],
+   cline:[{id:'cline-api',name:'Cline Pass 额度',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'复用本机 Cline 配置或输入 API Key。'}],
+   kimi:[{id:'kimi-cli',name:'Kimi Code 额度',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'复用本机 Kimi CLI 登录或输入 API Key。'}],
+   kilo:[{id:'kilo-api',name:'Kilo Code 积分余额',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取 Kilo 预付积分余额。'}],
+   droid:[{id:'droid-api',name:'Factory Droid 额度',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',optionalOrg:true,kind:'api-key',provenance:'official',note:'复用本机 FACTORY_API_KEY 或手动输入访问令牌。'}],
+   glm:[{id:'zai-cn',name:'BigModel Coding Plan（中国）',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取智谱 GLM Coding Plan 额度。'}],
+   openrouter:[{id:'openrouter-credits',name:'OpenRouter 账户余额',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取 OpenRouter 总充值、已用与剩余余额。'}],
+   ollama:[{id:'ollama-cloud',name:'Ollama Cloud 余额',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取 Ollama Cloud 月度包含额度与预付余额。'}],
+   minimax:[{id:'minimax-cn',name:'MiniMax Token Plan',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取 MiniMax 5 小时与每周窗口剩余。'}],
+   volcengine:[{id:'volcengine-ark-api',name:'火山引擎方舟 Coding Plan',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取方舟 Coding Plan 会话、每周与每月窗口用量。'}],
+   openaiapi:[{id:'openai-org-costs',name:'OpenAI 组织 API 费用',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取 OpenAI 组织近 30 天 API 费用消耗。'}],
+   zenmux:[{id:'zenmux-payg',name:'ZenMux 按量余额',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取 ZenMux 按量 USD 余额与订阅窗口。'}],
+   aihubmix:[{id:'aihubmix-key',name:'AIHubMix API Key 余额',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',kind:'api-key',provenance:'official',note:'读取 AIHubMix 账户与单 Key 余额。'}],
+   packyapi:[{id:'packyapi-billing',name:'PackyAPI 兼容账单',experimental:false,websiteLogin:false,clientLogin:false,clientOnly:false,clientMode:null,customBaseUrl:'optional',kind:'api-key',provenance:'official',note:'读取 PackyAPI 额度与消费。'}],
+   newapi:[{id:'newapi-self',name:'NewAPI / OneAPI 账户余额',experimental:false,websiteLogin:false,clientLogin:false,clientOnly:false,clientMode:null,customBaseUrl:'required',requiresUserId:true,kind:'api-key',provenance:'official',note:'填写站点 HTTPS 地址、用户 ID 与 System Access Token。'}],
+   sub2api:[{id:'sub2api-account',name:'Sub2API 余额与订阅窗口',experimental:false,websiteLogin:false,clientLogin:false,clientOnly:false,clientMode:null,customBaseUrl:'required',kind:'api-key',provenance:'official',note:'填写站点 HTTPS 地址与访问令牌读取钱包余额与订阅窗口。'}],
+   devin:[{id:'devin-enterprise',name:'Devin 企业版 ACU 消耗',experimental:false,websiteLogin:false,clientLogin:true,clientOnly:false,clientMode:'key',customBaseUrl:'optional',kind:'api-key',provenance:'official',note:'读取 Devin 企业版 ACU 消耗统计。'}]
   };
-  const planned=new Set(['copilot','cline','qwen','kilo','kimi']);
+  const planned=new Set(['qwen','grok','mistral','commandcode','amp','muse','aicodemirror']);
   return Object.entries(window.agentCatalog.agents).filter(([,meta])=>!meta.custom).map(([provider,meta])=>({
    provider,
    name:meta.name,
+   quotaOnly:Boolean(meta.quotaOnly),
    mode:provider==='codex'?'official-cli':planned.has(provider)?'planned':routeDefs[provider]?'connectable':'usage-only',
    adapters:routeDefs[provider]||[],
    reason:provider==='codex'?'通过官方 CLI 独立授权连接。':planned.has(provider)?'读取待接入':routeDefs[provider]?'支持一键体验连接。':'仅统计本机用量。'

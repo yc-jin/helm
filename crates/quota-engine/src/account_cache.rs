@@ -12,7 +12,7 @@ use std::{
 };
 
 const STORAGE_LIMIT: usize = 32 * 1024 * 1024;
-const ACCOUNT_LIMIT: usize = 20;
+const ACCOUNT_LIMIT: usize = 64;
 const ROLLING_BACKUPS: usize = 3;
 pub(crate) const SECRET_LIMIT: usize = 65_536;
 
@@ -367,6 +367,19 @@ fn decode_cache(bytes: &[u8]) -> Result<Cache, CacheError> {
     if cache.schema_version != "QuotaAccountsV1" {
         return Err(CacheError::Invalid);
     }
+    // Seamless migration: GLM Coding Plan routes moved from provider "zcode" to standalone "glm".
+    for account in &mut cache.accounts {
+        if matches!(account.adapter.as_deref(), Some("zai-cn" | "zai-global"))
+            && account.provider == "zcode"
+        {
+            account.provider = "glm".to_owned();
+            if let Some(quota) = account.quota.as_mut().and_then(Value::as_object_mut) {
+                if quota.get("provider").and_then(Value::as_str) == Some("zcode") {
+                    quota.insert("provider".to_owned(), json!("glm"));
+                }
+            }
+        }
+    }
     check_accounts(&cache.accounts)?;
     for account in &mut cache.accounts {
         if let Some(quota) = &account.quota {
@@ -526,11 +539,19 @@ pub fn legacy_accounts(root: &Path) -> Result<Vec<StoredAccount>, CacheError> {
                 .ok_or(CacheError::Invalid)?;
             let quota = match row.get("quota") {
                 Some(Value::Null) => None,
-                Some(quota) => Some(
-                    project_resources(quota)
-                        .filter(|quota| quota["provider"] == provider)
-                        .ok_or(CacheError::Invalid)?,
-                ),
+                Some(quota) => {
+                    let mut migrated = quota.clone();
+                    if matches!(adapter, "zai-cn" | "zai-global")
+                        && migrated["provider"] == "zcode"
+                    {
+                        migrated["provider"] = json!(provider);
+                    }
+                    Some(
+                        project_resources(&migrated)
+                            .filter(|quota| quota["provider"] == provider)
+                            .ok_or(CacheError::Invalid)?,
+                    )
+                }
                 None => return Err(CacheError::Invalid),
             };
             accounts.push(StoredAccount {
@@ -621,6 +642,51 @@ mod tests {
         assert_eq!(
             reopened_legacy.accounts[0].sealed_credential.as_deref(),
             Some(blob.as_slice())
+        );
+    }
+
+    #[test]
+    fn legacy_zai_saved_under_zcode_migrates_to_glm() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let id = "22222222-3333-4444-8555-666666666666";
+        let fetched = "2026-10-23T00:00:00.000Z";
+        let mut legacy_quota = crate::provider_adapters::from_provider(
+            "zai-cn",
+            &json!({"code": 200, "data": {"limits": [{"type": "CREDIT_LIMIT", "percentage": 20}]}}),
+            &json!(fetched),
+            Default::default(),
+        )
+        .expect("zai-cn quota");
+        legacy_quota["provider"] = json!("zcode");
+
+        let unified = json!({
+            "schemaVersion": "QuotaAccountsV1",
+            "experimentalEnabled": true,
+            "accounts": [{
+                "id": id,
+                "adapter": "zai-cn",
+                "provider": "zcode",
+                "alias": "BigModel Legacy",
+                "plan": null,
+                "quota": legacy_quota,
+                "lastAttempt": fetched,
+                "errorCode": null,
+                "nextRefreshAt": null,
+                "sealedCredential": null
+            }]
+        });
+        fs::write(
+            dir.path().join("quota-accounts.json"),
+            serde_json::to_vec(&unified).unwrap(),
+        )
+        .unwrap();
+
+        let reopened = AccountCache::open(dir.path());
+        assert_eq!(reopened.accounts.len(), 1);
+        assert_eq!(reopened.accounts[0].provider, "glm");
+        assert_eq!(
+            reopened.accounts[0].quota.as_ref().unwrap()["provider"],
+            "glm"
         );
     }
 }

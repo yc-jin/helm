@@ -124,6 +124,17 @@ pub fn adapter_env_keys(adapter: &str) -> Option<&'static [&'static str]> {
         "cline-api" => &["CLINEPASS_API_KEY", "CLINE_API_KEY"],
         "kimi-cli" => &["KIMI_API_KEY"],
         "kilo-api" => &["KILO_API_KEY", "KILOCODE_TOKEN", "KILOCODE_API_KEY"],
+        "droid-api" => &["FACTORY_API_KEY", "FACTORY_BEARER_TOKEN"],
+        "openrouter-credits" => &["OPENROUTER_MANAGEMENT_KEY", "OPENROUTER_API_KEY"],
+        "openrouter-key" => &["OPENROUTER_API_KEY"],
+        "ollama-cloud" => &["OLLAMA_API_KEY"],
+        "minimax-cn" => &["MINIMAX_CN_API_KEY", "MINIMAX_API_KEY"],
+        "minimax-global" => &["MINIMAX_API_KEY"],
+        "volcengine-ark-api" => &["VOLCENGINE_ARK_AK_SK"],
+        "openai-org-costs" => &["OPENAI_ADMIN_KEY"],
+        "zenmux-payg" | "zenmux-subscription" => &["ZENMUX_MANAGEMENT_KEY", "ZENMUX_API_KEY"],
+        "aihubmix-key" => &["AIHUBMIX_API_KEY"],
+        "devin-enterprise" => &["DEVIN_API_KEY"],
         _ => return None,
     })
 }
@@ -137,6 +148,23 @@ pub fn discover_environment_key(adapter: &str) -> Result<Secret, AccountError> {
         .find_map(|credential| Secret::new(adapter, &credential, Value::Null, None).ok())
     {
         return Ok(secret);
+    }
+    if adapter == "volcengine-ark-api" {
+        for (ak_var, sk_var) in [
+            ("VOLCENGINE_ACCESS_KEY", "VOLCENGINE_SECRET_KEY"),
+            ("VOLC_ACCESSKEY", "VOLC_SECRETKEY"),
+        ] {
+            if let (Ok(ak), Ok(sk)) = (std::env::var(ak_var), std::env::var(sk_var)) {
+                let ak = ak.trim();
+                let sk = sk.trim();
+                if !ak.is_empty() && !sk.is_empty() {
+                    let combined = Zeroizing::new(format!("{ak}:{sk}"));
+                    if let Ok(secret) = Secret::new(adapter, &combined, Value::Null, None) {
+                        return Ok(secret);
+                    }
+                }
+            }
+        }
     }
     let env = Environment::current();
     let file_candidate = match adapter {

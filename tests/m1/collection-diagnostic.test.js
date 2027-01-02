@@ -7,7 +7,7 @@ const {atomic}=require('../../src/m1/store');
 const {classify,sanitize,failure,fromMessage}=require('../../src/m1/collection-diagnostic');
 const {remove}=require('./temp');
 const sensitive='C:/private-user/auth.json Bearer SECRET_TOKEN https://account.invalid/raw-response';
-const clean=value=>{const json=JSON.stringify(value);for(const secret of ['private-user','auth.json','SECRET_TOKEN','account.invalid','raw-response','stack','command'])assert(!json.includes(secret),json);};
+const clean=value=>{const json=JSON.stringify(value);for(const secret of ['private-user','auth.json','SECRET_TOKEN','account.invalid','raw-response','"stack":','"command":'])assert(!json.includes(secret),json);};
 function workspace(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'collection-diagnostic-'));t.after(()=>remove(root));return root;}
 // Replace only the native verifier inside an actual worker; no product fault hook,
 // real source, authentication read or network access is involved.

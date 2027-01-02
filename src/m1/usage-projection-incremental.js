@@ -31,6 +31,6 @@ function projectIncremental(options,prior){
   for(const field of mapFields){const value=row[field];if(value===null)continue;const signature=JSON.stringify(value),pool=pools[field];if(pool.has(signature))row[field]=pool.get(signature);else if(pool.size<128)pool.set(signature,Object.freeze(value));}
  }};finish(daily,days);finish(hourly,hours);
  const dailyRows=[...daily.values()].sort((a,b)=>a.date.localeCompare(b.date)),hourRows=[...hourly.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour);
- return {...previous,sequence,collectedAt:updatedAt||null,generatedAt:new Date(now).toISOString(),daily:dailyRows,hourly:hourRows,coverageStart:dailyRows[0]?.date||null,sourceCatalog,catalogRevision:registry.revision(sourceCatalog),priceCatalog,sources:Object.keys(sourceCatalog).map(agent=>statuses[agent]||{agent,label:sourceCatalog[agent]?.label,status:'unverified',lastSuccess:null,realSampleVerified:false}),recovered:recovered.map(row=>({...row}))};
+ return {...previous,sequence,collectedAt:updatedAt||null,generatedAt:new Date(now).toISOString(),daily:dailyRows,hourly:hourRows,coverageStart:dailyRows[0]?.date||null,sourceCatalog,catalogRevision:registry.revision(sourceCatalog),priceCatalog,sources:Object.keys(sourceCatalog).filter(agent=>!sourceCatalog[agent]?.quotaOnly).map(agent=>statuses[agent]||{agent,label:sourceCatalog[agent]?.label,status:'unverified',lastSuccess:null,realSampleVerified:false}),recovered:recovered.map(row=>({...row}))};
 }
 module.exports={projectIncremental};

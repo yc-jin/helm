@@ -2,7 +2,7 @@ use crate::js_json::stringify;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-const DEFINITIONS: [(&str, &str, &str, &str); 18] = [
+const DEFINITIONS: [(&str, &str, &str, &str); 37] = [
     ("codex", "Codex", "Codex Desktop / CLI", "会话日志 · Desktop / CLI"),
     ("claude", "Claude Code", "Claude Code", "项目会话 · assistant 用量"),
     ("opencode", "OpenCode", "OpenCode", "SQLite 或历史 message JSON"),
@@ -21,14 +21,54 @@ const DEFINITIONS: [(&str, &str, &str, &str); 18] = [
     ("qwen", "Qwen Code", "Qwen Code", "本地 chats JSONL · usageMetadata"),
     ("kimi", "Kimi", "Kimi CLI / Code", "本地 wire JSONL · 逐调用用量"),
     ("qoder", "Qoder", "Qoder IDE / CLI", "项目会话 JSONL · IDE 本地数据库"),
+    ("droid", "Droid", "Factory Droid CLI", "本地会话 JSONL · Factory Droid"),
+    ("mistral", "Mistral", "Mistral Vibe CLI", "本地会话 · meta.json / JSONL"),
+    ("grok", "Grok", "Grok Build CLI / Grok", "本地会话 JSONL · Grok Build"),
+    ("commandcode", "Command Code", "Command Code CLI", "项目会话 JSONL · Command Code"),
+    ("amp", "Amp", "Sourcegraph Amp CLI", "本地导出线程 · Amp CLI"),
+    ("muse", "Muse", "Meta Muse Code / Muse", "本地会话 JSONL · Muse Code"),
+    ("glm", "GLM", "GLM Coding Plan", "Z.ai / BigModel Coding Plan 订阅额度"),
+    ("minimax", "MiniMax", "MiniMax Coding Plan", "5 小时与每周额度 · 国内外"),
+    ("ollama", "Ollama", "Ollama Cloud", "Cloud 包含额度与预付余额"),
+    ("openrouter", "OpenRouter", "OpenRouter API", "账户余额与单 Key 限额"),
+    ("openaiapi", "OpenAI API", "OpenAI Platform API", "组织 API 费用统计"),
+    ("volcengine", "火山引擎", "火山引擎 Ark Coding Plan", "方舟 Coding Plan 窗口额度"),
+    ("zenmux", "ZenMux", "ZenMux Gateway", "按量余额与 5 小时 / 7 天订阅"),
+    ("aihubmix", "AIHubMix", "AIHubMix API", "账户与 Key 余额"),
+    ("aicodemirror", "AICodeMirror", "AICodeMirror 中转", "中转额度（接口待核实）"),
+    ("packyapi", "PackyAPI", "PackyAPI 中转", "账户余额与订阅额度"),
+    ("newapi", "NewAPI", "NewAPI / OneAPI 网关", "自定义中转站点余额"),
+    ("sub2api", "Sub2API", "Sub2API 订阅网关", "自定义站点余额与订阅窗口"),
+    ("devin", "Devin", "Cognition Devin", "企业版 ACU 消耗统计"),
 ];
 
 // Built-in sources without a built-in agent-setup/installer flow.
 // Real-time quota adapters live in catalog/provider-catalog.json and override usageOnly via hasRoute.
 const USAGE_ONLY: [&str; 7] = ["copilot", "cline", "pi", "continue", "kilo", "qwen", "kimi"];
 
+// Model platforms and API/subscription gateways tracked in Overview/Quota only (no local session logs).
+const QUOTA_ONLY: [&str; 13] = [
+    "glm",
+    "minimax",
+    "ollama",
+    "openrouter",
+    "openaiapi",
+    "volcengine",
+    "zenmux",
+    "aihubmix",
+    "aicodemirror",
+    "packyapi",
+    "newapi",
+    "sub2api",
+    "devin",
+];
+
 pub fn is_builtin(id: &str) -> bool {
     DEFINITIONS.iter().any(|(agent, ..)| *agent == id)
+}
+
+pub fn is_quota_only(id: &str) -> bool {
+    QUOTA_ONLY.contains(&id)
 }
 
 pub fn builtin_icon(id: &str) -> Option<String> {
@@ -55,6 +95,9 @@ pub fn builtin_agents() -> Value {
         meta.insert("quota".into(), json!(id == "codex"));
         if USAGE_ONLY.contains(&id) {
             meta.insert("usageOnly".into(), json!(true));
+        }
+        if QUOTA_ONLY.contains(&id) {
+            meta.insert("quotaOnly".into(), json!(true));
         }
         agents.insert(id.into(), Value::Object(meta));
     }

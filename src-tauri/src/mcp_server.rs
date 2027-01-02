@@ -643,6 +643,16 @@ fn normalize_mcp_client_agent(raw: &str) -> Option<String> {
         ("zcode", "zcode"),
         ("deepseek", "deepseek"),
         ("qwen", "qwen"),
+        ("droid", "droid"),
+        ("factory", "droid"),
+        ("mistral", "mistral"),
+        ("vibe", "mistral"),
+        ("grok", "grok"),
+        ("commandcode", "commandcode"),
+        ("command-code", "commandcode"),
+        ("sourcegraph-amp", "amp"),
+        ("ampcode", "amp"),
+        ("muse", "muse"),
     ] {
         if lower.contains(needle) {
             return Some(canonical.to_owned());
@@ -653,6 +663,9 @@ fn normalize_mcp_client_agent(raw: &str) -> Option<String> {
     }
     if lower == "pi" || lower.starts_with("pi-") || lower.starts_with("pi_") {
         return Some("pi".to_owned());
+    }
+    if lower == "amp" || lower.starts_with("amp-") || lower.starts_with("amp_") || lower.starts_with("amp ") {
+        return Some("amp".to_owned());
     }
     let slug: String = lower
         .chars()

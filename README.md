@@ -37,7 +37,7 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 
 ### Usage Analytics / 用量统计
 
-- **18 built-in agents + custom JSONL** — see the [supported agents](#supported-agents-18-built-in--custom-jsonl) table.
+- **24 built-in local coding agents + 13 quota-only API/gateway platforms (37 built-in) + custom JSONL** — see the [supported agents & quota platforms](#supported-agents--quota-platforms-24-local-agents--13-quota-platforms--custom-jsonl) tables.
 - Total / today / 7-day / 30-day ranges; daily trends, yearly activity heatmap, per-model and per-agent breakdowns, and a local **Daily / 7-Day Work Recap card** with one-click Markdown export.
 - **Professional Request Logs**: multi-dimensional sorting (time, cost, duration, TTFT, tokens, cache hit), 6 anomaly quick-filters (slow, low cache, high tokens, unpriced, usage conflict), detailed breakdown drawer, and direct jump to the matching session turn.
 - **Incremental collection**: file watch + change stamps — unchanged sources are not re-parsed.
@@ -79,7 +79,7 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 - **Verify SHA-256**: every release ships `nsis-receipt.json` alongside the installer. Verify integrity before installing:
 
 ```powershell
-Get-FileHash .\Helm_0.1.21_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Helm_0.1.22_x64-setup.exe -Algorithm SHA256
 ```
 
 - **Updater manifest**: when configured in release CI, `latest-tauri.json` carries a separate Ed25519 Tauri updater signature (independent of Windows Authenticode).
@@ -95,7 +95,9 @@ Helm enforces four strict local-first invariants (see [SECURITY.md](SECURITY.md)
 
 The Rust desktop mainline compiles vendored `tokscale-core` in-process from `vendor/tokscale-core` without spawning an external binary; the legacy Node/Electron parity harness still verifies `@tokscale` against a pinned SHA-256 before every spawn.
 
-## Supported Agents (18 Built-In + Custom JSONL)
+## Supported Agents & Quota Platforms (24 Local Agents + 13 Quota Platforms + Custom JSONL)
+
+### Local Coding Agents (24 Built-In)
 
 | Agent | Local Usage Sources | Quota Support |
 | --- | --- | --- |
@@ -106,7 +108,7 @@ The Rust desktop mainline compiles vendored `tokscale-core` in-process from `ven
 | MiMo Code | `~/.local/share/mimocode` (SQLite) | Experimental web |
 | Gemini CLI | `~/.gemini/tmp` (`chats` JSON/JSONL) | Code Assist OAuth / Experimental Gemini web |
 | Cursor | `~/.cursor/projects` (SDK `index.db` / `runs.ndjson` / usage CSV) | Client login / Experimental web |
-| ZCode | `~/.zcode/cli/db/db.sqlite` | Device login / Z.ai & BigModel API key |
+| ZCode | `~/.zcode/cli/db/db.sqlite` | Device login |
 | DeepSeek Harness | `~/.dsh/sessions`, `~/.dsh/profiles/desktop/sessions` (JSONL / zstd) | Official API balance / Experimental web |
 | Antigravity | `~/.gemini/antigravity/brain` | Official CLI `/usage` / Passive statusline |
 | GitHub Copilot | `~/.copilot/session-state` / OTel | Experimental API (`GITHUB_TOKEN` / `gh auth token`) |
@@ -117,6 +119,30 @@ The Rust desktop mainline compiles vendored `tokscale-core` in-process from `ven
 | Qwen Code | `~/.qwen/projects/*/chats/*.jsonl` | Usage only (no upstream quota API) |
 | Kimi | `~/.kimi/sessions`, `~/.kimi-code/sessions` (`wire.jsonl`) | Experimental API |
 | Qoder | `~/.qoder`, `~/.qoder-cn` (JSONL & local DB) | Experimental web (Global & CN isolated) |
+| Droid (Factory) | `~/.factory/sessions` (JSONL) | Official API key (`X-Factory-Org-Id` optional) |
+| Mistral Vibe | `~/.vibe/logs/session` (`meta.json` / `messages.jsonl`) | Usage only (quota planned) |
+| Grok Build | `~/.grok/sessions` (`updates.jsonl`) | Usage only (quota planned) |
+| Command Code | `~/.commandcode/projects` (JSONL) | Usage only (quota planned) |
+| Amp | `~/.config/amp/threads`, `~/.local/share/amp/threads` (JSON / JSONL) | Usage only (quota planned) |
+| Muse Code | `~/.muse/sessions`, `~/.config/muse/sessions` (JSONL) | Usage only (quota planned) |
+
+### API & Gateway Quota Platforms (13 Built-In, Quota Only)
+
+| Platform | Quota Support |
+| --- | --- |
+| GLM (BigModel / Z.ai) | Official API key (CN & Global isolated) |
+| MiniMax | Coding Plan API key (CN & Global) |
+| Ollama | Official Cloud API (included & prepaid credits) |
+| OpenRouter | Official API key (credits + key limits) |
+| OpenAI API | Official Admin key (30d organization costs) |
+| 火山引擎 (Volcengine Ark) | Official AK/SK SigV4 API / Experimental web |
+| ZenMux | Official API key (Pay-as-you-go & Subscription) |
+| AIHubMix | Official API key / Self account balance |
+| AICodeMirror | Quota planned |
+| PackyAPI | Relay API / Billing endpoint (custom HTTPS base URL supported) |
+| NewAPI | Relay API / Billing endpoint (custom HTTPS base URL + `New-Api-User`) |
+| Sub2API | Relay account & subscription endpoint (custom HTTPS base URL) |
+| Devin | Enterprise ACU consumption API (custom HTTPS base URL supported) |
 
 ## Pricing Semantics / 计价口径
 

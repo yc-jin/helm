@@ -4,8 +4,6 @@ use serde::Serialize;
 const TRACES: &[(&str, &str, &[&str])] = &[
     ("augment", "Augment", &["~/.augment"]),
     ("codebuddy", "CodeBuddy", &["~/.codebuddy"]),
-    ("factory", "Factory Droid", &["~/.factory"]),
-    ("grok", "Grok CLI", &["~/.grok"]),
     ("iflow", "iFlow CLI", &["~/.iflow"]),
     ("kiro", "Kiro", &["~/.kiro", "%APPDATA%/Kiro"]),
     (
@@ -91,6 +89,12 @@ pub fn installed(agent: &str, places: Places<'_>) -> bool {
         "qwen" => &["~/.qwen"],
         "kimi" => &["~/.kimi", "~/.kimi-code"],
         "qoder" => &["~/.qoder", "~/.qoder-cn", "%APPDATA%/Qoder"],
+        "droid" => &["~/.factory"],
+        "mistral" => &["~/.vibe"],
+        "grok" => &["~/.grok"],
+        "commandcode" => &["~/.commandcode"],
+        "amp" => &["~/.config/amp", "~/.local/share/amp"],
+        "muse" => &["~/.config/muse", "~/.muse"],
         _ => &[],
     };
     markers.iter().any(|marker| exists(marker, places))

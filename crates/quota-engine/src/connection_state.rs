@@ -114,7 +114,7 @@ fn quota_summary(agent: &str, meta: &Value, quota: &Value, now: i64) -> Value {
     let accounts: Vec<_> = array(source)
         .iter()
         .filter(|account| account["provider"] == agent)
-        .take(20)
+        .take(64)
         .collect();
     let mut freshness = [0; 4];
     let mut times = Vec::new();

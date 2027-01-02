@@ -138,7 +138,10 @@ impl Store {
             }
             "enable" | "reset" | "remove" | "include" => {
                 let agent = agent
-                    .filter(|id| crate::agent_catalog::is_builtin(id))
+                    .filter(|id| {
+                        crate::agent_catalog::is_builtin(id)
+                            && !crate::agent_catalog::is_quota_only(id)
+                    })
                     .ok_or("SOURCE_REJECTED")?;
                 match action {
                     "enable" => self.change_sources(
@@ -171,7 +174,7 @@ impl Store {
 
     /// Persist the native dialog's selection and pause scanning in the same write.
     pub fn choose_source(&mut self, agent: &str, value: &str) -> Result<(), String> {
-        if !crate::agent_catalog::is_builtin(agent) {
+        if !crate::agent_catalog::is_builtin(agent) || crate::agent_catalog::is_quota_only(agent) {
             return Err("SOURCE_REJECTED".to_owned());
         }
         let path = policy::local_path(value)?;

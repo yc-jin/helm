@@ -1,13 +1,47 @@
 'use strict';
 const https = require('node:https');
+const crypto = require('node:crypto');
 const { httpsRequest } = require('./http-client');
 const { routes } = require('./provider-catalog');
 const { normalizeCredential } = require('./provider-credentials');
+const { validGatewayBaseUrl } = require('./provider-secret-store');
 const { quotaJSON } = require('./quota-json');
 const { defaults: protocolDefaults, claudeOAuthUserAgent, detectZCodeVersion } = require('./system-tools');
 function credential(value) { return typeof value === 'string' && value.length >= 8 && value.length <= 16384 && !/[\x00-\x20\x7f-\uffff]/.test(value); }
 const validProject = value => typeof value === 'string' && /^[a-z][a-z0-9-]{4,98}[a-z0-9]$/.test(value);
 const ALLOWED_XAI_EDGE_ORIGIN = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:x\.ai|grok\.com|cursor\.sh|cursor\.com)$/i;
+function extractCookieValue(cookie, target) {
+  for (const part of String(cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim().toLowerCase() === target.toLowerCase()) {
+      const val = part.slice(i + 1).trim();
+      if (val && /^[\x21-\x7e]+$/.test(val)) return val;
+    }
+  }
+  return null;
+}
+function volcengineSigV4(rawCred, rawUrl, body, nowMs = Date.now()) {
+  const sep = rawCred.indexOf(':');
+  if (sep <= 0 || sep >= rawCred.length - 1) return null;
+  const ak = rawCred.slice(0, sep), sk = rawCred.slice(sep + 1);
+  const parsed = new URL(rawUrl);
+  const iso = new Date(nowMs).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const shortDate = iso.slice(0, 8);
+  const payloadHash = crypto.createHash('sha256').update(body).digest('hex');
+  const query = [...parsed.searchParams.entries()].sort(([a, av], [b, bv]) => a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0).map(([k, v]) => `${k}=${v}`).join('&');
+  const signedHeaders = 'content-type;host;x-content-sha256;x-date';
+  const canonicalHeaders = `content-type:application/json\nhost:${parsed.hostname}\nx-content-sha256:${payloadHash}\nx-date:${iso}\n`;
+  const canonicalRequest = `POST\n${parsed.pathname || '/'}\n${query}\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
+  const scope = `${shortDate}/cn-beijing/ark/request`;
+  const stringToSign = `HMAC-SHA256\n${iso}\n${scope}\n${crypto.createHash('sha256').update(canonicalRequest).digest('hex')}`;
+  const hmac = (key, data) => crypto.createHmac('sha256', key).update(data).digest();
+  const kDate = hmac(Buffer.from(sk, 'utf8'), shortDate);
+  const kRegion = hmac(kDate, 'cn-beijing');
+  const kService = hmac(kRegion, 'ark');
+  const kSigning = hmac(kService, 'request');
+  const signature = hmac(kSigning, stringToSign).toString('hex');
+  return { 'X-Date': iso, 'X-Content-Sha256': payloadHash, Authorization: `HMAC-SHA256 Credential=${ak}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}` };
+}
 function extractCursorJwt(cookie) {
   if (typeof cookie !== 'string') return null;
   const match = /(?:^|;\s*)WorkosCursorSessionToken=([^;\s]+)/.exec(cookie);
@@ -35,6 +69,16 @@ function readProvider(adapter, token, { signal, project, part, organization, pag
   if (adapter === 'workbuddy-desktop' && !require('./workbuddy-client').desktopContext(project?.desktop)) return Promise.reject(new Error('PROVIDER_ACTION_INVALID'));
   if (adapter === 'zcode-device' && !require('./zcode-login').zcodeContext(project?.zcode)) return Promise.reject(new Error('PROVIDER_ACTION_INVALID'));
   if (adapter === 'opencode-zen' && !require('./opencode-console-login').consoleContext(project?.console)) return Promise.reject(new Error('PROVIDER_ACTION_INVALID'));
+  const route = routes[adapter];
+  let customUrl = null;
+  if (route.customBaseUrl === 'required' || (route.customBaseUrl === 'optional' && project?.baseUrl != null)) {
+    const base = validGatewayBaseUrl(project?.baseUrl);
+    if (!base) return Promise.reject(new Error('PROVIDER_ACTION_INVALID'));
+    const template = new URL(part ? route.extra[part] : route.url);
+    customUrl = base + template.pathname + template.search;
+  }
+  if (route.requiresUserId && (typeof project?.userId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(project.userId))) return Promise.reject(new Error('PROVIDER_ACTION_INVALID'));
+  if (adapter === 'droid-api' && project?.organization != null && (typeof project.organization !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(project.organization))) return Promise.reject(new Error('PROVIDER_ACTION_INVALID'));
   const cursorEvents = adapter === 'cursor-web' && part === 'usageEvents';
   const cursorGrokGrpc = adapter === 'cursor-web' && part === 'grokCredits';
   const cursorRpc = adapter === 'cursor-web' && part !== undefined && !cursorEvents;
@@ -55,11 +99,19 @@ function readProvider(adapter, token, { signal, project, part, organization, pag
   if (cursorGrokGrpc) Object.assign(desktopHeaders, { 'x-grpc-web': '1', 'x-user-agent': 'connect-es/2.2.0' });
   else if (cursorRpc) desktopHeaders['Connect-Protocol-Version'] = '1';
   const cursorBody = cursorEvents ? { teamId: 0, page: Number.isInteger(project?.page) && project.page >= 1 && project.page <= 20 ? project.page : 1, pageSize: Number.isInteger(project?.pageSize) && project.pageSize >= 1 && project.pageSize <= 200 ? project.pageSize : 100 } : cursorRpc && !cursorGrokGrpc ? (part === 'prepaid' ? { limit: 1 } : part === 'xaiToken' ? { purpose: 'XAI_COMMERCE_BEARER_PURPOSE_PREPAID_TOP_UP' } : {}) : null;
-  const body = cursorGrokGrpc ? Buffer.from([0x00, 0x00, 0x00, 0x00, 0x02, 0x08, 0x01]) : (routes[adapter].method === 'POST' || cursorRpc || cursorEvents) ? JSON.stringify(cursorBody || desktopBody || (adapter === 'workbuddy-web' ? {} : part === 'bootstrap' ? { metadata: { ideType: 'GEMINI_CLI', pluginType: 'GEMINI' } } : typeof project === 'string' ? { project } : {})) : null;
-  const url = organization ? 'https://claude.ai/api/organizations/' + organization + '/usage' : cursorGrokGrpc ? xaiEdge + '/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig' : part ? routes[adapter].extra[part] : routes[adapter].url;
-  const authHeader = cursorRpc ? { Authorization: 'Bearer ' + (cursorGrokGrpc ? xaiBearer : cursorJwt) } : routes[adapter].kind === 'cookie' ? { Cookie: token } : { Authorization: adapter === 'zai-global' ? token : 'Bearer ' + token };
+  const body = cursorGrokGrpc ? Buffer.from([0x00, 0x00, 0x00, 0x00, 0x02, 0x08, 0x01]) : (routes[adapter].method === 'POST' || cursorRpc || cursorEvents) ? JSON.stringify(cursorBody || desktopBody || (['workbuddy-web', 'volcengine-ark-web', 'volcengine-ark-api'].includes(adapter) ? {} : part === 'bootstrap' ? { metadata: { ideType: 'GEMINI_CLI', pluginType: 'GEMINI' } } : typeof project === 'string' ? { project } : {})) : null;
+  const baseTargetUrl = organization ? 'https://claude.ai/api/organizations/' + organization + '/usage' : cursorGrokGrpc ? xaiEdge + '/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig' : customUrl || (part ? routes[adapter].extra[part] : routes[adapter].url);
+  const url = adapter === 'openai-org-costs' && !part ? `${baseTargetUrl}?start_time=${Math.max(0, Math.floor(Date.now() / 1000) - 30 * 86400)}&bucket_width=1d&limit=31` : (adapter === 'newapi-billing' || adapter === 'packyapi-billing') && part === 'usage' ? `${baseTargetUrl}?start_date=${new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)}&end_date=${new Date(Date.now() + 86400000).toISOString().slice(0, 10)}` : baseTargetUrl;
+  const volcHeaders = adapter === 'volcengine-ark-api' ? volcengineSigV4(token, url, body || '{}') : null;
+  if (adapter === 'volcengine-ark-api' && !volcHeaders) return Promise.reject(new Error('PROVIDER_CREDENTIAL_REQUIRED'));
+  const authHeader = adapter === 'volcengine-ark-api' ? volcHeaders : cursorRpc ? { Authorization: 'Bearer ' + (cursorGrokGrpc ? xaiBearer : cursorJwt) } : routes[adapter].kind === 'cookie' ? { Cookie: token } : { Authorization: adapter === 'zai-global' ? token : 'Bearer ' + token };
+  const extraGatewayHeaders = {
+    ...(route.requiresUserId ? { 'New-Api-User': project.userId } : {}),
+    ...(adapter === 'droid-api' && project?.organization ? { 'X-Factory-Org-Id': project.organization } : {}),
+    ...(adapter === 'volcengine-ark-web' ? { Origin: 'https://console.volcengine.com', Referer: 'https://console.volcengine.com/ark', ...(extractCookieValue(token, 'csrfToken') || extractCookieValue(token, 'x-csrf-token') ? { 'X-Csrf-Token': extractCookieValue(token, 'csrfToken') || extractCookieValue(token, 'x-csrf-token') } : {}) } : {})
+  };
   const userAgent = adapter === 'workbuddy-web' ? project.userAgent : adapter === 'zcode-device' ? 'ZCode/' + zcodeVersion : adapter === 'claude-oauth' ? claudeOAuthUserAgent() : (adapter === 'cursor-web' && !cursorRpc) ? protocolDefaults.cursorWebUserAgent : protocolDefaults.quotaUserAgent;
-  const headers = { Accept: cursorGrokGrpc ? 'application/grpc-web+proto' : 'application/json', ...desktopHeaders, ...authHeader, 'User-Agent': userAgent, ...(adapter === 'workbuddy-web' ? { Origin: 'https://www.workbuddy.cn', Referer: 'https://www.workbuddy.cn/profile/plans-usage' } : {}), ...(adapter === 'cursor-web' && !cursorRpc ? { Origin: 'https://cursor.com', Referer: 'https://cursor.com/dashboard', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' } : {}), ...(adapter === 'claude-oauth' ? { 'anthropic-beta': protocolDefaults.claudeOAuthBetaHeader } : {}), ...(adapter === 'deepseek-web' ? { 'x-client-platform': 'web' } : {}), ...(adapter === 'opencode-web' && part ? { 'x-org-id': project.workspace } : {}), ...(adapter === 'gemini-web' ? { Referer: 'https://gemini.google.com/usage' } : {}), ...(adapter === 'qoder-web' ? { Referer: 'https://qoder.com/account/usage' } : {}), ...(adapter === 'qoder-cn-web' ? { Referer: 'https://qoder.com.cn/account/usage' } : {}), ...(body ? { 'Content-Type': cursorGrokGrpc ? 'application/grpc-web+proto' : 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) };
+  const headers = { Accept: cursorGrokGrpc ? 'application/grpc-web+proto' : 'application/json', ...desktopHeaders, ...extraGatewayHeaders, ...authHeader, 'User-Agent': userAgent, ...(adapter === 'workbuddy-web' ? { Origin: 'https://www.workbuddy.cn', Referer: 'https://www.workbuddy.cn/profile/plans-usage' } : {}), ...(adapter === 'cursor-web' && !cursorRpc ? { Origin: 'https://cursor.com', Referer: 'https://cursor.com/dashboard', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' } : {}), ...(adapter === 'claude-oauth' ? { 'anthropic-beta': protocolDefaults.claudeOAuthBetaHeader } : {}), ...(adapter === 'deepseek-web' ? { 'x-client-platform': 'web' } : {}), ...(adapter === 'opencode-web' && part ? { 'x-org-id': project.workspace } : {}), ...(adapter === 'gemini-web' ? { Referer: 'https://gemini.google.com/usage' } : {}), ...(adapter === 'qoder-web' ? { Referer: 'https://qoder.com/account/usage' } : {}), ...(adapter === 'qoder-cn-web' ? { Referer: 'https://qoder.com.cn/account/usage' } : {}), ...(body ? { 'Content-Type': cursorGrokGrpc ? 'application/grpc-web+proto' : 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) };
   return httpsRequest(url, {
     method: body ? 'POST' : 'GET',
     headers,

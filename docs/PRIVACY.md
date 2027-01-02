@@ -4,9 +4,9 @@
 
 ## 读取范围
 
-应用只读取你本机已经存在的 AI 编码 Agent 记录，内置来源覆盖十八个内置白名单来源（以及你主动确认目录的自定义 JSONL/NDJSON 来源）：
+应用只读取你本机已经存在的 AI 编码 Agent 记录，内置来源覆盖二十四个内置本地编码 Agent 白名单来源（另有十三个仅查额度的 API 与中转平台，不参与本机用量扫描；以及你主动确认目录的自定义 JSONL/NDJSON 来源）：
 
-Codex、Claude Code、OpenCode、WorkBuddy、MiMo Code、Gemini CLI、Cursor、ZCode、DeepSeek Harness、Antigravity、GitHub Copilot CLI、Cline、Pi、Continue、Kilo Code、Qwen Code、Kimi CLI / Code、Qoder。自定义 JSONL/NDJSON 只读取你通过本机目录选择确认的范围。
+Codex、Claude Code、OpenCode、WorkBuddy、MiMo Code、Gemini CLI、Cursor、ZCode、DeepSeek Harness、Antigravity、GitHub Copilot CLI、Cline、Pi、Continue、Kilo Code、Qwen Code、Kimi CLI / Code、Qoder、Droid、Mistral Vibe、Grok Build、Command Code、Amp、Muse Code。自定义 JSONL/NDJSON 只读取你通过本机目录选择确认的范围。
 
 完整路径与各来源允许的文件类型定义在 `crates/usage-engine/src/policy.rs`（以及遗留对照壳 `src/m1/policy.js` 的 `roots()` 与 `allowedFile()`）。
 
@@ -14,7 +14,7 @@ Codex、Claude Code、OpenCode、WorkBuddy、MiMo Code、Gemini CLI、Cursor、Z
 
 **会话页另外在本机保存两个字段**：原始会话 ID 和会话的工作目录（绝对路径），每个会话一份，用于本机显示、分组和已支持来源的"复制恢复命令"。Codex、Claude Code、OpenCode、Gemini CLI、DeepSeek Harness、WorkBuddy、MiMo Code、ZCode、Antigravity 在已有合同规定字段可用时保存；没有目录依据的记录归入"未知项目"。Cursor 和自定义来源不从目录名或会话 ID 猜测项目。Gemini CLI 的 `.project_root`、各来源会话表和 Antigravity 配对元数据仍按既有白名单读取；本轮工作台不增加来源读取。
 
-**会话阅读视图（2026-11-01 起持续扩展）**：你点开一个会话的“阅读对话”时，应用才读取这个会话自己的记录（已覆盖全部 18 个内置 Agent 来源；其中部分新增来源仅经合成样本验收，真实记录格式持续补齐），在窗口里显示完整对话、工具调用与图片画廊（Markdown 只转成界面元素；只显示记录里自带的图片，不读取远程图片）。你点对话里的 http、https 链接时，它会在系统默认浏览器里打开；你点“复制这一轮”“脱敏交接”或“导出 Markdown”时，内容才会进入剪贴板或你选定位置的文件。会话内查找使用有界内存缓存（最多 3 个会话 / 12 MiB，窗口退回托盘即清空释放）；在会话页点“搜对话内容”时，应用在本机应用数据目录按需维护一份上限 64 MiB、可随时删除重建的本地 SQLite FTS5 文本索引（`transcript-search-v1.db`，仅含文本片段与文件戳，不含凭据或原始图片，超限自动按最久未用淘汰）。对话内容不写入统计库、统计导出、查询接口或日志，源记录文件不会被修改或删除。
+**会话阅读视图（2026-11-01 起持续扩展）**：你点开一个会话的“阅读对话”时，应用才读取这个会话自己的记录（已覆盖全部 24 个内置本地 Agent 来源；其中部分新增来源仅经合成样本验收，真实记录格式持续补齐），在窗口里显示完整对话、工具调用与图片画廊（Markdown 只转成界面元素；只显示记录里自带的图片，不读取远程图片）。你点对话里的 http、https 链接时，它会在系统默认浏览器里打开；你点“复制这一轮”“脱敏交接”或“导出 Markdown”时，内容才会进入剪贴板或你选定位置的文件。会话内查找使用有界内存缓存（最多 3 个会话 / 12 MiB，窗口退回托盘即清空释放）；在会话页点“搜对话内容”时，应用在本机应用数据目录按需维护一份上限 64 MiB、可随时删除重建的本地 SQLite FTS5 文本索引（`transcript-search-v1.db`，仅含文本片段与文件戳，不含凭据或原始图片，超限自动按最久未用淘汰）。对话内容不写入统计库、统计导出、查询接口或日志，源记录文件不会被修改或删除。
 
 **2026-11-01 起会话页还保存两样东西**：Agent 自己保存的会话标题（与会话 ID、工作目录同一规则，只在本机会话页显示），以及你给会话起的名称、置顶与单轮星标收藏，后者保存在应用自己的 `session-labels.json`，按哈希后的会话键记录，不写入任何 Agent 的文件。两者都不进入统计快照、统计导出和查询接口。
 

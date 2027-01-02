@@ -163,6 +163,8 @@ fn valid_context(value: &Value, adapter: &str) -> bool {
             "userAgent"
                 | "organization"
                 | "workspace"
+                | "baseUrl"
+                | "userId"
                 | "discover"
                 | "clientHome"
                 | "oauth"
@@ -179,8 +181,16 @@ fn valid_context(value: &Value, adapter: &str) -> bool {
     for (key, entry) in map {
         let valid = match key.as_str() {
             "userAgent" => visible(entry, 0, 512, 0x20),
-            "organization" => context::organization(entry).is_some(),
+            "organization" => {
+                if adapter == "droid-api" {
+                    context::factory_org_id(entry).is_some()
+                } else {
+                    context::organization(entry).is_some()
+                }
+            }
             "workspace" => context::workspace(entry).is_some(),
+            "baseUrl" => context::gateway_base_url(entry).is_some(),
+            "userId" => context::api_user_id(entry).is_some(),
             "discover" => entry == true,
             "clientHome" => entry.as_str().is_some_and(valid_id),
             PROFILE_CONTEXT => adapter == AGY && profile_access_token(entry).is_some(),

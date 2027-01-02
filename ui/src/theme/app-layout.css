@@ -1374,6 +1374,25 @@ html:has(body.dark)::-webkit-scrollbar-thumb:hover {
 [data-provider-row="qoder"] {
   --agent: var(--agent-qoder);
 }
+[data-provider-row="droid"] { --agent: var(--agent-droid); }
+[data-provider-row="mistral"] { --agent: var(--agent-mistral); }
+[data-provider-row="grok"] { --agent: var(--agent-grok); }
+[data-provider-row="commandcode"] { --agent: var(--agent-commandcode); }
+[data-provider-row="amp"] { --agent: var(--agent-amp); }
+[data-provider-row="muse"] { --agent: var(--agent-muse); }
+[data-provider-row="glm"] { --agent: var(--agent-glm); }
+[data-provider-row="minimax"] { --agent: var(--agent-minimax); }
+[data-provider-row="ollama"] { --agent: var(--agent-ollama); }
+[data-provider-row="openrouter"] { --agent: var(--agent-openrouter); }
+[data-provider-row="openaiapi"] { --agent: var(--agent-openaiapi); }
+[data-provider-row="volcengine"] { --agent: var(--agent-volcengine); }
+[data-provider-row="zenmux"] { --agent: var(--agent-zenmux); }
+[data-provider-row="aihubmix"] { --agent: var(--agent-aihubmix); }
+[data-provider-row="aicodemirror"] { --agent: var(--agent-aicodemirror); }
+[data-provider-row="packyapi"] { --agent: var(--agent-packyapi); }
+[data-provider-row="newapi"] { --agent: var(--agent-newapi); }
+[data-provider-row="sub2api"] { --agent: var(--agent-sub2api); }
+[data-provider-row="devin"] { --agent: var(--agent-devin); }
 [data-provider-row="codex"] {
   --agent: var(--agent-codex);
 }

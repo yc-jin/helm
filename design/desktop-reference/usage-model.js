@@ -513,7 +513,8 @@
     let activity, trendResult, todayClients;
     const agentTotals = {};
     for (const row of input.allRows) agentTotals[row.agent] = (agentTotals[row.agent] || 0) + (row.totalTokens ?? 0);
-    const agentItems = Object.entries(agents).map(([id, meta], index) => ({ id, name: meta.name, recorded: Boolean(agentTotals[id]), index }))
+    const localAgentEntries = Object.entries(agents).filter(([, meta]) => !meta?.quotaOnly);
+    const agentItems = localAgentEntries.map(([id, meta], index) => ({ id, name: meta.name, recorded: Boolean(agentTotals[id]), index }))
       .sort((a, b) => (agentTotals[b.id] || 0) - (agentTotals[a.id] || 0) || a.index - b.index);
     const sourceOptions = [...new Set(input.allRows.filter(row => state.agent === 'all' || row.agent === state.agent).map(row => row.provider || 'unknown'))].sort();
     const modelOptions = [...new Set(input.allRows.filter(row => (state.agent === 'all' || row.agent === state.agent) &&
@@ -548,8 +549,8 @@
       agents: agentItems, sources: [{ value: 'all', label: '全部来源' }, ...sourceOptions.map(value => ({ value,
         label: value === 'unknown' ? '来源未报告' : value }))],
       models: [{ value: 'all', label: '全部模型' }, ...modelOptions.map(value => ({ value, label: displayModel(value) }))],
-      sourceCount: Object.keys(agents).filter(id => sources?.some(source => source.agent === id && source.observedRecords > 0)).length,
-      sourceMarks: Object.entries(agents).map(([id, meta]) => { const source = sources?.find(item => item.agent === id);
+      sourceCount: localAgentEntries.filter(([id]) => sources?.some(source => source.agent === id && source.observedRecords > 0)).length,
+      sourceMarks: localAgentEntries.map(([id, meta]) => { const source = sources?.find(item => item.agent === id);
         return { id, name: meta.name, idle: Boolean(source) && !(source.observedRecords > 0),
           title: meta.name + (source ? ' · ' + (source.observedRecords > 0 ? source.observedRecords.toLocaleString('zh-CN') + ' 条已读取记录' : '未检测到本机记录') : '') }; }),
     };

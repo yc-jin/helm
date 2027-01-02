@@ -20,7 +20,7 @@ function Widget({ config }: { config: WidgetConfig }) {
 /** One widget's options: size, colour, background, scope and, for quota windows, the title bar readout. */
 function WidgetSettings({ config, onClose }: { config: WidgetConfig | null; onClose: () => void }) {
   const model = widgetModel(), type = config ? model.TYPES[config.type] : null, set = (patch: Partial<WidgetConfig>) => { if (config) changeWidgets((m, s) => m.update(s, config.key, patch)); };
-  const agents = Object.entries(getGlobals().agentCatalog.agents).filter(([, meta]) => !meta.custom).map(([id, meta]) => ({ value: id, label: meta.name }));
+  const agents = Object.entries(getGlobals().agentCatalog.agents).filter(([, meta]) => !meta.custom && (type?.category === "quota" || !meta.quotaOnly)).map(([id, meta]) => ({ value: id, label: meta.name }));
   return <Sheet open={Boolean(config)} onOpenChange={open => { if (!open) onClose(); }} title={type?.name ?? "小组件"} placement="right" size="sm" floating
     footer={config ? <Button variant="secondary" onClick={() => { changeWidgets((m, s) => m.remove(s, config.key)); onClose(); }}>移除这个小组件</Button> : null}>
     {config && type ? <div className="flex flex-col gap-5" data-widget-settings={config.type}>

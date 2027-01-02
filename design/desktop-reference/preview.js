@@ -24,10 +24,13 @@ const short = window.usageModel.short;
 const displayModel = window.usageModel.displayModel;
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function icon(name) { return '<img src="assets/' + name + '.svg" alt="">'; }
+const demoActiveAgents = new Set(['codex', 'claude', 'opencode', 'workbuddy', 'cursor', 'deepseek', 'antigravity', 'droid']);
+const localAgentEntries = Object.entries(agents).filter(([, meta]) => !meta?.quotaOnly);
 for (let offset = 0; !realData && !bootstrapFailed && offset < 181; offset++) {
   const day = shift(today, -offset);
   if (offset > 0 && (offset % 7 === 2 || offset % 11 === 6 || offset > 140 && offset % 5 !== 0)) continue;
-  for (const [index, [agent, meta]] of Object.entries(agents).entries()) {
+  for (const [index, [agent, meta]] of localAgentEntries.entries()) {
+    if (!demoActiveAgents.has(agent)) continue;
     if (offset === 0 && agent !== 'codex' || offset > 0 && (offset + index) % 4 === 1) continue;
     const totalTokens = offset === 0 ? 1128200 : Math.round((0.5 + Math.abs(Math.sin(offset * .37 + index)) * (offset % 13 === 0 ? 70 : 14)) * 1e6 / (index + 1));
     const inputUncached = offset === 0 ? 128000 : Math.round(totalTokens * .04);
@@ -90,7 +93,7 @@ function rangeRows(rows) {
     window.usageMath.startFor(today, state.period, coverageStart), today);
 }
 function normalizeFilters() {
-  if (state.agent !== 'all' && !Object.hasOwn(agents, state.agent)) state.agent = 'all';
+  if (state.agent !== 'all' && (!Object.hasOwn(agents, state.agent) || agents[state.agent]?.quotaOnly)) state.agent = 'all';
   const available = row => state.agent === 'all' || row.agent === state.agent;
   if (state.source !== 'all' && !templates.some(row => available(row) && (row.provider || 'unknown') === state.source)) state.source = 'all';
   if (state.model !== 'all' && !templates.some(row => available(row) && row.model === state.model &&
@@ -148,7 +151,7 @@ function getUsage() {
   // A missing count remains null, so a real null -> zero response still updates.
   const sessionCounts = {};
   for (const date of new Set([today, state.selectedDay].filter(Boolean))) {
-    for (const agent of ['all', ...Object.keys(agents)]) sessionCounts[date + ':' + agent] =
+    for (const agent of ['all', ...localAgentEntries.map(([id]) => id)]) sessionCounts[date + ':' + agent] =
       window.sessionsUi?.count({ agent, date, model: state.model }) ?? null;
   }
   const hour = currentHour();
@@ -213,7 +216,7 @@ function recoveryNotice(snapshot) {
 function demoStatuses() {
   const counts = new Map();
   for (const row of templates) counts.set(row.agent, (counts.get(row.agent) || 0) + (row.records || 1));
-  return Object.keys(agents).map(agent => {
+  return localAgentEntries.map(([agent]) => {
     const observedRecords = counts.get(agent) || 0;
     return { agent, status: observedRecords > 0 ? 'verified' : 'unverified', observedRecords, lastSuccess: observedRecords > 0 ? today : null };
   });
@@ -317,7 +320,7 @@ async function exportStatistics({ range, sources }) {
   }
   const payload = { schemaVersion: 'DesignPreviewV1', targetUsageContract: 'UsageSnapshotV1', demo: !realData, dataKind: realData ? 'saved-local-statistics' : 'synthetic', sequence,
    generatedAt: new Date().toISOString(), timezone: realData ? localSnapshot.timezone : Intl.DateTimeFormat().resolvedOptions().timeZone, coverageStart, daily, pricing: realData ? localSnapshot.priceCatalog : { kind: 'synthetic', currency: 'USD' } };
-  if (sources) payload.sources = realData ? localSnapshot.sources : Object.keys(agents).map(agent => ({ agent, status: 'unverified', demo: true }));
+  if (sources) payload.sources = realData ? localSnapshot.sources : localAgentEntries.map(([agent]) => ({ agent, status: 'unverified', demo: true }));
   const json = JSON.stringify(payload, null, 2);
   const url = URL.createObjectURL(new Blob([json], { type: 'application/json' })); const link = document.createElement('a'); link.href = url;
   link.download = realData ? 'AgentUsage-local-statistics.json' : 'AgentUsage-synthetic-preview.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);

@@ -68,7 +68,13 @@ impl Audit {
 }
 
 pub fn sources() -> Vec<String> {
-    builtin_agents().as_object().unwrap().keys().cloned().collect()
+    builtin_agents()
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, meta)| meta.get("quotaOnly") != Some(&json!(true)))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 pub fn labels() -> Value {
@@ -201,6 +207,39 @@ pub fn roots(home: &str, env: &HashMap<String, String>) -> Value {
         &mut qoder,
         path::join(&[&appdata, "Qoder", "SharedClientCache", "cache", "db", "local.db"]),
     );
+    let droid: Vec<String> = home_list_multi(home, env, &["FACTORY_HOME"], ".factory")
+        .iter()
+        .flat_map(|dir| [path::join(&[dir, "sessions"]), path::join(&[dir, "projects"])])
+        .collect();
+    let mistral: Vec<String> = home_list_multi(home, env, &["VIBE_HOME"], ".vibe")
+        .iter()
+        .map(|dir| path::join(&[dir, "logs", "session"]))
+        .collect();
+    let grok: Vec<String> = home_list_multi(home, env, &["GROK_HOME"], ".grok")
+        .iter()
+        .map(|dir| path::join(&[dir, "sessions"]))
+        .collect();
+    let commandcode: Vec<String> = home_list_multi(
+        home,
+        env,
+        &["COMMANDCODE_HOME", "COMMAND_CODE_HOME"],
+        ".commandcode",
+    )
+    .iter()
+    .map(|dir| path::join(&[dir, "projects"]))
+    .collect();
+    let mut amp: Vec<String> = xdg_data.iter().map(|dir| path::join(&[dir, "amp", "threads"])).collect();
+    push_unique(&mut amp, path::join(&[home, ".config", "amp", "threads"]));
+    if let Some(v) = env.get("AMP_DATA_DIR").filter(|v| !v.is_empty()) {
+        if let Ok(local) = local_path(v) {
+            push_unique(&mut amp, path::join(&[&local, "threads"]));
+        }
+    }
+    let mut muse: Vec<String> = home_list_multi(home, env, &["MUSE_HOME"], ".config/muse")
+        .iter()
+        .map(|dir| path::join(&[dir, "sessions"]))
+        .collect();
+    push_unique(&mut muse, path::join(&[home, ".muse", "sessions"]));
     json!({
         "codex": codex,
         "claude": claude,
@@ -219,7 +258,13 @@ pub fn roots(home: &str, env: &HashMap<String, String>) -> Value {
         "kilo": kilo,
         "qwen": qwen,
         "kimi": kimi,
-        "qoder": qoder
+        "qoder": qoder,
+        "droid": droid,
+        "mistral": mistral,
+        "grok": grok,
+        "commandcode": commandcode,
+        "amp": amp,
+        "muse": muse
     })
 }
 
@@ -267,6 +312,21 @@ pub fn allowed_file(agent: &str, file: &str) -> bool {
                     && !base.ends_with(".checkpoints.jsonl")
                     && !(base == "journal.jsonl" && parts.contains(&"subagents")))
         }
+        "droid" | "muse" => {
+            base.ends_with(".jsonl") && !base.ends_with(".checkpoints.jsonl")
+        }
+        "commandcode" => {
+            base.ends_with(".jsonl")
+                && !base.ends_with(".checkpoints.jsonl")
+                && !base.ends_with(".prompts.jsonl")
+        }
+        "grok" => base == "updates.jsonl" || base == "chat_history.jsonl",
+        "mistral" => {
+            base == "messages.jsonl"
+                || base == "meta.json"
+                || (base.ends_with(".jsonl") && parent == "journal")
+        }
+        "amp" => base.ends_with(".jsonl") || base.ends_with(".json"),
         "cline" => (base == "ui_messages.json" && grand == "tasks") || (base.ends_with(".messages.json") && base == format!("{parent}.messages.json")),
         "copilot" => (base == "events.jsonl" && grand == "session-state") || (base.ends_with(".jsonl") && parts.contains(&"otel")),
         "codex" | "claude" => {

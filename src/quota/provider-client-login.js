@@ -85,8 +85,34 @@ function readClientCredential(adapter, home, environment = {}) {
       }
     }
   } else {
-    const names = { 'deepseek-api': ['DEEPSEEK_API_KEY', 'DEEPSEEK_KEY'], 'opencode-go': ['OPENCODE_API_KEY'], 'zai-global': ['Z_AI_API_KEY'], 'zai-cn': ['BIGMODEL_API_KEY', 'ZHIPU_API_KEY', 'ZHIPUAI_API_KEY', 'GLM_API_KEY'], 'copilot-api': ['GITHUB_TOKEN', 'GH_TOKEN'], 'kilo-api': ['KILO_API_KEY', 'KILOCODE_TOKEN', 'KILOCODE_API_KEY'] }[adapter] || [];
+    const names = {
+      'deepseek-api': ['DEEPSEEK_API_KEY', 'DEEPSEEK_KEY'],
+      'opencode-go': ['OPENCODE_API_KEY'],
+      'zai-global': ['Z_AI_API_KEY'],
+      'zai-cn': ['BIGMODEL_API_KEY', 'ZHIPU_API_KEY', 'ZHIPUAI_API_KEY', 'GLM_API_KEY'],
+      'copilot-api': ['GITHUB_TOKEN', 'GH_TOKEN'],
+      'kilo-api': ['KILO_API_KEY', 'KILOCODE_TOKEN', 'KILOCODE_API_KEY'],
+      'droid-api': ['FACTORY_API_KEY', 'FACTORY_BEARER_TOKEN'],
+      'openrouter-credits': ['OPENROUTER_MANAGEMENT_KEY', 'OPENROUTER_API_KEY'],
+      'openrouter-key': ['OPENROUTER_API_KEY'],
+      'ollama-cloud': ['OLLAMA_API_KEY'],
+      'minimax-cn': ['MINIMAX_CN_API_KEY', 'MINIMAX_API_KEY'],
+      'minimax-global': ['MINIMAX_API_KEY'],
+      'volcengine-ark-api': ['VOLCENGINE_ARK_AK_SK'],
+      'openai-org-costs': ['OPENAI_ADMIN_KEY'],
+      'zenmux-payg': ['ZENMUX_MANAGEMENT_KEY', 'ZENMUX_API_KEY'],
+      'zenmux-subscription': ['ZENMUX_MANAGEMENT_KEY', 'ZENMUX_API_KEY'],
+      'aihubmix-key': ['AIHUBMIX_API_KEY'],
+      'devin-enterprise': ['DEVIN_API_KEY']
+    }[adapter] || [];
     credential = names.map(name => environment[name]).find(value => normalizeCredential(adapter, value));
+    if (!credential && adapter === 'volcengine-ark-api') {
+      for (const [akVar, skVar] of [['VOLCENGINE_ACCESS_KEY', 'VOLCENGINE_SECRET_KEY'], ['VOLC_ACCESSKEY', 'VOLC_SECRETKEY']]) {
+        const ak = typeof environment[akVar] === 'string' ? environment[akVar].trim() : '';
+        const sk = typeof environment[skVar] === 'string' ? environment[skVar].trim() : '';
+        if (ak && sk && normalizeCredential(adapter, ak + ':' + sk)) { credential = ak + ':' + sk; break; }
+      }
+    }
     if (!credential && adapter === 'opencode-go') for (const file of [path.join(home, '.local/share/opencode/auth.json'), ...(environment.XDG_DATA_HOME ? [path.join(environment.XDG_DATA_HOME, 'opencode/auth.json')] : []), ...(environment.LOCALAPPDATA ? [path.join(environment.LOCALAPPDATA, 'opencode/auth.json')] : [])]) { const value = readBounded(file)?.['opencode-go']; if (value?.type === 'api' && normalizeCredential(adapter, value.key)) { credential = value.key; break; } }
     if (!credential && adapter === 'kilo-api') for (const file of [...(environment.XDG_DATA_HOME ? [path.join(environment.XDG_DATA_HOME, 'kilo/auth.json')] : []), path.join(home, '.local/share/kilo/auth.json'), ...(environment.LOCALAPPDATA ? [path.join(environment.LOCALAPPDATA, 'kilo/auth.json')] : [])]) { const value = readBounded(file)?.kilo; const candidate = value?.type === 'api' ? value.key : value?.type === 'oauth' ? value.access : null; if (normalizeCredential(adapter, candidate)) { credential = candidate; break; } }
     if (!credential && adapter === 'zai-cn') for (const relative of ['.config/bigmodel/api_key', '.config/zhipu/api_key', '.bigmodel/api-key', '.zhipu/api-key']) { credential = readBounded(path.join(home, relative), false)?.split(/\r?\n/)[0]?.trim(); if (normalizeCredential(adapter, credential)) break; }

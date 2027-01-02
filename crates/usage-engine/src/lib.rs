@@ -6,6 +6,7 @@ pub mod amount;
 pub mod antigravity;
 pub mod batch1_extra;
 pub mod batch1_sources;
+pub mod batch2_sources;
 pub mod collate;
 pub mod collection_diagnostic;
 pub mod config_health;

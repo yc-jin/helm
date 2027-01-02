@@ -16,7 +16,7 @@ function fixture() {
   return { service, antigravity, opened, copied, custom, action, scans: () => scans, setFacts: next => { observation = next; }, setRuntime: next => { runtime = next; }, fail: () => { failScan = true; } };
 }
 test('setup-enabled built-ins have guided recovery; usage-only and custom sources never acquire a brand installer or quota', async () => {
-  const f = fixture(); assert.deepEqual(Object.keys(definitions).sort(), Object.keys(agents).filter(id => !id.startsWith('custom-') && !agents[id].usageOnly).sort());
+  const f = fixture(); assert.deepEqual(Object.keys(definitions).sort(), Object.keys(agents).filter(id => !id.startsWith('custom-') && !agents[id].usageOnly && !agents[id].quotaOnly).sort());
   for (const agent of Object.keys(definitions)) {
     const state = f.service.state(agent); assert.equal(state.schemaVersion, 'AgentSetupV1'); assert.equal(state.agent, agent);
     assert(state.actions.some(action => action.id === 'troubleshooting-guide')); await f.action(agent, 'rescan');

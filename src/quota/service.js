@@ -25,7 +25,7 @@ class QuotaService {
       try {
         if (fs.statSync(this.file).size > 16 * 1024 * 1024) throw new Error('QUOTA_CACHE_LIMIT');
         const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-        if (!Array.isArray(saved?.accounts) || saved.accounts.length > 20 || saved.schemaVersion !== undefined && saved.schemaVersion !== 'QuotaCacheV2') damaged = true;
+        if (!Array.isArray(saved?.accounts) || saved.accounts.length > 64 || saved.schemaVersion !== undefined && saved.schemaVersion !== 'QuotaCacheV2') damaged = true;
         if (!damaged) for (const a of saved.accounts.filter(a => a && /^[a-f0-9-]{36}$/.test(a.id) && a.provider === 'codex')) {
           const stored = a.resourceQuota ?? a.quota;
           const resources = stored == null ? null : restoreQuota(stored, a.plan);
@@ -106,7 +106,7 @@ class QuotaService {
   release(id) { const rpc = this.clients.get(id); this.clients.delete(id); return rpc ? this.trackClose(rpc, id) : this.accountReaping.get(id); }
   async begin(alias) {
     if (this.closing) throw new Error('CANCELED');
-    if (this.login || this.accounts.length >= 20) throw new Error('LOGIN_BUSY_OR_ACCOUNT_LIMIT');
+    if (this.login || this.accounts.length >= 64) throw new Error('LOGIN_BUSY_OR_ACCOUNT_LIMIT');
     const id = randomUUID(), account = { id, provider: 'codex', alias: label(alias?.trim(), 'Codex 账号') || 'Codex 账号', plan: null, status: 'connecting', quota: null, lastAttempt: null, errorCode: null, nextRefreshAt: null };
     this.accounts.push(account); const active = this.login = { id, loginId: null, timer: null }; this.notify();
     try {

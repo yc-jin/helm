@@ -33,7 +33,9 @@ pub enum ConfigFormat {
     JsonCopilotLocal,
     JsonMcpLocal,
     JsonNestedMcpServers,
+    JsonAmpMcpServers,
     TomlCodex,
+    TomlVibe,
     YamlContinueDropin,
     ManualOnly,
 }
@@ -1051,7 +1053,11 @@ fn json_container_path(format: ConfigFormat) -> Option<&'static [&'static str]> 
         | ConfigFormat::JsonCopilotLocal => Some(&["mcpServers"]),
         ConfigFormat::JsonMcpLocal => Some(&["mcp"]),
         ConfigFormat::JsonNestedMcpServers => Some(&["mcp", "servers"]),
-        ConfigFormat::TomlCodex | ConfigFormat::YamlContinueDropin | ConfigFormat::ManualOnly => {
+        ConfigFormat::JsonAmpMcpServers => Some(&["amp.mcpServers"]),
+        ConfigFormat::TomlCodex
+        | ConfigFormat::TomlVibe
+        | ConfigFormat::YamlContinueDropin
+        | ConfigFormat::ManualOnly => {
             None
         }
     }
@@ -1059,7 +1065,9 @@ fn json_container_path(format: ConfigFormat) -> Option<&'static [&'static str]> 
 
 fn build_json_entry(format: ConfigFormat, exe: &str, agent_id: &str) -> Value {
     match format {
-        ConfigFormat::JsonMcpServers | ConfigFormat::JsonNestedMcpServers => json!({
+        ConfigFormat::JsonMcpServers
+        | ConfigFormat::JsonNestedMcpServers
+        | ConfigFormat::JsonAmpMcpServers => json!({
             "command": exe,
             "args": ["--mcp-server", "--agent", agent_id]
         }),
@@ -1093,6 +1101,7 @@ fn extract_helm_command_from_file(path: &Path, format: ConfigFormat) -> Option<S
     let raw = fs::read_to_string(path).ok()?;
     match format {
         ConfigFormat::TomlCodex => extract_codex_toml_command(&raw),
+        ConfigFormat::TomlVibe => extract_vibe_toml_command(&raw),
         ConfigFormat::YamlContinueDropin => extract_continue_yaml_command(&raw),
         ConfigFormat::ManualOnly => None,
         _ => {
@@ -1293,6 +1302,127 @@ fn update_json_or_jsonc_mcp(
     })
 }
 
+fn extract_vibe_toml_command(raw: &str) -> Option<String> {
+    let mut in_block = false;
+    let mut in_mcp_server = false;
+    let mut in_helm_table = false;
+    let mut found = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed == CODEX_TOML_BEGIN {
+            in_block = true;
+            continue;
+        }
+        if trimmed == CODEX_TOML_END {
+            in_block = false;
+            in_mcp_server = false;
+            in_helm_table = false;
+            continue;
+        }
+        if trimmed == "[[mcp_servers]]" {
+            in_mcp_server = true;
+            in_helm_table = in_block;
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            in_mcp_server = false;
+            in_helm_table = false;
+            continue;
+        }
+        if in_mcp_server {
+            if let Some(rest) = trimmed.strip_prefix("name") {
+                if rest.trim_start().starts_with('=') && rest.contains("\"helm\"") {
+                    in_helm_table = true;
+                    found = true;
+                }
+            }
+        }
+        if in_helm_table {
+            if let Some(rest) = trimmed.strip_prefix("command") {
+                if let Some(rhs) = rest.trim_start().strip_prefix('=') {
+                    let val = rhs.trim();
+                    if let Ok(s) = serde_json::from_str::<String>(val) {
+                        return Some(s);
+                    }
+                    return Some(val.trim_matches(['"', '\'']).to_owned());
+                }
+            }
+        }
+    }
+    found.then(String::new)
+}
+
+fn strip_unmarked_vibe_helm_tables(raw: &str) -> String {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim() == "[[mcp_servers]]" {
+            let mut j = i + 1;
+            let mut is_helm = false;
+            while j < lines.len() && !lines[j].trim().starts_with('[') {
+                let t = lines[j].trim();
+                if let Some(rest) = t.strip_prefix("name") {
+                    if rest.trim_start().starts_with('=') && rest.contains("\"helm\"") {
+                        is_helm = true;
+                    }
+                }
+                j += 1;
+            }
+            if is_helm {
+                i = j;
+                continue;
+            }
+        }
+        out.push(lines[i]);
+        i += 1;
+    }
+    out.join("\n")
+}
+
+fn update_vibe_toml_mcp(
+    usage_dir: &Path,
+    path: &Path,
+    exe: &str,
+    agent_id: &str,
+    connect: bool,
+) -> Result<(), String> {
+    with_file_lock(path, || {
+        let action_summary = format!(
+            "{} {} 的 Helm MCP 配置",
+            if connect { "连接" } else { "断开" },
+            agent_id
+        );
+        let pending_bak = backup_before_write(usage_dir, path, &action_summary);
+        let mut cleaned = fs::read_to_string(path).unwrap_or_default();
+        if let (Some(start), Some(end)) = (cleaned.find(CODEX_TOML_BEGIN), cleaned.find(CODEX_TOML_END)) {
+            if start < end {
+                cleaned.replace_range(start..(end + CODEX_TOML_END.len()), "");
+            }
+        }
+        cleaned = strip_unmarked_vibe_helm_tables(&cleaned);
+        let trimmed = cleaned.trim_end().to_owned();
+        let next = if connect {
+            let escaped = exe.replace('\\', "\\\\").replace('"', "\\\"");
+            let block = format!(
+                "{CODEX_TOML_BEGIN}\n[[mcp_servers]]\nname = \"helm\"\ntransport = \"stdio\"\ncommand = \"{escaped}\"\nargs = [\"--mcp-server\", \"--agent\", \"{agent_id}\"]\n{CODEX_TOML_END}\n"
+            );
+            if trimmed.is_empty() {
+                block
+            } else {
+                format!("{trimmed}\n\n{block}")
+            }
+        } else if trimmed.is_empty() {
+            String::new()
+        } else {
+            format!("{trimmed}\n")
+        };
+        write_bytes_atomic(path, next.as_bytes()).map_err(|_| "MCP_CONFIG_WRITE_FAILED".to_owned())?;
+        finalize_backup(pending_bak, path);
+        Ok(())
+    })
+}
+
 fn update_candidate_file(
     usage_dir: &Path,
     cand: &ResolvedCandidate,
@@ -1302,6 +1432,7 @@ fn update_candidate_file(
 ) -> Result<(), String> {
     match cand.format {
         ConfigFormat::TomlCodex => update_codex_toml_mcp(usage_dir, &cand.path, exe, agent_id, connect),
+        ConfigFormat::TomlVibe => update_vibe_toml_mcp(usage_dir, &cand.path, exe, agent_id, connect),
         ConfigFormat::YamlContinueDropin => {
             update_continue_yaml_mcp(usage_dir, &cand.path, exe, agent_id, connect)
         }
@@ -1514,6 +1645,11 @@ fn manual_snippet_for(format: ConfigFormat, exe: &str, agent_id: &str) -> String
             exe.replace('\\', "\\\\"),
             agent_id
         ),
+        ConfigFormat::TomlVibe => format!(
+            "[[mcp_servers]]\nname = \"helm\"\ntransport = \"stdio\"\ncommand = \"{}\"\nargs = [\"--mcp-server\", \"--agent\", \"{}\"]",
+            exe.replace('\\', "\\\\"),
+            agent_id
+        ),
         ConfigFormat::YamlContinueDropin => {
             let escaped = serde_json::to_string(exe).unwrap_or_else(|_| format!("\"{exe}\""));
             format!(
@@ -1527,6 +1663,7 @@ fn manual_snippet_for(format: ConfigFormat, exe: &str, agent_id: &str) -> String
                 Some(["mcpServers"]) => json!({ "mcpServers": { "helm": entry } }),
                 Some(["mcp"]) => json!({ "mcp": { "helm": entry } }),
                 Some(["mcp", "servers"]) => json!({ "mcp": { "servers": { "helm": entry } } }),
+                Some(["amp.mcpServers"]) => json!({ "amp.mcpServers": { "helm": entry } }),
                 _ => json!({ "mcpServers": { "helm": entry } }),
             };
             serde_json::to_string_pretty(&wrapped).unwrap_or_default()
@@ -1578,7 +1715,7 @@ fn file_has_agent_footprint(path: &Path) -> bool {
                     return false;
                 }
                 let only_empty_mcp_containers = map.iter().all(|(k, v)| {
-                    matches!(k.as_str(), "mcpServers" | "mcp")
+                    matches!(k.as_str(), "mcpServers" | "mcp" | "amp.mcpServers")
                         && v.as_object().is_some_and(|inner| {
                             inner.is_empty()
                                 || (inner.len() == 1
@@ -2042,7 +2179,7 @@ mod tests {
 
         let env = make_env(&home, &appdata, &proj, r"D:\Helm\helm.exe");
         let all = inspect_agent_mcp_statuses_with_env(&usage, &env);
-        assert_eq!(all.len(), 18, "all 18 Helm catalog agents must be represented");
+        assert_eq!(all.len(), 24, "all 24 local coding Helm catalog agents must be represented");
 
         // Verify Qoder auto-selected ~/.qoder-cn/settings.json dynamically!
         let qoder = all.iter().find(|a| a.agent == "qoder").unwrap();
@@ -2344,5 +2481,94 @@ mod tests {
             p.backup_dest.clone().expect("dest")
         };
         assert!(!orphan_path.exists());
+    }
+
+    #[test]
+    fn batch2_mcp_adapters_roundtrip_vibe_toml_and_amp_settings() {
+        let manifest = builtin_adapter_manifest();
+        for id in ["droid", "mistral", "grok", "commandcode", "amp", "muse"] {
+            assert!(
+                manifest.iter().any(|entry| entry.id == id),
+                "default_mcp_adapters.json missing {id}"
+            );
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let usage = dir.path().join("usage");
+
+        // Mistral Vibe [[mcp_servers]] TOML array-of-tables round-trip
+        let vibe_path = dir.path().join("config.toml");
+        fs::write(
+            &vibe_path,
+            "active_model = \"devstral-small\"\n\n[[mcp_servers]]\nname = \"other\"\ntransport = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"other\"]\n",
+        )
+        .unwrap();
+        update_vibe_toml_mcp(&usage, &vibe_path, "C:\\Helm\\helm.exe", "mistral", true)
+            .expect("connect vibe");
+        assert_eq!(
+            extract_helm_command_from_file(&vibe_path, ConfigFormat::TomlVibe).as_deref(),
+            Some("C:\\Helm\\helm.exe")
+        );
+        let text_after = fs::read_to_string(&vibe_path).unwrap();
+        assert!(text_after.contains("name = \"other\""));
+        update_vibe_toml_mcp(&usage, &vibe_path, "C:\\Helm\\helm.exe", "mistral", false)
+            .expect("disconnect vibe");
+        assert_eq!(
+            extract_helm_command_from_file(&vibe_path, ConfigFormat::TomlVibe),
+            None
+        );
+        assert!(fs::read_to_string(&vibe_path).unwrap().contains("name = \"other\""));
+
+        // Manual unmarked [[mcp_servers]] name = "helm" disconnects cleanly without matching unrelated tables
+        fs::write(
+            &vibe_path,
+            "[profile]\nname = \"helm\"\ncommand = \"unrelated\"\n\n[[mcp_servers]]\nname = \"helm\"\ntransport = \"stdio\"\ncommand = \"C:\\\\Old\\\\helm.exe\"\n\n[[mcp_servers]]\nname = \"other\"\ntransport = \"stdio\"\ncommand = \"npx\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            extract_helm_command_from_file(&vibe_path, ConfigFormat::TomlVibe).as_deref(),
+            Some("C:\\Old\\helm.exe")
+        );
+        update_vibe_toml_mcp(&usage, &vibe_path, "C:\\Helm\\helm.exe", "mistral", false)
+            .expect("disconnect unmarked manual vibe");
+        assert_eq!(
+            extract_helm_command_from_file(&vibe_path, ConfigFormat::TomlVibe),
+            None
+        );
+        let manual_after = fs::read_to_string(&vibe_path).unwrap();
+        assert!(manual_after.contains("[profile]"));
+        assert!(manual_after.contains("name = \"other\""));
+
+        // Amp dotted key "amp.mcpServers" JSON round-trip
+        let amp_path = dir.path().join("settings.json");
+        fs::write(&amp_path, "{\"amp.mcpServers\":{\"other\":{\"command\":\"node\"}}}\n").unwrap();
+        update_json_or_jsonc_mcp(
+            &usage,
+            &amp_path,
+            ConfigFormat::JsonAmpMcpServers,
+            "C:\\Helm\\helm.exe",
+            "amp",
+            true,
+        )
+        .expect("connect amp");
+        assert_eq!(
+            extract_helm_command_from_file(&amp_path, ConfigFormat::JsonAmpMcpServers).as_deref(),
+            Some("C:\\Helm\\helm.exe")
+        );
+        update_json_or_jsonc_mcp(
+            &usage,
+            &amp_path,
+            ConfigFormat::JsonAmpMcpServers,
+            "C:\\Helm\\helm.exe",
+            "amp",
+            false,
+        )
+        .expect("disconnect amp");
+        assert_eq!(
+            extract_helm_command_from_file(&amp_path, ConfigFormat::JsonAmpMcpServers),
+            None
+        );
+        let amp_raw: Value = serde_json::from_str(&fs::read_to_string(&amp_path).unwrap()).unwrap();
+        assert!(amp_raw["amp.mcpServers"]["other"].is_object());
     }
 }

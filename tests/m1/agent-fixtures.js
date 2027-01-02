@@ -48,6 +48,6 @@ function agentFixtures(home) {
   const conversation = new DatabaseSync(agyDb); conversation.exec('CREATE TABLE gen_metadata(idx INTEGER, data BLOB, size INTEGER)');
   agyModels.forEach((model, idx) => { const blob = protobuf([[1, protobuf([[4, protobuf([[2, 1], [3, 2]])], [19, Buffer.from(model)]])], [4, Buffer.from(SENTINEL)]]); conversation.prepare('INSERT INTO gen_metadata VALUES(?,?,?)').run(idx, blob, blob.length); });
   conversation.close();
-  return {...fixture, time, deepseekRows:rows, agyId, agyRows, expected:{...fixture.expected,gemini:125,cursor:130,zcode:120,deepseek:135,antigravity:130,copilot:0,cline:0,pi:0,continue:0,kilo:0,qwen:0,kimi:0,qoder:0}, total:1334};
+  return {...fixture, time, deepseekRows:rows, agyId, agyRows, expected:{...fixture.expected,gemini:125,cursor:130,zcode:120,deepseek:135,antigravity:130,copilot:0,cline:0,pi:0,continue:0,kilo:0,qwen:0,kimi:0,qoder:0,droid:0,mistral:0,grok:0,commandcode:0,amp:0,muse:0}, total:1334};
 }
 module.exports = {agentFixtures, protobuf, agyModels};

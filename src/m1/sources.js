@@ -11,6 +11,7 @@ const extended = require('./extended-sources');
 const antigravity = require('./antigravity');
 const batch1 = require('./batch1-sources');
 const extra = require('./batch1-extra-sources');
+const batch2 = require('./batch2-sources');
 const {selectUsageSnapshot,keepIdentity} = require('./usage-snapshot');
 const sessions = require('./sessions');
 // Claude Code writes synthetic error, refusal and interrupt records with a null speed and
@@ -667,7 +668,7 @@ async function parseFile(agent, file, salt, audit) {
         if (!line.trim()) continue;
         try { objects.push(JSON.parse(line)); } catch { outcome.partial = true; outcome.skipped++; if (agent === 'deepseek') break; }
       }
-      parsed = agent === 'kilo' ? batch1.cline(objects,salt,file,'kilo') : agent === 'qwen' ? extra.qwen(objects,salt) : agent === 'kimi' ? extra.kimi(objects,salt,file) : agent === 'qoder' ? extra.qoder(objects,salt,path.basename(file,'.jsonl')) : ['copilot','cline','pi'].includes(agent) ? batch1.parse(agent, objects, salt, file) : agent === 'deepseek' ? extended.deepseek(objects, salt, file) : agent === 'antigravity' ? await antigravity.parse(objects, file, salt, audit) : parseObjects(agent, objects, salt, path.basename(file));
+      parsed = agent === 'kilo' ? batch1.cline(objects,salt,file,'kilo') : agent === 'qwen' ? extra.qwen(objects,salt) : agent === 'kimi' ? extra.kimi(objects,salt,file) : agent === 'qoder' ? extra.qoder(objects,salt,path.basename(file,'.jsonl')) : ['droid','mistral','grok','commandcode','amp','muse'].includes(agent) ? batch2.parse(agent,objects,salt,file) : ['copilot','cline','pi'].includes(agent) ? batch1.parse(agent, objects, salt, file) : agent === 'deepseek' ? extended.deepseek(objects, salt, file) : agent === 'antigravity' ? await antigravity.parse(objects, file, salt, audit) : parseObjects(agent, objects, salt, path.basename(file));
       if (agent === 'deepseek') {
         const header = objects[0];
         let dsTitle = null, dsLabel = null, dsParent = null, dsIsSub = false;
@@ -715,7 +716,7 @@ async function parseFile(agent, file, salt, audit) {
       outcome.sessions = enrichedSessions;
     } else {
       const used = new Set(outcome.records.map(record => record.sessionKey));
-      outcome.sessions = enrichedSessions.filter(entry => used.has(entry.key) || entry.isSubagent === true || (agent === 'qoder' && typeof entry.at === 'string'));
+      outcome.sessions = enrichedSessions.filter(entry => used.has(entry.key) || entry.isSubagent === true || (['qoder','droid','mistral','grok','commandcode','amp','muse'].includes(agent) && typeof entry.at === 'string'));
     }
   } catch (error) { outcome.failure = /^[A-Z_]+$/.test(error.message) ? error.message : 'SOURCE_PARSE_FAILED'; }
   return outcome;
@@ -898,7 +899,7 @@ async function scanSources(selectedRoots, salt, audit, { cache = null, report = 
       ? continueSessions(selectedRoots, salt, audit)
       : agent === 'cursor'
         ? await cursorSessions(selectedRoots, salt, audit)
-        : agent === 'qoder'
+        : ['qoder','droid','mistral','grok','commandcode','amp','muse'].includes(agent)
           ? [...seenSessions.values()].filter(entry => !retainedKeys.has(entry.key) && typeof entry.at === 'string')
           : [];
     const finalKeySet = new Set(finalSessions.map(entry => entry.key));

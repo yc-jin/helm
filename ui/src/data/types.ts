@@ -16,7 +16,7 @@ export interface PerfView { speed: string | null; speedKind: "decode" | "e2e" | 
 export type Rates = Record<PriceField, NullableNumber>;
 export type PriceKey = { provider: string; model: string };
 export type PriceEntry = PriceKey & Rates;
-export interface AgentMeta { name: string; label: string; hint: string; icon: string; quota: boolean; custom?: boolean; archived?: boolean; usageOnly?: boolean }
+export interface AgentMeta { name: string; label: string; hint: string; icon: string; quota: boolean; custom?: boolean; archived?: boolean; usageOnly?: boolean; quotaOnly?: boolean }
 export interface Recovery { file: string; quarantined: string | null; code: string }
 export interface PriceBasis { version: string; obtainedAt: Timestamp | null; sha256: string | null; overrideSha256: string | null; billingSha256: string | null; source: string | null; basis: string | null; currency: "USD"; kind: "API-equivalent-estimate" }
 export interface UsageRow {
@@ -229,7 +229,7 @@ export interface AccountQuotaV2 {
 export interface LegacyWindow { bucket: string; name: string; kind: "primary" | "secondary"; usedPercent: NullableNumber; remainingPercent: NullableNumber; durationMins: NullableNumber; resetsAt: Timestamp | null }
 export interface AccountQuotaV1 { schemaVersion: "AccountQuotaV1"; fetchedAt: Timestamp | null; windows: LegacyWindow[]; resetCredits: number | null }
 export interface QuotaAccount<Q> { id: string; alias: string; plan: string | null; status: string; errorCode: string | null; quota: Q | null; busy: boolean; lastAttempt: Timestamp | null; nextRefreshAt: Timestamp | null; duplicateKnown: boolean; duplicateAccountIds: string[]; [key: string]: unknown }
-export interface ProviderCapability { provider: string; name: string; adapters: { id: string; name: string; experimental?: boolean; websiteLogin: boolean; clientLogin: boolean; clientOnly: boolean; clientMode: "key" | null; kind: string; provenance: string; note: string }[]; reason: string; [key: string]: unknown }
+export interface ProviderCapability { provider: string; name: string; quotaOnly?: boolean; adapters: { id: string; name: string; experimental?: boolean; websiteLogin: boolean; clientLogin: boolean; clientOnly: boolean; clientMode: "key" | null; customBaseUrl?: "required" | "optional" | null; requiresUserId?: boolean; optionalOrg?: boolean; kind: string; provenance: string; note: string }[]; reason: string; [key: string]: unknown }
 export interface ProviderAccount { id: string; adapter: string; alias: string; provider: string; quota: AccountQuotaV2 | null; status: string; errorCode: string | null; busy: boolean; remembered: boolean; credentialExpiresAt: Timestamp | null; passive: boolean; errorMessage: string | null; credentialReady: boolean; credentialRetryable: boolean; [key: string]: unknown }
 export interface ProviderState { schemaVersion: "ProviderQuotaStateV1"; experimentalEnabled?: boolean; refreshConcurrency: JsonObject; capabilities: ProviderCapability[]; cacheError: string | null; cleanupError: string | null; pendingWebsiteLogin: { adapter: string; id: string } | null; accounts: ProviderAccount[] }
 export interface QuotaState {
@@ -240,8 +240,8 @@ export interface QuotaState {
 export interface QuotaStateV2 extends Omit<QuotaState, "schemaVersion" | "accounts"> { schemaVersion: "QuotaStateV2"; accounts: (QuotaAccount<AccountQuotaV2> | ProviderAccount)[]; providerAccounts: ProviderAccount[]; providerCapabilities: ProviderCapability[] }
 // Failure states differ by handler: quota V1 keeps its cache, V2 may return null.
 export type QuotaReply<T, FailureState = T> = { ok: true; state: T } | { ok: false; errorCode: string; error?: string; state: FailureState; errorStage?: string | null; storageCode?: string | null };
-export interface ProviderConnect { adapter: string; alias: string; credential?: string; project?: string; remember?: boolean; userAgent?: string; organization?: string; workspace?: string }
-export type ProviderAction = { action: "refresh" | "cancel" | "remove"; id: string } | { action: "credential"; id: string; credential: string; project?: string; remember?: boolean; userAgent?: string; organization?: string; workspace?: string };
+export interface ProviderConnect { adapter: string; alias: string; credential?: string; project?: string; remember?: boolean; userAgent?: string; organization?: string; workspace?: string; baseUrl?: string; userId?: string }
+export type ProviderAction = { action: "refresh" | "cancel" | "remove"; id: string } | { action: "credential"; id: string; credential: string; project?: string; remember?: boolean; userAgent?: string; organization?: string; workspace?: string; baseUrl?: string; userId?: string };
 export interface ConnectionRow { agent: string; name: string; custom: boolean; archived: boolean; usage: { state: string; lastState: string | null; observedRecords: number | null; lastSuccess: Timestamp | null; checkedAt: Timestamp | null }; quota: { capability: string; connectionState: string; connections: number | null; loginRequired: number | null; failed: number | null; refreshing: number | null; duplicates: number | null; freshness: Record<Freshness["state"], number> | null; latestSuccess: Timestamp | null; oldestSuccess: Timestamp | null; latestAttempt: Timestamp | null; cliAvailable: boolean | null; cacheRecovered: boolean | null; resourceCoverage?: Record<Freshness["state"], number>; partialConnections?: number } }
 export interface Connections { schemaVersion: "SourceConnectionsV1"; observedAt: Timestamp; rows: ConnectionRow[] }
 export interface ConnectionsV2 extends Omit<Connections, "schemaVersion"> { schemaVersion: "SourceConnectionsV2" }

@@ -26,8 +26,8 @@ function Issue({ row, active, lookOpen, onLook }: { row: AttentionCardRow; activ
 }
 
 // One Agent: whether it reads, how it has gone lately, its problems, and its read locations and coverage folded.
-export function SourceCard({ id, active = true, section, issues, spark, today, pathsOpen, capOpen, togglePaths, toggleCap, changePath, onDemo }: {
-  id: string; active?: boolean; section: string; issues: AttentionCardRow[]; spark: (number | null)[]; today: string; pathsOpen: boolean; capOpen: boolean;
+export function SourceCard({ id, active = true, section, compact = false, issues, spark, today, pathsOpen, capOpen, togglePaths, toggleCap, changePath, onDemo }: {
+  id: string; active?: boolean; section: string; compact?: boolean; issues: AttentionCardRow[]; spark: (number | null)[]; today: string; pathsOpen: boolean; capOpen: boolean;
   togglePaths: () => void; toggleCap: () => void; changePath: (action: string, agent: string, path?: string) => void; onDemo: (agent: string) => void;
 }) {
   const host = useSourcesHost(active), state = host.get(), model = sourcesModel(), insights = useInsightsHost(active), meta = host.catalog()[id];
@@ -41,27 +41,36 @@ export function SourceCard({ id, active = true, section, issues, spark, today, p
   // Folding gives focus back to the pill that opened it, which also brings it into view; the card keeps its place and width.
   const fold = (which: "paths" | "capability") => { (which === "paths" ? togglePaths : toggleCap)(); card.current?.querySelector<HTMLButtonElement>("[data-source-" + which + "] button")?.focus(); };
   const escape = (event: KeyboardEvent) => { if (event.key !== "Escape" || !(pathsOpen || capOpen)) return; event.stopPropagation(); if (pathsOpen) fold("paths"); if (capOpen) fold("capability"); };
-  return <article ref={card} onKeyDown={escape} data-source-agent={id} data-source-section={section} data-stopped={row.stopped ? "" : undefined} aria-busy={state.busy} className="flex min-w-0 flex-col gap-4 rounded-2xl bg-card p-5 shadow-card">
-    <div className="flex items-start gap-3">
-      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted"><AgentMark agent={id} variant="icon" size={24} /></span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 pt-2" title={row.tip}>
-        <span className="break-words text-subtitle font-semibold text-foreground">{meta.name}</span>
+  return <article ref={card} onKeyDown={escape} data-source-agent={id} data-source-section={section} data-source-compact={compact ? "" : undefined} data-stopped={row.stopped ? "" : undefined} aria-busy={state.busy} className={"flex min-w-0 flex-col rounded-2xl bg-card shadow-card " + (compact ? "gap-2.5 p-3.5" : "gap-3 p-4")}>
+    <div className="flex items-center gap-2.5">
+      <span className={"grid shrink-0 place-items-center bg-muted " + (compact ? "size-8 rounded-lg" : "size-9 rounded-xl")}><AgentMark agent={id} variant="icon" size={compact ? 16 : 20} /></span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5" title={row.tip}>
+        <span className={(compact ? "truncate text-body " : "break-words text-subtitle ") + "font-semibold text-foreground"}>{meta.name}</span>
         <Badge tone={row.label === "读取失败" || row.label === "部分支持" ? "warn" : "neutral"}>{row.label}</Badge>
       </div>
       {!meta.archived && row.source && host.available ? <Switch labelHidden label={"读取 " + meta.name} checked={Boolean(row.source.enabled)} disabled={state.busy || !row.source} onChange={value => { void host.change("enable", id, value); }} /> : null}
     </div>
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-4">
-        <span className="min-w-0 text-body font-semibold text-foreground" data-source-today>{today}</span>
-        <MiniBars values={spark} aria-label={meta.name + " 近 14 天每天的 Token"} />
-      </div>
-      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-caption text-muted-foreground" data-source-reading title={meta.hint}>
+    {compact ? (
+      <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-caption text-muted-foreground" data-source-reading title={meta.hint}>
         {lineParts.map((part, idx) => (
           <span key={idx} className="whitespace-nowrap">{idx < lineParts.length - 1 ? part + " ·" : part}</span>
         ))}
         <QuotaLine agent={id} active={active} />
       </p>
-    </div>
+    ) : (
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-4">
+          <span className="min-w-0 text-body font-semibold text-foreground" data-source-today>{today}</span>
+          <MiniBars values={spark} aria-label={meta.name + " 近 14 天每天的 Token"} />
+        </div>
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-caption text-muted-foreground" data-source-reading title={meta.hint}>
+          {lineParts.map((part, idx) => (
+            <span key={idx} className="whitespace-nowrap">{idx < lineParts.length - 1 ? part + " ·" : part}</span>
+          ))}
+          <QuotaLine agent={id} active={active} />
+        </p>
+      </div>
+    )}
     {issues.map(item => <Issue key={item.key} row={item} active={active} lookOpen={pathsOpen} onLook={togglePaths} />)}
     <div className="flex flex-wrap items-center gap-2">
       <span data-source-paths><PillToggle open={pathsOpen} onToggle={togglePaths} controls={"source-paths-" + id}>{"读取位置 " + count}</PillToggle></span>

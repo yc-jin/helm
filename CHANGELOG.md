@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.1.22] - 2027-01-02
+
+### 新增全生态 Agent 与 API/中转平台适配（37 家内置）
+
+- **新增 6 款本地 AI 编码 Agent 用量、会话与 MCP 适配**：支持 Factory Droid、Mistral Vibe、Grok Build、Command Code、Amp、Muse Code 的本地只读用量采集、会话阅读、上下文健康巡检与 MCP 接入管理。
+- **新增 13 家 API 与中转平台额度监控**：支持 GLM（BigModel / Z.ai 独立分区）、MiniMax（国内外 Coding Plan）、Ollama Cloud、OpenRouter、OpenAI API（近 30 天组织费用）、火山引擎（方舟 Coding Plan API 与网页登录）、ZenMux（按量与订阅）、AIHubMix、PackyAPI、NewAPI、Sub2API、Devin（企业 ACU）以及 AICodeMirror 占位入口；自建网关地址默认强制 HTTPS 与内网防护校验，已有 GLM 连接自动平滑迁移。
+- **全套高分屏矢量图标升级**：补齐全部 19 枚新增品牌矢量图标并全面切换为原生矢量渲染，在 Windows 高分屏深浅色下均保持清晰一致。
+
+### 概览、Agent 管理与统计界面重构
+
+- **概览「未连接」区域重做为多列卡片网格**：支持按「全部 / 编码 Agent / API 与中转」分组切换，活跃连接较多时自动收拢多余卡片，并将待接入平台单独折叠展示。
+- **「Agent 管理」页面瘦身**：新增「全部 / 有记录 / 暂无记录」状态筛选，暂无记录的来源改为紧凑 4 列小卡片并默认折叠，显著缩短页面滚动长度；同时修复 Codex 状态行单字换行与「每天花费」小组件在多 Agent 下纵向拉长的问题。
+- **统一筛选口径**：清理「统计」「会话」「请求日志」与小组件中仅查额度的 API 平台项，所有本地用量与会话筛选仅展示 24 款本地编码 Agent。
+
 ## [0.1.21] - 2026-12-30
 
 ### 工作台体验与功能恢复
