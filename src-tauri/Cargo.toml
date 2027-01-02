@@ -36,7 +36,7 @@ usage-engine = { path = "../crates/usage-engine" }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "3.7", default-features = false }
 zeroize = "1"
 uuid = { version = "1", features = ["v4"] }
 tauri-plugin-notification = "2.6"
