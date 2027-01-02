@@ -127,7 +127,7 @@ test('sender-guarded capability getters are memory-only and arbitrary IPC endpoi
   try {
     installProviderQuota({ handle: (channel, callback) => handlers.set(channel, callback) }, event => event.allowed, service, () => assert.fail('unexpected browser'));
     await assert.rejects(handlers.get('quota:providers')({ allowed: false }), /SENDER_REJECTED/);
-    const result = await handlers.get('quota:providers')({ allowed: true }); assert.equal(result.state.capabilities.filter(row => row.mode !== 'planned').length, 28); assert(result.state.capabilities.filter(row => row.mode === 'planned').every(row => row.adapters.length === 0)); assert.equal(result.state.accounts.length, 0); assert.equal(fs.existsSync(service.file), false);
+    const result = await handlers.get('quota:providers')({ allowed: true }); assert.equal(result.state.capabilities.filter(row => row.mode !== 'planned').length, 35); assert(result.state.capabilities.filter(row => row.mode === 'planned').every(row => row.adapters.length === 0)); assert.equal(result.state.accounts.length, 0); assert.equal(fs.existsSync(service.file), false);
     const denied = await handlers.get('quota:providerConnect')({ allowed: true }, { adapter: 'deepseek-api', alias: 'test', credential: 'synthetic-secret-key', url: 'https://evil.invalid' }); assert.equal(denied.ok, false); assert.equal(service.state().accounts.length, 0);
   } finally { await service.close(); await remove(root); }
 });

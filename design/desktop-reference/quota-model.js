@@ -224,9 +224,9 @@ function accounts() {
     // Codex rows come from both reads: the V2 row carries the resources, the V1 row (when the
     // control read has it) the latest busy and error state. Either alone is enough for a card.
     const quota = window.quotaUi, v2 = new Map((window.providerQuotaUi?.codex() || []).map(row => [row.id, row])), v1 = new Map((quota?.state().accounts || []).map(row => [row.id, row]));
-    const codex = [...new Set([...v1.keys(), ...v2.keys()])].map(id => { const row = { ...v2.get(id), ...v1.get(id) }, status = quota.accountStatus(row); return { agent: 'codex', id, alias: row.alias, plan: row.plan, row, quota: v2.get(id)?.quota || fromV1(row.quota, row.plan), status: { text: status, warn: Boolean(row.errorCode) || ['login-required', 'login-failed'].includes(row.status), title: row.errorCode ? status : null }, busy: Boolean(row.busy),
+    const codex = [...new Set([...v1.keys(), ...v2.keys()])].map(id => { const row = { ...v2.get(id), ...v1.get(id) }, status = quota.accountStatus(row); return { agent: 'codex', id, alias: row.alias, accountName: v2.get(id)?.accountName || v1.get(id)?.accountName || row.accountName || null, plan: row.plan, row, quota: v2.get(id)?.quota || fromV1(row.quota, row.plan), status: { text: status, warn: Boolean(row.errorCode) || ['login-required', 'login-failed'].includes(row.status), title: row.errorCode ? status : null }, busy: Boolean(row.busy),
       refresh: { disabled: quota.disabledRefresh(row) } }; });
-    const others = (window.providerQuotaUi?.state()?.accounts || []).map(row => ({ agent: row.provider, id: row.id, alias: row.alias, plan: row.quota?.entitlement?.plan, row, quota: row.quota, status: providerStatus(row), busy: Boolean(row.busy),
+    const others = (window.providerQuotaUi?.state()?.accounts || []).map(row => ({ agent: row.provider, id: row.id, alias: row.alias, accountName: row.accountName || null, plan: row.quota?.entitlement?.plan, row, quota: row.quota, status: providerStatus(row), busy: Boolean(row.busy),
       refresh: { disabled: row.busy || !row.credentialReady && !row.credentialRetryable || (row.errorCode === 'PROVIDER_RATE_LIMITED' && Date.parse(row.nextRefreshAt) > Date.now()) } }));
     return [...codex, ...others];
   }
@@ -243,7 +243,8 @@ function cardsOf(list) {
       const key = account.id;
       const warned = members.filter(member => member.status.warn).length;
       const status = members.length < 2 ? lead.status : warned === members.length ? lead.status : warned ? { text: warned + ' / ' + members.length + ' 个连接需要处理', warn: true, title: members.filter(member => member.status.warn).map(member => (member.alias || member.agent) + '：' + (member.status.title || member.status.text)).join('；') } : { text: '同一账号 · ' + members.length + ' 个连接' };
-      out.push({ ...lead, key, members, status, lead });
+      const accountName = lead.accountName || members.find(member => member.accountName)?.accountName || null;
+      out.push({ ...lead, key, accountName, members, status, lead });
     }
     return out;
   }

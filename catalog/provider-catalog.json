@@ -148,7 +148,8 @@
         "prepaid": "https://api2.cursor.sh/aiserver.v1.DashboardService/GetUserPrepaidBilling",
         "xaiToken": "https://api2.cursor.sh/aiserver.v1.DashboardService/GetXaiCommerceBearerToken",
         "grokCredits": "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig",
-        "usageEvents": "https://cursor.com/api/dashboard/get-filtered-usage-events"
+        "usageEvents": "https://cursor.com/api/dashboard/get-filtered-usage-events",
+        "authMe": "https://cursor.com/api/auth/me"
       },
       "provenance": "undocumented-api",
       "note": "优先复用 Cursor 客户端当前登录，也可通过 Chrome 手动连接；可查看套餐额度与按量预付余额。"
@@ -197,6 +198,9 @@
       "clientLogin": true,
       "name": "GitHub Copilot 订阅额度（试验）",
       "url": "https://api.github.com/copilot_internal/user",
+      "extra": {
+        "user": "https://api.github.com/user"
+      },
       "provenance": "undocumented-api",
       "note": "复用本机 GitHub 登录，只读查询 Copilot 订阅配额。"
     },
@@ -409,6 +413,100 @@
       "url": "https://api.devin.ai/v3/enterprise/consumption/daily",
       "provenance": "official-api",
       "note": "使用企业服务令牌（cog_...，自动读取 DEVIN_API_KEY）读取 ACU 消耗统计，私有部署可选填自定义域名。"
+    },
+    "qwen-bailian-cn": {
+      "provider": "qwen",
+      "clientLogin": true,
+      "name": "阿里云百炼 Coding Plan（国内 · 试验）",
+      "method": "POST",
+      "url": "https://bailian.console.aliyun.com/data/api.json?action=zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanInstanceInfoV2&product=broadscope-bailian&api=queryCodingPlanInstanceInfoV2&currentRegionId=cn-beijing",
+      "provenance": "undocumented-api",
+      "note": "复用本机 DASHSCOPE_API_KEY／BAILIAN_API_KEY 或手动输入百炼 Coding Plan API Key，查询 5 小时、每周与每月额度窗口。"
+    },
+    "qwen-bailian-intl": {
+      "provider": "qwen",
+      "clientLogin": true,
+      "name": "Model Studio Coding Plan（国际 · 试验）",
+      "method": "POST",
+      "url": "https://modelstudio.console.alibabacloud.com/data/api.json?action=zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanInstanceInfoV2&product=broadscope-bailian&api=queryCodingPlanInstanceInfoV2&currentRegionId=ap-southeast-1",
+      "provenance": "undocumented-api",
+      "note": "复用本机国际区 DASHSCOPE_INTL_API_KEY／MODELSTUDIO_API_KEY 或手动输入，查询国际版百炼 Coding Plan 额度窗口。"
+    },
+    "mistral-web": {
+      "provider": "mistral",
+      "websiteLogin": true,
+      "name": "Mistral Vibe 与钱包余额（网页登录 · 试验）",
+      "kind": "cookie",
+      "url": "https://console.mistral.ai/api-ui/trpc/billing.vibeUsage?batch=1&input=%7B%220%22%3A%7B%22json%22%3Anull%2C%22meta%22%3A%7B%22values%22%3A%5B%22undefined%22%5D%2C%22v%22%3A1%7D%7D%7D",
+      "extra": {
+        "credits": "https://admin.mistral.ai/api/billing/credits"
+      },
+      "provenance": "undocumented-api",
+      "note": "登录 Mistral 控制台后自动提取会话 Cookie，分别读取 Mistral Vibe 订阅窗口与钱包余额。"
+    },
+    "grok-cli": {
+      "provider": "grok",
+      "clientLogin": true,
+      "name": "Grok Build / SuperGrok 订阅额度（试验）",
+      "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+      "extra": {
+        "settings": "https://cli-chat-proxy.grok.com/v1/settings"
+      },
+      "provenance": "undocumented-api",
+      "note": "复用本机 `grok login` 登录态（~/.grok/auth.json）或手动输入访问令牌，读取周期额度使用率、重置时间与预付 USD 余额。"
+    },
+    "commandcode-api": {
+      "provider": "commandcode",
+      "clientLogin": true,
+      "name": "Command Code 额度（API Key · 试验）",
+      "url": "https://api.commandcode.ai/alpha/billing/credits",
+      "extra": {
+        "subscriptions": "https://api.commandcode.ai/alpha/billing/subscriptions"
+      },
+      "provenance": "undocumented-api",
+      "note": "复用本机 COMMAND_CODE_API_KEY 或 ~/.commandcode/auth.json，读取 5 小时／每周窗口及月度与加购积分余额。"
+    },
+    "commandcode-web": {
+      "provider": "commandcode",
+      "websiteLogin": true,
+      "name": "Command Code 网站登录（试验）",
+      "kind": "cookie",
+      "url": "https://api.commandcode.ai/internal/billing/credits",
+      "extra": {
+        "subscriptions": "https://api.commandcode.ai/internal/billing/subscriptions"
+      },
+      "provenance": "undocumented-api",
+      "note": "登录 commandcode.ai 后自动提取会话 Cookie，读取 5 小时／每周窗口与月度积分余额。"
+    },
+    "amp-api": {
+      "provider": "amp",
+      "clientLogin": true,
+      "name": "Amp 账户额度与余额（试验）",
+      "method": "POST",
+      "url": "https://ampcode.com/api/internal?userDisplayBalanceInfo",
+      "provenance": "undocumented-api",
+      "note": "复用本机 AMP_API_KEY 或 Amp 登录凭据，读取 Amp Free 免费额度、订阅额度、Orb 小时与个人／工作区 USD 余额。"
+    },
+    "muse-oauth": {
+      "provider": "muse",
+      "clientLogin": true,
+      "name": "Muse Code 订阅额度（试验）",
+      "method": "POST",
+      "url": "https://api.meta.ai/muse-code/key",
+      "provenance": "undocumented-api",
+      "note": "复用本机 `muse login` 设备令牌（~/.config/muse/auth.json）或手动输入 dca: 令牌，仅读取 5 小时与每周订阅窗口，不保存模型推理 Key。"
+    },
+    "aicodemirror-web": {
+      "provider": "aicodemirror",
+      "websiteLogin": true,
+      "name": "AICodeMirror 网站积分与套餐（试验）",
+      "kind": "cookie",
+      "url": "https://www.aicodemirror.com/api/user/credits",
+      "extra": {
+        "profile": "https://www.aicodemirror.com/api/user/profile"
+      },
+      "provenance": "undocumented-api",
+      "note": "登录 AICodeMirror 官网后自动提取会话 Cookie，读取账户积分余额与当前套餐状态。"
     }
   },
   "loginContracts": {
@@ -546,6 +644,41 @@
       "mode": "api-key",
       "label": "使用 Devin 企业服务令牌",
       "note": "使用企业级 cog_ 令牌读取每日与周期 ACU 消耗；私有部署可填写自定义域名。"
+    },
+    "qwen": {
+      "mode": "api-key",
+      "label": "复用阿里云百炼／Model Studio API Key（试验）",
+      "note": "支持国内阿里云百炼与国际 Model Studio Coding Plan，自动读取环境变量或手动输入并加密保存。"
+    },
+    "mistral": {
+      "mode": "website-session",
+      "label": "登录 Mistral 控制台读取额度（试验）",
+      "note": "登录 admin.mistral.ai 后自动提取会话，分别展示 Mistral Vibe 订阅进度与钱包余额。"
+    },
+    "grok": {
+      "mode": "api-key",
+      "label": "复用 Grok CLI 登录／访问令牌（试验）",
+      "note": "优先一键复用本机 `grok login` 登录态（~/.grok/auth.json），也可手动粘贴令牌。"
+    },
+    "commandcode": {
+      "mode": "api-key",
+      "label": "复用 Command Code API Key／网页登录（试验）",
+      "note": "支持复用本机密钥或登录 commandcode.ai 读取 5 小时／每周窗口与月度积分。"
+    },
+    "amp": {
+      "mode": "api-key",
+      "label": "复用 Amp API Key／登录凭据（试验）",
+      "note": "优先复用 AMP_API_KEY 或本机 Amp 凭据，读取免费额度、订阅余额与个人／工作区 Credits。"
+    },
+    "muse": {
+      "mode": "api-key",
+      "label": "复用 Muse CLI 登录令牌（试验）",
+      "note": "优先复用本机 `muse login` 设备令牌（~/.config/muse/auth.json），仅读取 5 小时与每周订阅窗口。"
+    },
+    "aicodemirror": {
+      "mode": "website-session",
+      "label": "登录 AICodeMirror 控制台读取积分（试验）",
+      "note": "登录 www.aicodemirror.com 后自动提取会话，读取积分余额与当前套餐信息。"
     }
   },
   "gaps": {
@@ -554,25 +687,17 @@
     "gemini": "支持官方 CLI 与网页版两种独立来源。",
     "mimo": "支持网页登录读取 API 余额与积分套餐（非官方接口，可能变更）。",
     "cursor": "支持复用客户端或网页登录读取套餐与按量余额（非官方接口，可能变更）。",
-    "qwen": "Qwen Code 暂未提供剩余额度查询接口，本机用量统计可正常使用。",
+    "qwen": "支持阿里云百炼（国内）与 Model Studio（国际）Coding Plan 额度窗口查询（非官方接口，可能变更）。",
     "qoder": "支持分别连接国际版与国内版，独立展示各积分池余额。",
     "glm": "支持连接中国区 BigModel 与国际区 Z.ai Coding Plan 订阅额度。",
-    "grok": "已支持 Grok Build 本地会话统计与 MCP；Grok 网页与订阅额度接口暂未公开。",
-    "mistral": "已支持 Mistral Vibe 本地会话统计与 MCP；Mistral 暂未公开余额查询接口。",
-    "commandcode": "已支持 Command Code 本地会话统计与 MCP；订阅额度查询接口暂未公开。",
-    "amp": "已支持 Amp 本地导出线程统计与 MCP；账号余额查询接口暂未公开。",
-    "muse": "已支持 Muse Code 本地会话与 MCP；Meta Muse 订阅额度接口暂未公开。",
-    "aicodemirror": "AICodeMirror 暂未公开 API 余额查询接口，待核实接口后接入。",
+    "grok": "支持复用 `grok login` 登录态或令牌读取周期额度与预付余额（非官方接口，可能变更）。",
+    "mistral": "支持登录 Mistral 控制台读取 Vibe 订阅进度与钱包余额（非官方接口，可能变更）。",
+    "commandcode": "支持通过 API Key 或网页登录读取 5 小时／每周窗口与月度积分余额（非官方接口，可能变更）。",
+    "amp": "支持复用 AMP_API_KEY 或本机登录读取免费额度、订阅余额与 Credits（非官方接口，可能变更）。",
+    "muse": "支持复用 `muse login` 设备令牌读取 5 小时与每周订阅窗口（非官方接口，可能变更）。",
+    "aicodemirror": "支持登录 AICodeMirror 网站读取账户积分余额与套餐状态（非官方接口，可能变更）。",
     "openaiapi": "通过官方 Costs API 读取组织费用消耗；官方已废弃余额查询接口，不伪造余额。",
     "devin": "支持企业版 ACU 消耗统计；个人版每日/每周窗口额度接口暂未公开。"
   },
-  "planned": [
-    "qwen",
-    "grok",
-    "mistral",
-    "commandcode",
-    "amp",
-    "muse",
-    "aicodemirror"
-  ]
+  "planned": []
 }

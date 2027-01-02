@@ -36,7 +36,7 @@ function windowRows(accounts) {
     for (const pool of quota.pools ?? []) for (const item of pool.windows ?? []) {
       const remaining = percentOf(item);
       if (remaining === null || QUIET_STATES.has(item.state)) continue;
-      rows.push({ key: account.id + '/' + pool.id + '/' + item.id, account: account.id, agent, agentName: agents[agent]?.name ?? agent, alias: account.alias ?? null, window: nameOf(item, pool), remaining: Math.round(remaining), resetsAt: item.resetsAt ?? null, fresh: item.freshness?.state === 'fresh' || item.freshness?.state === 'cached', fetchedAt: item.observedAt ?? quota.fetchedAt ?? null });
+      rows.push({ key: account.id + '/' + pool.id + '/' + item.id, account: account.id, agent, agentName: agents[agent]?.name ?? agent, alias: account.accountName || account.alias || null, window: nameOf(item, pool), remaining: Math.round(remaining), resetsAt: item.resetsAt ?? null, fresh: item.freshness?.state === 'fresh' || item.freshness?.state === 'cached', fetchedAt: item.observedAt ?? quota.fetchedAt ?? null });
     }
   }
   return rows.sort((a, b) => a.remaining - b.remaining || String(a.resetsAt).localeCompare(String(b.resetsAt)));

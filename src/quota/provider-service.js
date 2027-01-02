@@ -9,6 +9,7 @@ const { own } = require('./agent-install-engine');
 const { readSnapshot } = require('./claude-passive');
 const { WEBSITE_ADAPTERS } = require('./provider-secret-store');
 const { ConnectionIdentities } = require('./connection-identities');
+const { sanitizeAccountName } = require('./account-identity');
 const { OperationMetrics } = require('../m1/operation-metrics');
 const { RefreshScheduler } = require('./refresh-scheduler');
 const CACHE_LIMIT = 4 * 1024 * 1024;
@@ -46,7 +47,7 @@ function runWorker(adapter, token, signal, project, operation = 'quota') {
       if (signal.aborted) reject(new Error('PROVIDER_CANCELED'));
       else if (timedOut) reject(new Error('PROVIDER_TIMEOUT'));
       else if (operation === 'renew' && value?.credentials) resolve(value.credentials);
-      else if ((operation === 'quota' || operation === 'antigravity-daemon') && value?.resources) resolve({ resources: value.resources, identityContext: value.identityContext, ...(value.modelLabels ? { modelLabels: value.modelLabels } : {}) });
+      else if ((operation === 'quota' || operation === 'antigravity-daemon') && value?.resources) resolve({ resources: value.resources, identityContext: value.identityContext, ...(value.accountName ? { accountName: value.accountName } : {}), ...(value.modelLabels ? { modelLabels: value.modelLabels } : {}) });
       else reject(new Error(Object.hasOwn(MESSAGES, value?.errorCode) ? value.errorCode : 'PROVIDER_REQUEST_FAILED'));
     };
     const cancel = () => { if (child.connected) child.send({ cancel: true, id }, () => {}); killer = setTimeout(() => child.kill(), WORKER_CANCEL_MS); };
@@ -76,7 +77,8 @@ class ProviderQuotaService {
           const rawQuota = row?.quota && ['zai-cn', 'zai-global'].includes(row.adapter) && row.quota.provider === 'zcode' ? { ...row.quota, provider: 'glm' } : row?.quota;
           const quota = rawQuota === null ? null : projectResources(rawQuota);
           if (!route || !idValid(row.id) || ids.has(row.id) || typeof row.alias !== 'string' || row.alias.length > 48 || /[\x00-\x1f]/.test(row.alias) || row.quota !== null && (!quota || quota.provider !== route.provider)) throw new Error();
-          ids.add(row.id); return { id: row.id, adapter: row.adapter, provider: route.provider, alias: row.alias, quota, status: 'cached', lastAttempt: null, errorCode: null, nextRefreshAt: null };
+          const accountName = row.accountName != null ? sanitizeAccountName(row.accountName) : null;
+          ids.add(row.id); return { id: row.id, adapter: row.adapter, provider: route.provider, alias: row.alias, ...(accountName ? { accountName } : {}), quota, status: 'cached', lastAttempt: null, errorCode: null, nextRefreshAt: null };
         });
       }
     } catch { this.rows = []; this.cacheError = 'PROVIDER_CACHE_INVALID'; }
@@ -116,7 +118,7 @@ class ProviderQuotaService {
   persist(rows) {
     if (this.cacheError) throw new Error(this.cacheError);
     try {
-      const contents = JSON.stringify({ schemaVersion: 'ProviderQuotaCacheV1', connections: rows.map(({ id, adapter, alias, quota }) => ({ id, adapter, alias, quota })) });
+      const contents = JSON.stringify({ schemaVersion: 'ProviderQuotaCacheV1', connections: rows.map(({ id, adapter, alias, accountName, quota }) => ({ id, adapter, alias, ...(accountName ? { accountName } : {}), quota })) });
       if (Buffer.byteLength(contents) > CACHE_LIMIT) throw Error('PROVIDER_STORAGE_FAILED');
       require('../m1/fs-atomic').writeTextAtomic(this.file, contents, { guard: p => own(this.root, p) });
     }
@@ -145,14 +147,17 @@ class ProviderQuotaService {
       const credential = normalizeCredential(request.adapter, result?.credential), id = connectionId;
       if (!credential) throw new Error('PROVIDER_LOGIN_FAILED');
       const expiresAt = result.expiresAt ?? null;
-      const row = { ...(existing || { id, adapter: request.adapter, provider: routes[request.adapter].provider, alias: request.alias.trim() }), quota, status: 'ready', lastAttempt: quota.fetchedAt, errorCode: null, credentialRestoreFailure: null, nextRefreshAt: null };
+      const observedName = sanitizeAccountName(observation?.accountName) || sanitizeAccountName(result?.accountName) || sanitizeAccountName(result?.context?.accountName) || null;
+      const baseRow = existing ? { ...existing } : { id, adapter: request.adapter, provider: routes[request.adapter].provider, alias: request.alias.trim() };
+      delete baseRow.accountName;
+      const row = { ...baseRow, ...(observedName ? { accountName: observedName } : {}), quota, status: 'ready', lastAttempt: quota.fetchedAt, errorCode: null, credentialRestoreFailure: null, nextRefreshAt: null };
       // Validate first. A failed/rejected account switch must retain the previous
       // account's credential and quota, rather than attaching its history to a new login.
       const previous = existing ? this.secretStore.snapshot(id) : null, previousContext = existing ? this.contexts.get(id) : null;
       this.secretStore.put(id, request.adapter, credential, expiresAt, result.context);
       try { this.persist(existing ? this.rows.map(value => value === existing ? row : value) : [...this.rows, row]); }
       catch (error) { this.secretStore.restore(id, previous); throw error; }
-      if (existing) Object.assign(existing, row); else this.rows.push(row);
+      if (existing) { delete existing.accountName; Object.assign(existing, row); } else this.rows.push(row);
       this.secrets.set(id, credential); if (result.context != null) this.contexts.set(id, result.context); else this.contexts.delete(id); this.remembered.set(id, expiresAt);
       this.identities.observe(id, request.adapter, credential, observation?.identityContext ?? result.context);
       committed = true;
@@ -190,6 +195,16 @@ class ProviderQuotaService {
     if (remember) return this.loginWebsite({ adapter: row.adapter, alias: row.alias, id, consent: true }, false, { credential: selectedCredential, expiresAt: null, context: google ? project : browserContext });
     if (this.remembered.has(id)) { this.secretStore.remove(id); this.remembered.delete(id); }
     if (google || browserContext) this.contexts.set(id, google ? project : browserContext); else this.contexts.delete(id);
+    if (row.accountName) {
+      const cleared = this.rows.map(value => {
+        if (value !== row) return value;
+        const copy = { ...value };
+        delete copy.accountName;
+        return copy;
+      });
+      this.persist(cleared);
+      delete row.accountName;
+    }
     this.identities.forget(id); this.secrets.set(id, selectedCredential); row.nextRefreshAt = null; void this.refresh(id).catch(() => {}); return this.state();
   }
   diagnostics() { return this.metrics.state(); }
@@ -255,8 +270,9 @@ class ProviderQuotaService {
         const result = projectResources(observation?.resources ?? observation);
         if (!live()) return;
         if (!result || result.provider !== row.provider || !result.fetchedAt || Date.parse(result.fetchedAt) > this.now() + 60000 || !passive && Date.parse(result.fetchedAt) < Date.parse(row.lastAttempt) - 60000) throw new Error('PROVIDER_RESPONSE_INVALID');
-        const next = { ...row, quota: result, status: 'ready', errorCode: null, credentialRestoreFailure: null, nextRefreshAt: null, quietTicks: 0, tryAgain: false };
-        if (JSON.stringify(row.quota) !== JSON.stringify(result)) this.persist(this.rows.map(value => value === row ? next : value)); Object.assign(row, next);
+        const observedName = sanitizeAccountName(observation?.accountName) || row.accountName || null;
+        const next = { ...row, ...(observedName ? { accountName: observedName } : {}), quota: result, status: 'ready', errorCode: null, credentialRestoreFailure: null, nextRefreshAt: null, quietTicks: 0, tryAgain: false };
+        if (JSON.stringify(row.quota) !== JSON.stringify(result) || (row.accountName || null) !== observedName) this.persist(this.rows.map(value => value === row ? next : value)); Object.assign(row, next);
         this.identities.observe(id, row.adapter, this.secrets.get(id), observation?.identityContext ?? this.contexts.get(id));
         this.metrics.count('success');
         this.history?.record(id, { ok: true, automatic });
@@ -307,12 +323,61 @@ function installProviderQuota(ipcMain, valid, service, openExternal, copyPassive
   });
   handle('quota:providerGuide', async adapter => {
     if (!Object.hasOwn(routes, adapter)) throw new Error('PROVIDER_ACTION_INVALID');
-    const urls = { claude: 'https://code.claude.com/docs/en/statusline', antigravity:'https://antigravity.google/docs/cli/statusline/', workbuddy: 'https://open.workbuddy.cn/en/docs/third-party-app', deepseek: 'https://platform.deepseek.com/api_keys', opencode: 'https://opencode.ai/go', gemini: 'https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/server.ts', mimo: 'https://platform.xiaomimimo.com', cursor: 'https://cursor.com/dashboard', copilot: 'https://github.com/settings/copilot', cline: 'https://app.cline.bot', kimi: 'https://www.kimi.com/code/console', kilo: 'https://app.kilo.ai/credits', qoder: 'https://qoder.com/account/usage', droid: 'https://docs.factory.ai/cli/getting-started/quickstart', openrouter: 'https://openrouter.ai/settings/keys', ollama: 'https://ollama.com/settings/keys', minimax: 'https://platform.minimaxi.com', volcengine: 'https://console.volcengine.com/ark', openaiapi: 'https://platform.openai.com/settings/organization/admin-keys', zenmux: 'https://zenmux.ai/docs', aihubmix: 'https://aihubmix.com/token', packyapi: 'https://www.packyapi.com', newapi: 'https://docs.newapi.pro', sub2api: 'https://github.com/Wei-Shaw/sub2api', devin: 'https://docs.devin.ai/api-reference/overview' };
-    await openExternal((adapter === 'opencode-zen' ? 'https://opencode.ai/console' : adapter === 'opencode-go' ? 'https://opencode.ai/auth' : adapter === 'qoder-cn-web' ? 'https://qoder.com.cn/account/usage' : adapter === 'minimax-global' ? 'https://platform.minimax.io' : null) || urls[routes[adapter].provider] || (adapter === 'zai-cn' ? 'https://bigmodel.cn/coding-plan/personal/usage' : 'https://z.ai/manage-apikey/coding-plan/personal/my-plan')); return service.state();
+    const url = guideUrlFor(adapter);
+    if (!url) throw new Error('PROVIDER_ACTION_INVALID');
+    await openExternal(url); return service.state();
   });
 }
+const GUIDE_PROVIDER_URLS = Object.freeze({
+  claude: 'https://code.claude.com/docs/en/statusline',
+  antigravity: 'https://antigravity.google/docs/cli/statusline/',
+  workbuddy: 'https://open.workbuddy.cn/en/docs/third-party-app',
+  deepseek: 'https://platform.deepseek.com/api_keys',
+  opencode: 'https://opencode.ai/go',
+  gemini: 'https://geminicli.com/docs/resources/quota-and-pricing/',
+  mimo: 'https://platform.xiaomimimo.com',
+  cursor: 'https://cursor.com/dashboard',
+  copilot: 'https://github.com/settings/copilot',
+  cline: 'https://app.cline.bot',
+  kimi: 'https://www.kimi.com/code/console',
+  kilo: 'https://app.kilo.ai/credits',
+  qoder: 'https://qoder.com/account/usage',
+  droid: 'https://docs.factory.ai/cli/getting-started/quickstart',
+  openrouter: 'https://openrouter.ai/settings/keys',
+  ollama: 'https://ollama.com/settings/keys',
+  minimax: 'https://platform.minimaxi.com',
+  volcengine: 'https://console.volcengine.com/ark',
+  openaiapi: 'https://platform.openai.com/settings/organization/admin-keys',
+  zenmux: 'https://zenmux.ai/docs',
+  aihubmix: 'https://aihubmix.com/token',
+  packyapi: 'https://www.packyapi.com',
+  newapi: 'https://docs.newapi.pro',
+  sub2api: 'https://github.com/Wei-Shaw/sub2api',
+  devin: 'https://docs.devin.ai/api-reference/overview',
+  mistral: 'https://admin.mistral.ai/organization/billing',
+  grok: 'https://console.x.ai',
+  commandcode: 'https://commandcode.ai/dashboard',
+  amp: 'https://ampcode.com/settings',
+  muse: 'https://www.meta.ai',
+  aicodemirror: 'https://www.aicodemirror.com/dashboard',
+  zcode: 'https://zcode.z.ai',
+});
+const GUIDE_ADAPTER_URLS = Object.freeze({
+  'opencode-zen': 'https://opencode.ai/console',
+  'opencode-go': 'https://opencode.ai/auth',
+  'qoder-cn-web': 'https://qoder.com.cn/account/usage',
+  'minimax-global': 'https://platform.minimax.io',
+  'qwen-bailian-cn': 'https://bailian.console.aliyun.com/',
+  'qwen-bailian-intl': 'https://modelstudio.console.alibabacloud.com/',
+  'zai-cn': 'https://bigmodel.cn/coding-plan/personal/usage',
+  'zai-global': 'https://z.ai/manage-apikey/coding-plan/personal/my-plan',
+});
+function guideUrlFor(adapter) {
+  if (!Object.hasOwn(routes, adapter)) return null;
+  return GUIDE_ADAPTER_URLS[adapter] || GUIDE_PROVIDER_URLS[routes[adapter].provider] || null;
+}
 const readMessage = code => MESSAGES[code] ?? LOGIN_MESSAGES[code] ?? null;
-module.exports = { readMessage, ProviderQuotaService, installProviderQuota, MESSAGES, runWorker };
+module.exports = { readMessage, ProviderQuotaService, installProviderQuota, MESSAGES, runWorker, guideUrlFor };
 
 function manualBrowserContext(adapter, userAgent, organization, workspace, baseUrl, userId) {
   const route = Object.hasOwn(routes, adapter) ? routes[adapter] : null;

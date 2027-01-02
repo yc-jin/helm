@@ -468,8 +468,382 @@ function devinEnterprise(raw) {
   return { pools: [pool('devin-acus', 'Devin 企业 ACU 消耗', 'workspace', [], balances)], incomplete: true };
 }
 
+function expandEmbeddedJson(value, depth = 0) {
+  if (depth >= 6 || value == null) return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try { return expandEmbeddedJson(JSON.parse(trimmed), depth + 1); } catch { return value; }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.slice(0, 64).map(v => expandEmbeddedJson(v, depth + 1));
+  if (record(value)) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = expandEmbeddedJson(v, depth + 1);
+    return out;
+  }
+  return value;
+}
+
+function findDeepKey(node, keys, depth = 0) {
+  if (depth >= 8 || node == null) return undefined;
+  if (Array.isArray(node)) {
+    for (const item of node) { const found = findDeepKey(item, keys, depth + 1); if (found !== undefined) return found; }
+    return undefined;
+  }
+  if (!record(node)) return undefined;
+  for (const k of keys) if (Object.hasOwn(node, k) && node[k] !== undefined && node[k] !== null) return node[k];
+  for (const v of Object.values(node)) {
+    const found = findDeepKey(v, keys, depth + 1);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function findDeepObjectWithAny(node, keys, depth = 0) {
+  if (depth >= 8 || node == null) return null;
+  if (Array.isArray(node)) {
+    for (const item of node) { const found = findDeepObjectWithAny(item, keys, depth + 1); if (found) return found; }
+    return null;
+  }
+  if (!record(node)) return null;
+  if (keys.some(k => Object.hasOwn(node, k) && node[k] !== undefined && node[k] !== null)) return node;
+  for (const v of Object.values(node)) {
+    const found = findDeepObjectWithAny(v, keys, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+function nonNegNum(v) {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? v : null;
+  if (typeof v === 'string' && v.trim()) {
+    const n = Number(v.trim().replace(/,/g, ''));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+function qwenCodingPlan(raw) {
+  const expanded = expandEmbeddedJson(raw);
+  if (!record(expanded)) fail();
+  const code = findDeepKey(expanded, ['statusCode', 'status_code', 'code']);
+  const codeNum = typeof code === 'number' ? code : (typeof code === 'string' && /^\d+$/.test(code.trim()) ? Number(code.trim()) : null);
+  const msg = String(findDeepKey(expanded, ['statusMessage', 'status_msg', 'message', 'msg', 'errorMsg']) || '');
+  const lowMsg = msg.toLowerCase();
+  if (codeNum === 401 || codeNum === 403 || /unauthorized|invalid.?api.?key|not.?login|login.?required|console session/.test(lowMsg)) {
+    throw Error('PROVIDER_AUTH_REQUIRED');
+  }
+  if (codeNum !== null && codeNum !== 0 && codeNum !== 200) fail();
+  const instancesRaw = findDeepKey(expanded, ['codingPlanInstanceInfos', 'coding_plan_instance_infos']);
+  const instances = Array.isArray(instancesRaw) ? instancesRaw.filter(record) : [];
+  let selected = instances[0] || null;
+  for (const inst of instances) {
+    const st = String(inst.status ?? inst.instanceStatus ?? '').toUpperCase();
+    if (st === 'VALID' || st === 'ACTIVE' || inst.isActive === true || inst.active === true) { selected = inst; break; }
+  }
+  const quotaObj = (selected && findDeepObjectWithAny(selected, ['per5HourTotalQuota', 'perFiveHourTotalQuota', 'perWeekTotalQuota', 'perBillMonthTotalQuota', 'perMonthTotalQuota']))
+    || findDeepObjectWithAny(expanded, ['per5HourTotalQuota', 'perFiveHourTotalQuota', 'perWeekTotalQuota', 'perBillMonthTotalQuota', 'perMonthTotalQuota']);
+  if (!quotaObj) fail();
+  const windows = [];
+  const specs = [
+    ['five-hour', '5 小时', 'primary', 300, ['per5HourUsedQuota', 'perFiveHourUsedQuota'], ['per5HourTotalQuota', 'perFiveHourTotalQuota'], ['per5HourQuotaNextRefreshTime', 'perFiveHourQuotaNextRefreshTime']],
+    ['weekly', '每周', 'secondary', 10080, ['perWeekUsedQuota'], ['perWeekTotalQuota'], ['perWeekQuotaNextRefreshTime']],
+    ['monthly', '每月', 'secondary', null, ['perBillMonthUsedQuota', 'perMonthUsedQuota'], ['perBillMonthTotalQuota', 'perMonthTotalQuota'], ['perBillMonthQuotaNextRefreshTime', 'perMonthQuotaNextRefreshTime']]
+  ];
+  for (const [id, label, role, duration, usedKeys, totalKeys, resetKeys] of specs) {
+    const total = totalKeys.map(k => nonNegNum(quotaObj[k])).find(v => v !== null && v > 0);
+    if (total == null) continue;
+    const used = usedKeys.map(k => nonNegNum(quotaObj[k])).find(v => v !== null) ?? 0;
+    const usedPercent = Math.min(100, Math.max(0, (used / total) * 100));
+    const resetRaw = resetKeys.map(k => quotaObj[k]).find(v => v !== undefined && v !== null);
+    windows.push({ id, label, role, cadence: duration === 300 ? 'rolling' : 'calendar', durationMins: duration, unit: 'percent', usedPercent, resetsAt: parseEpochIso(resetRaw) });
+  }
+  const planName = [selected, expanded].map(src => src && findDeepKey(src, ['planName', 'plan_name', 'packageName', 'package_name', 'instanceName', 'instance_name'])).find(v => typeof v === 'string' && v.trim());
+  const stStr = String((selected && (selected.status ?? selected.instanceStatus)) || '').toUpperCase();
+  const entitlementState = (stStr === 'VALID' || stStr === 'ACTIVE') ? 'active' : (stStr === 'EXPIRED' || stStr === 'INVALID') ? 'expired' : 'unknown';
+  return { pools: [pool('qwen-coding-plan', '百炼 Coding Plan', 'account', windows, [])], incomplete: false, entitlementState, ...(planName ? { plan: planName.trim() } : {}) };
+}
+
+function mistralWeb(raw) {
+  const pools = [];
+  const vibeRoot = raw.vibe;
+  const vibeEntry = Array.isArray(vibeRoot) ? vibeRoot[0] : vibeRoot;
+  const vibeJson = vibeEntry?.result?.data?.json;
+  if (record(vibeJson)) {
+    const pct = parsePercentFlex(vibeJson.usagePercentage);
+    if (pct !== null) {
+      pools.push(pool('mistral-vibe', 'Mistral Vibe 订阅', 'account', [{ id: 'vibe-cycle', label: 'Vibe 周期额度', role: 'primary', cadence: 'calendar', durationMins: null, unit: 'percent', usedPercent: pct, resetsAt: parseEpochIso(vibeJson.resetAt) }], []));
+    }
+  }
+  const cr = record(raw.credits) ? raw.credits : null;
+  if (cr && cr.walletAmount !== undefined && cr.walletAmount !== null) {
+    const wallet = Number(cr.walletAmount);
+    const notes = cr.creditNotesAmount != null ? Number(cr.creditNotesAmount) : 0;
+    const ongoing = cr.ongoingUsageBalance != null ? Number(cr.ongoingUsageBalance) : 0;
+    if (Number.isFinite(wallet) && Number.isFinite(notes) && Number.isFinite(ongoing)) {
+      const avail = Math.max(0, wallet + notes - ongoing);
+      const remStr = amount(avail.toFixed(6));
+      if (remStr !== null) {
+        const cur = currencyCode(cr.currency, 'EUR');
+        const balances = [{ id: 'wallet', label: '钱包可用余额', kind: 'purchased', unit: 'currency', currency: cur, remaining: remStr }];
+        if (ongoing > 0) {
+          const usedStr = amount(ongoing.toFixed(6));
+          if (usedStr !== null) balances.push({ id: 'ongoing', label: '当期进行中消费', kind: 'unknown', unit: 'currency', currency: cur, used: usedStr, remainingMode: 'reported-only' });
+        }
+        pools.push(pool('mistral-credits', 'Mistral 钱包余额', 'account', [], balances));
+      }
+    }
+  }
+  return { pools, incomplete: !record(vibeJson) || !cr };
+}
+
+async function readMistralWeb({ adapter, credential, signal, project, transport }) {
+  const fatal = err => ['PROVIDER_CANCELED', 'PROVIDER_AUTH_REQUIRED', 'PROVIDER_ACCESS_DENIED', 'PROVIDER_RATE_LIMITED', 'PROVIDER_REDIRECT_REJECTED'].includes(err?.message);
+  let vibeErr = null, creditsErr = null;
+  const [vibe, credits] = await Promise.all([
+    transport(adapter, credential, { signal, project }).catch(err => { vibeErr = err; return null; }),
+    transport(adapter, credential, { signal, project, part: 'credits' }).catch(err => { creditsErr = err; return null; })
+  ]);
+  if (vibeErr?.message === 'PROVIDER_CANCELED' || creditsErr?.message === 'PROVIDER_CANCELED') throw vibeErr?.message === 'PROVIDER_CANCELED' ? vibeErr : creditsErr;
+  if (vibe === null && credits === null) throw (vibeErr && fatal(vibeErr) ? vibeErr : creditsErr || vibeErr || Error('PROVIDER_REQUEST_FAILED'));
+  return { raw: { vibe, credits } };
+}
+
+function grokCli(raw) {
+  const billing = record(raw.billing) ? raw.billing : raw;
+  const settings = record(raw.settings) ? raw.settings : null;
+  const cfg = record(billing.config) ? billing.config : null;
+  if (!cfg) fail();
+  const pools = [];
+  const startIso = parseEpochIso(cfg.currentPeriod?.start ?? cfg.billingPeriodStart);
+  const endIso = parseEpochIso(cfg.currentPeriod?.end ?? cfg.billingPeriodEnd);
+  let durationMins = null;
+  if (startIso && endIso) {
+    const mins = Math.floor((Date.parse(endIso) - Date.parse(startIso)) / 60000);
+    if (mins > 0 && mins <= 525600) durationMins = mins;
+  }
+  let pct = parsePercentFlex(cfg.creditUsagePercent);
+  if (pct === null) {
+    const cap = nonNegNum(cfg.onDemandCap?.val), used = nonNegNum(cfg.onDemandUsed?.val);
+    if (cap !== null && cap > 0 && used !== null) pct = Math.min(100, Math.max(0, (used / cap) * 100));
+  }
+  if (pct !== null) {
+    pools.push(pool('grok-period', 'Grok 订阅周期额度', 'account', [{ id: 'credits-period', label: '周期额度', role: 'primary', cadence: 'calendar', durationMins, unit: 'percent', usedPercent: pct, resetsAt: endIso }], []));
+  }
+  if (record(cfg.prepaidBalance)) {
+    const rawVal = cfg.prepaidBalance.val;
+    const usd = rawVal === undefined ? '0' : cents(rawVal);
+    if (usd !== null) {
+      pools.push(pool('grok-prepaid', 'Grok 预付余额', 'account', [], [{ id: 'prepaid', label: '预付余额', kind: 'purchased', unit: 'currency', currency: 'USD', remaining: usd }]));
+    }
+  }
+  const tier = [cfg.subscriptionTier, billing.subscriptionTier, settings?.subscriptionTier, settings?.plan].find(v => typeof v === 'string' && v.trim());
+  return { pools, incomplete: false, ...(tier ? { plan: tier.trim() } : {}) };
+}
+
+async function readGrokCli({ adapter, credential, signal, project, transport }) {
+  const [billing, settings] = await Promise.all([
+    transport(adapter, credential, { signal, project }),
+    transport(adapter, credential, { signal, project, part: 'settings' }).catch(err => {
+      if (['PROVIDER_CANCELED', 'PROVIDER_AUTH_REQUIRED', 'PROVIDER_ACCESS_DENIED', 'PROVIDER_RATE_LIMITED', 'PROVIDER_REDIRECT_REJECTED'].includes(err?.message)) throw err;
+      return null;
+    })
+  ]);
+  return { raw: { billing, settings } };
+}
+
+function commandcodeBilling(raw) {
+  const root = record(raw.credits) && record(raw.credits.credits) ? raw.credits : raw;
+  const cr = record(root.credits) ? root.credits : null;
+  if (!cr) fail();
+  const wl = record(root.windowLimits) ? root.windowLimits : (record(cr.windowLimits) ? cr.windowLimits : null);
+  const windows = [];
+  if (wl) {
+    for (const [k, id, label, role, dur] of [['fiveHour', 'five-hour', '5 小时', 'primary', 300], ['weekly', 'weekly', '每周', 'secondary', 10080]]) {
+      const w = wl[k];
+      if (!record(w)) continue;
+      const cap = nonNegNum(w.cap);
+      if (cap === null || cap <= 0) continue;
+      const used = nonNegNum(w.used) ?? 0;
+      windows.push({ id, label, role, cadence: 'rolling', durationMins: dur, unit: 'percent', usedPercent: Math.min(100, Math.max(0, (used / cap) * 100)), resetsAt: parseEpochIso(w.resetAt) });
+    }
+  }
+  const balances = [];
+  const monthlyRem = cr.monthlyCredits != null ? amount(cr.monthlyCredits) : null;
+  const monthlyGranted = cr.monthlyCreditsGranted != null ? amount(cr.monthlyCreditsGranted) : null;
+  if (monthlyRem !== null) {
+    balances.push({ id: 'monthly', label: '月度剩余积分', kind: 'subscription', unit: 'currency', currency: 'USD', remaining: monthlyRem, ...(monthlyGranted !== null ? { total: monthlyGranted } : {}) });
+  }
+  const purchased = cr.purchasedCredits != null ? amount(cr.purchasedCredits) : null;
+  if (purchased !== null && purchased !== '0') {
+    balances.push({ id: 'purchased', label: '加购积分余额', kind: 'purchased', unit: 'currency', currency: 'USD', remaining: purchased });
+  }
+  const pools = [];
+  if (windows.length || balances.length) pools.push(pool('commandcode-credits', 'Command Code 额度', 'account', windows, balances));
+  const sub = record(raw.subscriptions) && raw.subscriptions.success === true && record(raw.subscriptions.data) ? raw.subscriptions.data : null;
+  const plan = typeof sub?.planId === 'string' && sub.planId.trim() ? sub.planId.trim() : null;
+  const st = String(sub?.status || '').toLowerCase();
+  const entitlementState = st === 'active' || st === 'trialing' ? 'active' : st === 'canceled' || st === 'expired' ? 'expired' : 'unknown';
+  const validUntil = sub?.currentPeriodEnd != null ? parseEpochIso(sub.currentPeriodEnd) : null;
+  return { pools, incomplete: !record(raw.subscriptions), entitlementState, ...(plan ? { plan } : {}), ...(validUntil ? { validUntil } : {}) };
+}
+
+async function readCommandcodeBilling({ adapter, credential, signal, project, transport }) {
+  const [credits, subscriptions] = await Promise.all([
+    transport(adapter, credential, { signal, project }),
+    transport(adapter, credential, { signal, project, part: 'subscriptions' }).catch(err => {
+      if (['PROVIDER_CANCELED', 'PROVIDER_AUTH_REQUIRED', 'PROVIDER_ACCESS_DENIED', 'PROVIDER_RATE_LIMITED', 'PROVIDER_REDIRECT_REJECTED'].includes(err?.message)) throw err;
+      return null;
+    })
+  ]);
+  return { raw: { credits, subscriptions } };
+}
+
+function ampApi(raw) {
+  if (raw.ok === false) {
+    if (raw.error?.code === 'auth-required') throw Error('PROVIDER_AUTH_REQUIRED');
+    fail();
+  }
+  const rawText = raw.result?.displayText;
+  if (typeof rawText !== 'string' || !rawText.trim()) fail();
+  const ansiRe = new RegExp(String.fromCharCode(27) + '\\[[0-9;]*[A-Za-z]', 'g');
+  const text = rawText.replace(ansiRe, '').replace(/\*\*/g, '');
+  const pools = [], balances = [];
+  let plan = null;
+  const num = s => { const n = Number(String(s || '').replace(/,/g, '')); return Number.isFinite(n) && n >= 0 ? n : null; };
+  const tierMatch = /^\s*Amp\s+([^\r\n]+?)\s+Tier:\s*agent\s+usage\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+of\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+remaining([^\r\n]*)/im.exec(text);
+  if (tierMatch) {
+    plan = tierMatch[1].trim();
+    const rem = num(tierMatch[2]), lim = num(tierMatch[3]), rest = tierMatch[4] || '';
+    const windows = [];
+    if (rem !== null && lim !== null && lim > 0) {
+      const periodEnd = /\bperiod\s+\d{4}-\d{2}-\d{2}\s+to\s+(\d{4}-\d{2}-\d{2})\b/i.exec(rest);
+      const resetsAt = periodEnd ? parseEpochIso(periodEnd[1] + 'T00:00:00Z') : null;
+      windows.push({ id: 'agent', label: 'Agent 额度', role: 'primary', cadence: 'calendar', durationMins: null, unit: 'percent', usedPercent: Math.min(100, Math.max(0, ((lim - rem) / lim) * 100)), resetsAt });
+      const orbM = /\borb\s+usage\s+([0-9][0-9,]*(?:\.[0-9]+)?)h\s+of\s+([0-9][0-9,]*(?:\.[0-9]+)?)h\b/i.exec(rest);
+      if (orbM) {
+        const oRem = num(orbM[1]), oLim = num(orbM[2]);
+        if (oRem !== null && oLim !== null && oLim > 0) {
+          windows.push({ id: 'orb', label: 'Orb 小时', role: 'secondary', cadence: 'calendar', durationMins: null, unit: 'percent', usedPercent: Math.min(100, Math.max(0, ((oLim - oRem) / oLim) * 100)), resetsAt });
+        }
+      }
+    }
+    if (windows.length) pools.push(pool('amp-subscription', `Amp ${plan} 订阅`, 'account', windows, []));
+  } else {
+    const subM = /^\s*(?:Subscription\s+(.+?)|Amp\s+(.+?)\s+Subscription):\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*%\s+other\s+usage\s+and\s+([0-9][0-9,]*(?:\.[0-9]+)?)\s*%\s+orb\s+usage\s+remaining/im.exec(text);
+    if (subM) {
+      plan = (subM[1] || subM[2] || '').trim();
+      const oRem = num(subM[3]), orbRem = num(subM[4]);
+      const windows = [];
+      if (oRem !== null) windows.push({ id: 'other', label: '订阅额度', role: 'primary', unit: 'percent', usedPercent: Math.min(100, Math.max(0, 100 - oRem)), resetsAt: null });
+      if (orbRem !== null) windows.push({ id: 'orb', label: 'Orb 额度', role: 'secondary', unit: 'percent', usedPercent: Math.min(100, Math.max(0, 100 - orbRem)), resetsAt: null });
+      if (windows.length) pools.push(pool('amp-subscription', `Amp ${plan} 订阅`, 'account', windows, []));
+    }
+  }
+  const freeUsd = /^\s*Amp Free:\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s*\/\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+remaining/im.exec(text);
+  const freePct = /^\s*Amp Free:\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*%\s+remaining/im.exec(text);
+  if (freeUsd) {
+    const rem = num(freeUsd[1]), q = num(freeUsd[2]);
+    if (rem !== null && q !== null && q > 0) {
+      pools.push(pool('amp-free', 'Amp Free', 'account', [{ id: 'free', label: 'Amp Free', role: pools.length ? 'secondary' : 'primary', cadence: 'rolling', durationMins: 1440, unit: 'percent', usedPercent: Math.min(100, Math.max(0, ((q - rem) / q) * 100)), resetsAt: null }], []));
+    }
+  } else if (freePct) {
+    const rem = num(freePct[1]);
+    if (rem !== null) {
+      pools.push(pool('amp-free', 'Amp Free', 'account', [{ id: 'free', label: 'Amp Free', role: pools.length ? 'secondary' : 'primary', cadence: 'rolling', durationMins: 1440, unit: 'percent', usedPercent: Math.min(100, Math.max(0, 100 - rem)), resetsAt: null }], []));
+    }
+  }
+  const indM = /^\s*Individual credits:\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+remaining/im.exec(text);
+  if (indM) {
+    const val = amount(indM[1].replace(/,/g, ''));
+    if (val !== null) balances.push({ id: 'individual', label: '个人 Credits', kind: 'purchased', unit: 'currency', currency: 'USD', remaining: val });
+  }
+  const wsRe = /^\s*Workspace\s+(.+?):\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+remaining/gim;
+  let wsM, wsIdx = 0;
+  while ((wsM = wsRe.exec(text)) !== null && wsIdx < 16) {
+    const val = amount(wsM[2].replace(/,/g, ''));
+    if (val !== null) balances.push({ id: 'ws-' + wsIdx, label: `工作区 · ${wsM[1].trim().slice(0, 40)}`, kind: 'purchased', unit: 'currency', currency: 'USD', remaining: val });
+    wsIdx++;
+  }
+  if (balances.length) pools.push(pool('amp-credits', 'Amp Credits 余额', 'account', [], balances));
+  return { pools, incomplete: false, ...(plan ? { plan } : {}) };
+}
+
+function museOauth(raw) {
+  // Security: strictly project subscription usage fields only; never read or expose any model API key.
+  const usage = record(raw.subs_usage) ? raw.subs_usage : null;
+  const windows = [];
+  if (usage) {
+    for (const [k, id, label, role, dur] of [['window', 'five-hour', '5 小时', 'primary', 300], ['weekly', 'weekly', '每周', 'secondary', 10080]]) {
+      const w = usage[k];
+      if (!record(w)) continue;
+      const pct = parsePercentFlex(w.used_percent);
+      if (pct === null) continue;
+      windows.push({ id, label, role, cadence: 'rolling', durationMins: dur, unit: 'percent', usedPercent: pct, resetsAt: parseEpochIso(w.resets_at) });
+    }
+  }
+  const plan = typeof raw.subs_tier_name === 'string' && raw.subs_tier_name.trim() ? raw.subs_tier_name.trim() : null;
+  const entitlementState = raw.is_subs_active === true ? 'active' : raw.is_subs_active === false ? 'expired' : 'unknown';
+  return { pools: windows.length ? [pool('muse-sub', 'Muse Code 订阅额度', 'account', windows, [])] : [], incomplete: false, entitlementState, ...(plan ? { plan } : {}) };
+}
+
+function aicodemirrorWeb(raw) {
+  const crRoot = record(raw.credits) ? raw.credits : raw;
+  const profRoot = record(raw.profile) ? raw.profile : null;
+  if (typeof crRoot.error === 'string' && /unauth|forbidden|login/i.test(crRoot.error)) throw Error('PROVIDER_AUTH_REQUIRED');
+  const cr = record(crRoot.data) ? crRoot.data : crRoot;
+  const prof = profRoot && record(profRoot.data) ? profRoot.data : profRoot;
+  const balances = [], windows = [];
+  const remRaw = cr.remainingCredits ?? cr.remaining_credits ?? cr.credits ?? cr.availableCredits ?? cr.available_credits ?? cr.balance;
+  const totalRaw = cr.totalCredits ?? cr.total_credits ?? cr.monthlyCredits ?? cr.monthly_credits;
+  const usedRaw = cr.usedCredits ?? cr.used_credits;
+  if (remRaw !== undefined && remRaw !== null) {
+    const rem = amount(remRaw); if (rem === null) fail();
+    const total = totalRaw != null ? amount(totalRaw) : null;
+    const used = usedRaw != null ? amount(usedRaw) : null;
+    balances.push({ id: 'credits', label: '剩余积分', kind: 'purchased', unit: 'credits', remaining: rem, ...(total !== null ? { total } : {}), ...(used !== null ? { used } : {}) });
+  }
+  for (const [keys, id, label, kind] of [[['paygoCredits', 'paygo_credits'], 'paygo', '按量积分（PAYGO）', 'purchased'], [['subscriptionCredits', 'subscription_credits', 'planCredits', 'plan_credits'], 'subscription', '套餐积分', 'subscription']]) {
+    const v = keys.map(k => cr[k]).find(x => x !== undefined && x !== null);
+    if (v !== undefined) {
+      const rem = amount(v);
+      if (rem !== null && rem !== '0') balances.push({ id, label, kind, unit: 'credits', remaining: rem });
+    }
+  }
+  for (const [usedKey, limitKey, resetKey, id, label, role, dur] of [['dailyUsed', 'dailyLimit', 'dailyResetAt', 'daily', '每日额度', 'primary', 1440], ['weeklyUsed', 'weeklyLimit', 'weeklyResetAt', 'weekly', '每周额度', 'secondary', 10080]]) {
+    const lim = nonNegNum(cr[limitKey]);
+    if (lim !== null && lim > 0) {
+      const used = nonNegNum(cr[usedKey]) ?? 0;
+      windows.push({ id, label, role, cadence: 'calendar', durationMins: dur, unit: 'percent', usedPercent: Math.min(100, Math.max(0, (used / lim) * 100)), resetsAt: parseEpochIso(cr[resetKey]) });
+    }
+  }
+  const pools = [];
+  if (windows.length || balances.length) pools.push(pool('aicodemirror-credits', 'AICodeMirror 积分额度', 'account', windows, balances));
+  const plan = [cr.plan, cr.planName, cr.plan_name, cr.tier, cr.subscriptionTier, prof?.plan, prof?.planName, prof?.tier, prof?.subscription?.plan].find(v => typeof v === 'string' && v.trim());
+  const exp = [cr.expiresAt, cr.expires_at, cr.subscriptionExpiresAt, prof?.expiresAt, prof?.expires_at, prof?.subscription?.expiresAt].find(v => v !== undefined && v !== null);
+  const validUntil = exp !== undefined ? parseEpochIso(exp) : null;
+  const stStr = String(cr.status ?? prof?.status ?? prof?.subscription?.status ?? '').toLowerCase();
+  const entitlementState = stStr === 'active' || stStr === 'valid' ? 'active' : stStr === 'expired' ? 'expired' : 'unknown';
+  return { pools, incomplete: !prof, entitlementState, ...(plan ? { plan: plan.trim() } : {}), ...(validUntil ? { validUntil } : {}) };
+}
+
+async function readAicodemirrorWeb({ adapter, credential, signal, project, transport }) {
+  const [credits, profile] = await Promise.all([
+    transport(adapter, credential, { signal, project }),
+    transport(adapter, credential, { signal, project, part: 'profile' }).catch(err => {
+      if (['PROVIDER_CANCELED', 'PROVIDER_AUTH_REQUIRED', 'PROVIDER_ACCESS_DENIED', 'PROVIDER_RATE_LIMITED', 'PROVIDER_REDIRECT_REJECTED'].includes(err?.message)) throw err;
+      return null;
+    })
+  ]);
+  return { raw: { credits, profile } };
+}
+
 module.exports = {
   droidApi, openrouterCredits, openrouterKey, ollamaCloud, minimaxPlan, volcengineArk,
   openaiOrgCosts, zenmuxPayg, zenmuxSubscription, newapiSelf, aihubmixKey,
-  newapiBilling, readNewapiBilling, sub2apiAccount, readSub2apiAccount, devinEnterprise
+  newapiBilling, readNewapiBilling, sub2apiAccount, readSub2apiAccount, devinEnterprise,
+  qwenCodingPlan, mistralWeb, readMistralWeb, grokCli, readGrokCli,
+  commandcodeBilling, readCommandcodeBilling, ampApi, museOauth, aicodemirrorWeb, readAicodemirrorWeb
 };

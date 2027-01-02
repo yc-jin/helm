@@ -103,7 +103,13 @@ function readClientCredential(adapter, home, environment = {}) {
       'zenmux-payg': ['ZENMUX_MANAGEMENT_KEY', 'ZENMUX_API_KEY'],
       'zenmux-subscription': ['ZENMUX_MANAGEMENT_KEY', 'ZENMUX_API_KEY'],
       'aihubmix-key': ['AIHUBMIX_API_KEY'],
-      'devin-enterprise': ['DEVIN_API_KEY']
+      'devin-enterprise': ['DEVIN_API_KEY'],
+      'qwen-bailian-cn': ['DASHSCOPE_API_KEY', 'BAILIAN_API_KEY', 'QWEN_API_KEY'],
+      'qwen-bailian-intl': ['DASHSCOPE_INTL_API_KEY', 'MODELSTUDIO_API_KEY', 'DASHSCOPE_API_KEY'],
+      'grok-cli': ['GROK_ACCESS_TOKEN', 'GROK_CLI_TOKEN'],
+      'commandcode-api': ['COMMAND_CODE_API_KEY', 'COMMANDCODE_API_KEY'],
+      'amp-api': ['AMP_API_KEY'],
+      'muse-oauth': ['MUSE_DEVICE_TOKEN', 'MUSE_ACCESS_TOKEN']
     }[adapter] || [];
     credential = names.map(name => environment[name]).find(value => normalizeCredential(adapter, value));
     if (!credential && adapter === 'volcengine-ark-api') {
@@ -116,6 +122,54 @@ function readClientCredential(adapter, home, environment = {}) {
     if (!credential && adapter === 'opencode-go') for (const file of [path.join(home, '.local/share/opencode/auth.json'), ...(environment.XDG_DATA_HOME ? [path.join(environment.XDG_DATA_HOME, 'opencode/auth.json')] : []), ...(environment.LOCALAPPDATA ? [path.join(environment.LOCALAPPDATA, 'opencode/auth.json')] : [])]) { const value = readBounded(file)?.['opencode-go']; if (value?.type === 'api' && normalizeCredential(adapter, value.key)) { credential = value.key; break; } }
     if (!credential && adapter === 'kilo-api') for (const file of [...(environment.XDG_DATA_HOME ? [path.join(environment.XDG_DATA_HOME, 'kilo/auth.json')] : []), path.join(home, '.local/share/kilo/auth.json'), ...(environment.LOCALAPPDATA ? [path.join(environment.LOCALAPPDATA, 'kilo/auth.json')] : [])]) { const value = readBounded(file)?.kilo; const candidate = value?.type === 'api' ? value.key : value?.type === 'oauth' ? value.access : null; if (normalizeCredential(adapter, candidate)) { credential = candidate; break; } }
     if (!credential && adapter === 'zai-cn') for (const relative of ['.config/bigmodel/api_key', '.config/zhipu/api_key', '.bigmodel/api-key', '.zhipu/api-key']) { credential = readBounded(path.join(home, relative), false)?.split(/\r?\n/)[0]?.trim(); if (normalizeCredential(adapter, credential)) break; }
+    if (!credential && adapter === 'grok-cli') {
+      const grokHome = environment.GROK_HOME || path.join(home, '.grok');
+      const auth = readBounded(path.join(grokHome, 'auth.json'));
+      if (auth && typeof auth === 'object') {
+        let oidc = null, legacy = null;
+        for (const [scope, entry] of Object.entries(auth)) {
+          const key = typeof entry?.key === 'string' ? entry.key.trim() : '';
+          if (!key) continue;
+          if (scope.startsWith('https://auth.x.ai::')) oidc = entry;
+          else if (scope.includes('/sign-in')) legacy = entry;
+        }
+        const chosen = oidc || legacy;
+        if (chosen?.key) {
+          credential = chosen.key.trim();
+          if (typeof chosen.expires_at === 'string' && Number.isFinite(Date.parse(chosen.expires_at))) expiresAt = new Date(Date.parse(chosen.expires_at)).toISOString();
+        }
+      }
+    }
+    if (!credential && adapter === 'commandcode-api') {
+      const cc = readBounded(path.join(home, '.commandcode/auth.json'));
+      if (cc && typeof cc === 'object') {
+        credential = [cc.apiKey, cc.api_key, cc.accessToken, cc.access_token, cc.token].find(v => typeof v === 'string' && normalizeCredential(adapter, v.trim()))?.trim() || null;
+      }
+    }
+    if (!credential && adapter === 'amp-api') {
+      for (const file of [path.join(home, '.local/share/amp/secrets.json'), ...(environment.XDG_DATA_HOME ? [path.join(environment.XDG_DATA_HOME, 'amp/secrets.json')] : []), ...(environment.APPDATA ? [path.join(environment.APPDATA, 'amp/secrets.json')] : []), ...(environment.LOCALAPPDATA ? [path.join(environment.LOCALAPPDATA, 'amp/secrets.json')] : [])]) {
+        const doc = readBounded(file);
+        if (doc && typeof doc === 'object') {
+          const cand = doc['apiKey@https://ampcode.com/'] || doc['apiKey@https://ampcode.com'] || doc.apiKey || doc.api_key;
+          if (typeof cand === 'string' && normalizeCredential(adapter, cand.trim())) { credential = cand.trim(); break; }
+        }
+      }
+    }
+    if (!credential && adapter === 'muse-oauth') {
+      const candidates = [
+        ...(environment.MUSE_AUTH_PATH ? [environment.MUSE_AUTH_PATH] : []),
+        path.join(home, '.config/muse/auth.json'),
+        ...(environment.XDG_CONFIG_HOME ? [path.join(environment.XDG_CONFIG_HOME, 'muse/auth.json')] : []),
+        ...(environment.APPDATA ? [path.join(environment.APPDATA, 'muse/auth.json')] : []),
+      ];
+      for (const file of candidates) {
+        const tok = readBounded(file)?.providers?.meta?.access_token;
+        if (typeof tok === 'string' && tok.trim().startsWith('dca:') && normalizeCredential(adapter, tok.trim())) {
+          credential = tok.trim();
+          break;
+        }
+      }
+    }
   }
   credential = normalizeCredential(adapter, credential);
   return credential && (!expiresAt || Date.parse(expiresAt) > Date.now() + 30000) ? { credential, expiresAt, context: adapter === 'gemini-code-assist' ? { discover: true } : null } : null;

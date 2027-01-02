@@ -24,8 +24,9 @@ const MAX_PACKAGE_BYTES: usize = 2 * 1024 * 1024;
 const VERIFIED_SCOPE_TTL: Duration = Duration::from_secs(30 * 60);
 const VERIFIED_SCOPE_MAX_ENTRIES: usize = 64;
 
-fn verified_scope_cache() -> &'static Mutex<HashMap<[u8; 32], (String, Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<[u8; 32], (String, Instant)>>> = OnceLock::new();
+fn verified_scope_cache() -> &'static Mutex<HashMap<[u8; 32], (String, Option<String>, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<[u8; 32], (String, Option<String>, Instant)>>> =
+        OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -41,24 +42,24 @@ fn scope_cache_key(adapter: &str, credential: &str, requested: Option<&Value>) -
     hasher.finalize().into()
 }
 
-fn cached_verified_scope(key: &[u8; 32]) -> Option<String> {
+fn cached_verified_scope(key: &[u8; 32]) -> Option<(String, Option<String>)> {
     let guard = verified_scope_cache().lock().ok()?;
     guard
         .get(key)
-        .filter(|(_, at)| at.elapsed() < VERIFIED_SCOPE_TTL)
-        .map(|(scope, _)| scope.clone())
+        .filter(|(_, _, at)| at.elapsed() < VERIFIED_SCOPE_TTL)
+        .map(|(scope, label, _)| (scope.clone(), label.clone()))
 }
 
-fn store_verified_scope(key: [u8; 32], scope: String) {
+fn store_verified_scope(key: [u8; 32], scope: String, label: Option<String>) {
     if let Ok(mut guard) = verified_scope_cache().lock() {
         if guard.len() >= VERIFIED_SCOPE_MAX_ENTRIES {
             let now = Instant::now();
-            guard.retain(|_, (_, at)| now.saturating_duration_since(*at) < VERIFIED_SCOPE_TTL);
+            guard.retain(|_, (_, _, at)| now.saturating_duration_since(*at) < VERIFIED_SCOPE_TTL);
             if guard.len() >= VERIFIED_SCOPE_MAX_ENTRIES {
                 guard.clear();
             }
         }
-        guard.insert(key, (scope, Instant::now()));
+        guard.insert(key, (scope, label, Instant::now()));
     }
 }
 
@@ -105,6 +106,7 @@ impl From<AdapterError> for ObservationError {
 pub struct Observation {
     pub resources: Value,
     pub identity_context: Option<Value>,
+    pub account_name: Option<String>,
 }
 
 trait Transport {
@@ -172,6 +174,7 @@ async fn observe_with_cache(
     use_scope_cache: bool,
 ) -> Result<Observation, ObservationError> {
     let mut identity_context = None;
+    let mut discovered_name: Option<String> = None;
     let mut complete_packages = false;
     let raw = match adapter {
         "claude-web" | "opencode-web" => {
@@ -184,7 +187,7 @@ async fn observe_with_cache(
             let cache_key = use_scope_cache.then(|| scope_cache_key(adapter, credential, requested));
             let mut fast_raw = None;
             if let Some(key) = cache_key {
-                if let Some(cached_id) = cached_verified_scope(&key) {
+                if let Some((cached_id, cached_label)) = cached_verified_scope(&key) {
                     let scope = if adapter == "claude-web" {
                         json!({"organization": cached_id})
                     } else {
@@ -208,6 +211,7 @@ async fn observe_with_cache(
                     {
                         Ok(raw) => {
                             identity_context = Some(scope);
+                            discovered_name = cached_label;
                             fast_raw = Some(raw);
                         }
                         Err(
@@ -243,7 +247,7 @@ async fn observe_with_cache(
                         cancellation,
                     )
                     .await?;
-                let selected = select_scope(adapter, &choices, requested)?;
+                let (selected, selected_label) = select_scope_with_label(adapter, &choices, requested)?;
                 let scope = if adapter == "claude-web" {
                     json!({"organization": selected})
                 } else {
@@ -265,9 +269,10 @@ async fn observe_with_cache(
                     .read(adapter, credential, options, cancellation)
                     .await?;
                 if let Some(key) = cache_key {
-                    store_verified_scope(key, selected.to_owned());
+                    store_verified_scope(key, selected.to_owned(), selected_label.clone());
                 }
                 identity_context = Some(scope);
+                discovered_name = selected_label;
                 raw
             }
         }
@@ -374,7 +379,8 @@ async fn observe_with_cache(
             let mut c_period = cancellation.clone();
             let mut c_prepaid = cancellation.clone();
             let mut c_xai = cancellation.clone();
-            let (sum_res, plan_res, period_res, prepaid_res, xai_res) = tokio::join!(
+            let mut c_auth = cancellation.clone();
+            let (sum_res, plan_res, period_res, prepaid_res, xai_res, auth_res) = tokio::join!(
                 transport.read(
                     adapter,
                     credential,
@@ -420,6 +426,15 @@ async fn observe_with_cache(
                     },
                     &mut c_xai,
                 ),
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        part: Some("authMe"),
+                        ..Default::default()
+                    },
+                    &mut c_auth,
+                ),
             );
             // Do not let a WAF 403 or transient error on `cursor.com/api/usage-summary` discard
             // valid `api2.cursor.sh` Connect-RPC quota responses (`planInfo`/`periodUsage`/`prepaid`).
@@ -430,6 +445,13 @@ async fn observe_with_cache(
             };
             let mut rpc_hits = 0usize;
             if let Some(map) = summary.as_object_mut() {
+                if let Ok(auth_val) = auth_res {
+                    if auth_val.is_object() {
+                        map.insert("_authMe".to_owned(), auth_val);
+                    }
+                } else if matches!(auth_res, Err(ProviderHttpError::Canceled)) {
+                    return Err(ProviderHttpError::Canceled.into());
+                }
                 let mut xai_cred: Option<(String, String)> = None;
                 for (part, key, outcome) in [
                     ("planInfo", "_planInfo", plan_res),
@@ -596,6 +618,227 @@ async fn observe_with_cache(
             };
             json!({ "account": account, "subscriptions": subscriptions })
         }
+        "mistral-web" => {
+            let mut c_vibe = cancellation.clone();
+            let mut c_cr = cancellation.clone();
+            let (vibe_res, cr_res) = tokio::join!(
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_vibe,
+                ),
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        part: Some("credits"),
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_cr,
+                ),
+            );
+            if matches!(vibe_res, Err(ProviderHttpError::Canceled))
+                || matches!(cr_res, Err(ProviderHttpError::Canceled))
+                || canceled(cancellation)
+            {
+                return Err(ProviderHttpError::Canceled.into());
+            }
+            let (vibe, credits) = match (vibe_res, cr_res) {
+                (Ok(v), Ok(c)) => (v, c),
+                (Ok(v), Err(_)) => (v, Value::Null),
+                (Err(_), Ok(c)) => (Value::Null, c),
+                (Err(e1), Err(e2)) => {
+                    let chosen = if matches!(
+                        e1,
+                        ProviderHttpError::AuthRequired
+                            | ProviderHttpError::AccessDenied
+                            | ProviderHttpError::RateLimited
+                            | ProviderHttpError::RedirectRejected
+                    ) {
+                        e1
+                    } else {
+                        e2
+                    };
+                    return Err(chosen.into());
+                }
+            };
+            json!({ "vibe": vibe, "credits": credits })
+        }
+        "grok-cli" => {
+            let mut c_bill = cancellation.clone();
+            let mut c_set = cancellation.clone();
+            let (bill_res, set_res) = tokio::join!(
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_bill,
+                ),
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        part: Some("settings"),
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_set,
+                ),
+            );
+            let billing = bill_res?;
+            let settings = match set_res {
+                Ok(v) => v,
+                Err(
+                    err @ (ProviderHttpError::Canceled
+                    | ProviderHttpError::AuthRequired
+                    | ProviderHttpError::AccessDenied
+                    | ProviderHttpError::RateLimited
+                    | ProviderHttpError::RedirectRejected),
+                ) => {
+                    return Err(if canceled(cancellation) {
+                        ProviderHttpError::Canceled.into()
+                    } else {
+                        err.into()
+                    });
+                }
+                Err(_) => Value::Null,
+            };
+            json!({ "billing": billing, "settings": settings })
+        }
+        "commandcode-api" | "commandcode-web" => {
+            let mut c_cr = cancellation.clone();
+            let mut c_sub = cancellation.clone();
+            let (cr_res, sub_res) = tokio::join!(
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_cr,
+                ),
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        part: Some("subscriptions"),
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_sub,
+                ),
+            );
+            let credits = cr_res?;
+            let subscriptions = match sub_res {
+                Ok(v) => v,
+                Err(
+                    err @ (ProviderHttpError::Canceled
+                    | ProviderHttpError::AuthRequired
+                    | ProviderHttpError::AccessDenied
+                    | ProviderHttpError::RateLimited
+                    | ProviderHttpError::RedirectRejected),
+                ) => {
+                    return Err(if canceled(cancellation) {
+                        ProviderHttpError::Canceled.into()
+                    } else {
+                        err.into()
+                    });
+                }
+                Err(_) => Value::Null,
+            };
+            json!({ "credits": credits, "subscriptions": subscriptions })
+        }
+        "aicodemirror-web" => {
+            let mut c_cr = cancellation.clone();
+            let mut c_prof = cancellation.clone();
+            let (cr_res, prof_res) = tokio::join!(
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_cr,
+                ),
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        part: Some("profile"),
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_prof,
+                ),
+            );
+            let credits = cr_res?;
+            let profile = match prof_res {
+                Ok(v) => v,
+                Err(
+                    err @ (ProviderHttpError::Canceled
+                    | ProviderHttpError::AuthRequired
+                    | ProviderHttpError::AccessDenied
+                    | ProviderHttpError::RateLimited
+                    | ProviderHttpError::RedirectRejected),
+                ) => {
+                    return Err(if canceled(cancellation) {
+                        ProviderHttpError::Canceled.into()
+                    } else {
+                        err.into()
+                    });
+                }
+                Err(_) => Value::Null,
+            };
+            json!({ "credits": credits, "profile": profile })
+        }
+        "copilot-api" => {
+            let mut c_main = cancellation.clone();
+            let mut c_user = cancellation.clone();
+            let (main_res, user_res) = tokio::join!(
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_main,
+                ),
+                transport.read(
+                    adapter,
+                    credential,
+                    ReadOptions {
+                        part: Some("user"),
+                        project,
+                        ..Default::default()
+                    },
+                    &mut c_user,
+                ),
+            );
+            let mut main = main_res?;
+            match user_res {
+                Ok(user) if user.is_object() => {
+                    if let Some(map) = main.as_object_mut() {
+                        map.insert("_user".to_owned(), user);
+                    }
+                }
+                Err(ProviderHttpError::Canceled) => {
+                    return Err(ProviderHttpError::Canceled.into());
+                }
+                _ => {}
+            }
+            main
+        }
         _ => {
             transport
                 .read(
@@ -610,36 +853,49 @@ async fn observe_with_cache(
                 .await?
         }
     };
+    let mut raw = raw;
     let resources = from_provider(
         adapter,
         &raw,
         &json!(iso_from_ms(clock())),
         AdapterOptions { complete_packages },
     )?;
+    if adapter == "muse-oauth" {
+        if let Some(key) = raw.get_mut("api_key") {
+            crate::provider_vault::wipe(key);
+        }
+    }
+    let account_name = discovered_name.or_else(|| {
+        crate::account_identity::extract_account_name(adapter, &raw, Some(credential), project)
+    });
     Ok(Observation {
         resources,
         identity_context,
+        account_name,
     })
 }
 
-fn select_scope<'a>(
+fn select_scope_with_label<'a>(
     adapter: &str,
     choices: &'a Value,
     requested: Option<&Value>,
-) -> Result<&'a str, ObservationError> {
+) -> Result<(&'a str, Option<String>), ObservationError> {
     let rows = choices
         .as_array()
         .filter(|rows| rows.len() <= 100)
         .ok_or(AdapterError::InvalidResponse)?;
     let mut valid = rows.iter().filter_map(|row| {
-        if adapter == "claude-web" {
+        let id = if adapter == "claude-web" {
             context::organization(&row["uuid"])
         } else {
             context::workspace(&row["id"])
-        }
+        }?;
+        let label = crate::account_identity::sanitize_value(&row["name"])
+            .or_else(|| crate::account_identity::sanitize_value(&row["slug"]));
+        Some((id, label))
     });
     let selected = match requested.filter(|value| truthy(value)) {
-        Some(requested) => valid.find(|candidate| requested.as_str() == Some(*candidate)),
+        Some(requested) => valid.find(|(candidate, _)| requested.as_str() == Some(*candidate)),
         None => valid.next().filter(|_| valid.next().is_none()),
     };
     selected.ok_or(ObservationError::OrganizationRequired)
@@ -1089,12 +1345,14 @@ mod tests {
             Ok(json!({ "billingCycleEnd": "1798675200000" })),
             Ok(json!({ "remainingBalanceCents": "500" })),
             Ok(json!({ "credential": { "token": "synthetic_xai_tok", "edgeBaseUrl": "https://commerce.grok.com" } })),
+            Ok(json!({ "email": "demo@cursor.sh" })),
             Ok(json!({ "config": { "creditUsagePercent": 25.0 } })),
         ]);
         let res = observe(&fake, "cursor-web", "WorkosCursorSessionToken=u%3A%3Aa.b.c", None, &mut cancel, || AT).await?;
-        assert_eq!(fake.calls.borrow().len(), 6);
-        assert_eq!(fake.calls.borrow()[5].0.as_deref(), Some("grokCredits"));
+        assert_eq!(fake.calls.borrow().len(), 7);
+        assert_eq!(fake.calls.borrow()[6].0.as_deref(), Some("grokCredits"));
         assert_eq!(res.resources["provider"], "cursor");
+        assert_eq!(res.account_name.as_deref(), Some("demo@cursor.sh"));
         Ok(())
     }
 
@@ -1110,6 +1368,7 @@ mod tests {
                 "planUsage": { "totalSpend": 500, "limit": 2000, "remaining": 1500, "totalPercentUsed": 25.0 }
             })),
             Ok(json!({ "remainingBalanceCents": "500" })),
+            Err(ProviderHttpError::RequestFailed),
             Err(ProviderHttpError::RequestFailed),
         ]);
         let res = observe(&fake, "cursor-web", "WorkosCursorSessionToken=u%3A%3Aa.b.c", None, &mut cancel, || AT).await?;
@@ -1127,11 +1386,132 @@ mod tests {
             Err(ProviderHttpError::AccessDenied),
             Err(ProviderHttpError::AccessDenied),
             Err(ProviderHttpError::AccessDenied),
+            Err(ProviderHttpError::AccessDenied),
         ]);
         let err = match observe(&fake, "cursor-web", "WorkosCursorSessionToken=u%3A%3Aa.b.c", None, &mut cancel, || AT).await {
             Err(err) => err,
             Ok(_) => panic!("metadata-only planInfo must not mask 403 as empty pools"),
         };
         assert_eq!(err.to_string(), "PROVIDER_ACCESS_DENIED");
+    }
+
+    #[tokio::test]
+    async fn seven_formerly_planned_agents_observe_and_parse_correctly(
+    ) -> Result<(), ObservationError> {
+        let (_owner, mut cancel) = watch::channel(false);
+
+        let qwen = Fake::new([Ok(json!({
+            "code": "200",
+            "data": {
+                "codingPlanInstanceInfos": [{
+                    "status": "VALID",
+                    "planName": "Coding Plan Pro",
+                    "instanceEndTime": "2027-01-01T00:00:00Z",
+                    "codingPlanQuotaInfo": {
+                        "per5HourUsedQuota": 150,
+                        "per5HourTotalQuota": 1000,
+                        "per5HourQuotaNextRefreshTime": "2026-12-01T05:00:00Z",
+                        "perWeekUsedQuota": 400,
+                        "perWeekTotalQuota": 2000,
+                        "perWeekQuotaNextRefreshTime": "2026-12-07T00:00:00Z"
+                    }
+                }]
+            }
+        }))]);
+        let r_qwen = observe(&qwen, "qwen-bailian-cn", "sk-sp-test", None, &mut cancel, || AT).await?;
+        assert_eq!(r_qwen.resources["provider"], "qwen");
+        assert_eq!(r_qwen.resources["pools"][0]["windows"][0]["usedPercent"], 15.0);
+
+        let mistral = Fake::new([
+            Ok(json!([{
+                "result": {
+                    "data": {
+                        "json": {
+                            "usagePercentage": 22.5,
+                            "resetAt": "2027-01-01T00:00:00Z"
+                        }
+                    }
+                }
+            }])),
+            Ok(json!({ "walletAmount": 15.0, "creditNotesAmount": 0.0, "ongoingUsageBalance": 2.5, "currency": "USD" })),
+        ]);
+        let r_mistral = observe(
+            &mistral,
+            "mistral-web",
+            "csrftoken=abc; ory_session_x=def",
+            None,
+            &mut cancel,
+            || AT,
+        )
+        .await?;
+        assert_eq!(r_mistral.resources["provider"], "mistral");
+        assert_eq!(mistral.calls.borrow().len(), 2);
+        assert_eq!(r_mistral.resources["pools"][0]["windows"][0]["usedPercent"], 22.5);
+        assert_eq!(r_mistral.resources["pools"][1]["balances"][0]["remaining"], "12.5");
+
+        let grok = Fake::new([
+            Ok(json!({
+                "config": {
+                    "creditUsagePercent": 18,
+                    "currentPeriod": { "start": "2026-10-01T00:00:00Z", "end": "2026-11-01T00:00:00Z" },
+                    "subscriptionTier": "Grok Build Pro",
+                    "prepaidBalance": { "val": 1250 }
+                }
+            })),
+            Ok(json!({ "plan": "Grok Build Pro" })),
+        ]);
+        let r_grok = observe(&grok, "grok-cli", "oidc-token-test", None, &mut cancel, || AT).await?;
+        assert_eq!(r_grok.resources["provider"], "grok");
+        assert_eq!(r_grok.resources["entitlement"]["plan"], "Grok Build Pro");
+        assert_eq!(r_grok.resources["pools"][1]["balances"][0]["remaining"], "12.5");
+
+        let cmd = Fake::new([
+            Ok(json!({
+                "credits": { "monthlyCredits": "18.5", "monthlyCreditsGranted": "25", "purchasedCredits": "10" },
+                "windowLimits": {
+                    "fiveHour": { "used": 40, "cap": 100, "resetAt": "2026-10-23T05:00:00Z" },
+                    "weekly": { "used": 200, "cap": 1000, "resetAt": "2026-10-30T00:00:00Z" }
+                }
+            })),
+            Ok(json!({ "success": true, "data": { "planId": "Command Pro", "status": "active", "currentPeriodEnd": "2026-11-23T00:00:00Z" } })),
+        ]);
+        let r_cmd = observe(&cmd, "commandcode-api", "cc_test_key", None, &mut cancel, || AT).await?;
+        assert_eq!(r_cmd.resources["provider"], "commandcode");
+        assert_eq!(r_cmd.resources["entitlement"]["plan"], "Command Pro");
+        assert_eq!(r_cmd.resources["pools"][0]["balances"][0]["remaining"], "18.5");
+
+        let amp = Fake::new([Ok(json!({
+            "ok": true,
+            "result": {
+                "displayText": "Amp Free: $8.20/$10 remaining (replenishes +$0.42/hour)\nIndividual credits: $15.00 remaining"
+            }
+        }))]);
+        let r_amp = observe(&amp, "amp-api", "sgamp_test", None, &mut cancel, || AT).await?;
+        assert_eq!(r_amp.resources["provider"], "amp");
+        assert_eq!(r_amp.resources["pools"][1]["balances"][0]["remaining"], "15");
+
+        let muse = Fake::new([Ok(json!({
+            "api_key": "DO-NOT-LEAK-INFERENCE-KEY",
+            "is_subs_active": true,
+            "subs_tier_name": "Muse Pro",
+            "subs_usage": {
+                "window": { "used_percent": 32.5, "resets_at": "2026-12-01T05:00:00Z" },
+                "weekly": { "used_percent": 12.0, "resets_at": "2026-12-07T00:00:00Z" }
+            }
+        }))]);
+        let r_muse = observe(&muse, "muse-oauth", "dca:test-token", None, &mut cancel, || AT).await?;
+        assert_eq!(r_muse.resources["provider"], "muse");
+        assert!(!stringify(&r_muse.resources).contains("DO-NOT-LEAK-INFERENCE-KEY"));
+        assert_eq!(r_muse.resources["pools"][0]["windows"][0]["usedPercent"], 32.5);
+
+        let acm = Fake::new([
+            Ok(json!({ "remainingCredits": "600.5", "totalCredits": "1000", "dailyUsed": 20, "dailyLimit": 100 })),
+            Ok(json!({ "plan": "Pro", "status": "active" })),
+        ]);
+        let r_acm = observe(&acm, "aicodemirror-web", "next-auth.session-token=tok", None, &mut cancel, || AT).await?;
+        assert_eq!(r_acm.resources["provider"], "aicodemirror");
+        assert_eq!(r_acm.resources["pools"][0]["windows"][0]["usedPercent"], 20.0);
+        assert_eq!(r_acm.resources["pools"][0]["balances"][0]["remaining"], "600.5");
+        Ok(())
     }
 }

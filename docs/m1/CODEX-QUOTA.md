@@ -22,7 +22,7 @@
 
 每个连接为随机 ID，独立 `CODEX_HOME` 位于本应用 `codex-homes/<id>`。传入 `cli_auth_credentials_store="keyring"`，不使用 file/auto 降级；授权由官方 CLI 管理。应用不读写 auth.json、不解析 JWT、不复制已有凭据。子进程不继承 API key、代理、旧 CODEX_HOME 等变量；analytics/feedback/更新关闭。主进程与 renderer 阻止联网，登录/额度网络由用户触发的专用 CLI 子进程完成。这里没有宣称子进程的全部实际域名请求已完成抓包验收。
 
-缓存 `quota-cache.json` 白名单：随机连接 ID、provider、用户备注、套餐、各额度窗口已用/剩余百分比、窗口分钟数、重置时间、最近成功读取时间、重置额度数，以及最近尝试、受控错误枚举、可重试时间。无邮箱、服务账号 ID、access/refresh token、登录 URL、对话内容。服务端账号 ID 仅在主进程内存用于当前运行的重复/变化判断，未知不推断。renderer 不接收授权 URL/凭据。日志不输出原始 CLI stdout/stderr/服务错误。
+缓存 `quota-cache.json` 白名单：随机连接 ID、provider、用户备注、本机用于区分多账号的脱敏登录展示名（仅来源于当前账号读取结果，严格剔除密钥前缀与内部 UUID/ID，不进入统计快照或导出）、套餐、各额度窗口已用/剩余百分比、窗口分钟数、重置时间、最近成功读取时间、重置额度数，以及最近尝试、受控错误枚举、可重试时间。无服务账号 ID、access/refresh token、登录 URL、对话内容。服务端账号 ID 仅在主进程内存用于当前运行的重复/变化判断，未知不推断。renderer 不接收授权 URL/凭据。日志不输出原始 CLI stdout/stderr/服务错误。
 
 `AccountQuotaV1` 与 `UsageSnapshotV1` 分开。优先 `rateLimitsByLimitId`，否则兼容 `rateLimits`；同一 bucket 的 primary/secondary 分别展示，剩余=100-已用（最低0），不是 token 推算。null/缺失显示未知。重置时间经过不会自动置满，必须重新读取。超过10分钟或重启缓存标记需要刷新。各窗口不能相加；本地 token 历史无法确定账号时不做归属。
 

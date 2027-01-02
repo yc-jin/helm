@@ -39,7 +39,8 @@ function validGatewayBaseUrl(raw) {
 function secretContext(value, adapter = null) {
   if (value == null) return null;
   if (typeof value === 'string') return /^[a-z][a-z0-9-]{4,98}[a-z0-9]$/.test(value) ? value : undefined;
-  if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['userAgent', 'organization', 'workspace', 'baseUrl', 'userId', 'discover', 'clientHome', 'oauth', 'desktop', 'cursor', 'zcode', 'console', 'deviceGrant'].includes(key))) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['userAgent', 'organization', 'workspace', 'baseUrl', 'userId', 'discover', 'clientHome', 'oauth', 'desktop', 'cursor', 'zcode', 'console', 'deviceGrant', 'accountName'].includes(key))) return undefined;
+  if (value.accountName !== undefined && !require('./account-identity').sanitizeAccountName(value.accountName)) return undefined;
   if (value.console !== undefined && !require('./opencode-console-login').consoleContext(value.console)) return undefined;
   if (value.deviceGrant !== undefined && (value.deviceGrant !== true || !value.console || value.oauth?.clientId !== 'opencode-cli' || value.oauth?.clientSecret !== undefined)) return undefined;
   if (value.desktop !== undefined && !require('./workbuddy-client').desktopContext(value.desktop)) return undefined;

@@ -46,4 +46,16 @@ function parse(raw) {
   if (!pools.length) throw Error('PROVIDER_QUOTA_UNAVAILABLE');
   return { pools, plan, incomplete, entitlementState, validUntil };
 }
-module.exports = { parse };
+async function read({ adapter, credential, signal, project, transport }) {
+  const [primary, user] = await Promise.all([
+    transport(adapter, credential, { signal, project }),
+    transport(adapter, credential, { signal, project, part: 'user' }).catch(error => {
+      if (signal?.aborted || error?.message === 'PROVIDER_CANCELED') throw error;
+      return null;
+    }),
+  ]);
+  if (record(primary) && record(user)) return { raw: { ...primary, _user: user } };
+  return { raw: primary };
+}
+
+module.exports = { parse, read };

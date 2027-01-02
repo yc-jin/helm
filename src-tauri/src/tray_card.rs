@@ -627,11 +627,34 @@ pub(crate) fn build_mini_quota_rows(accounts: &[Value]) -> Vec<Value> {
             continue;
         };
         let agent_name = catalog[agent]["name"].as_str().unwrap_or(agent).to_owned();
-        let raw_alias = account["alias"]
+        let observed_name = account["accountName"]
             .as_str()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .filter(|s| !s.is_empty());
+        let raw_alias_only = account["alias"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let is_generic_alias = |a: &str| {
+            a.eq_ignore_ascii_case(&agent_name)
+                || a.eq_ignore_ascii_case(agent)
+                || a == "Codex 账号"
+                || a == "GitHub Copilot"
+                || a == "DeepSeek Harness"
+                || a == "个人账号"
+                || a == "个人积分"
+                || a.ends_with("账号")
+                || a.ends_with("账户")
+                || a.starts_with("账号 ")
+        };
+        let raw_alias = match (raw_alias_only, observed_name) {
+            (Some(a), Some(name)) if !is_generic_alias(a) && !a.eq_ignore_ascii_case(name) => {
+                Some(format!("{a} · {name}"))
+            }
+            (_, Some(name)) => Some(name.to_owned()),
+            (Some(a), None) => Some(a.to_owned()),
+            (None, None) => None,
+        };
         let plan = account["plan"]
             .as_str()
             .or_else(|| quota["entitlement"]["plan"].as_str())

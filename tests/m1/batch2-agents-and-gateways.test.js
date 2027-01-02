@@ -14,9 +14,10 @@ const { transcript } = require('../../src/m1/transcript');
 const { capabilities, routes } = require('../../src/quota/provider-catalog');
 const { validGatewayBaseUrl } = require('../../src/quota/provider-secret-store');
 const { readProvider } = require('../../src/quota/provider-http');
+const { quotaJSON } = require('../../src/quota/quota-json');
 const { fromProvider } = require('../../src/quota/provider-resources');
 const { readClientCredential } = require('../../src/quota/provider-client-login');
-const { ProviderQuotaService } = require('../../src/quota/provider-service');
+const { ProviderQuotaService, guideUrlFor } = require('../../src/quota/provider-service');
 const { remove } = require('./temp');
 
 const QUOTA_ONLY_IDS = [
@@ -411,4 +412,260 @@ test('gateway adapter edge contracts: honest null usage, sanitized MiniMax pool 
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(service.contexts.has(id), false);
   assert.deepEqual(seenProjects.at(-1), null);
+});
+
+test('all 7 formerly planned agents expose real quota readers, parsers, local discovery, and zero planned entries', async t => {
+  const at = '2026-10-23T00:00:00.000Z';
+  const caps = capabilities();
+  assert.deepEqual(caps.filter(c => c.mode === 'planned'), [], 'zero providers remain in planned state');
+  for (const p of ['qwen', 'mistral', 'grok', 'commandcode', 'amp', 'muse', 'aicodemirror']) {
+    const cap = caps.find(c => c.provider === p);
+    assert.ok(cap && cap.adapters.length >= 1, `${p} must expose at least one live adapter`);
+  }
+
+  // 1. Qwen Bailian Coding Plan (nested embedded JSON envelope)
+  const qwenRes = fromProvider('qwen-bailian-cn', {
+    code: 200,
+    data: JSON.stringify({
+      codingPlanInstanceInfos: [
+        {
+          status: 'ACTIVE',
+          planName: 'Bailian Pro Coding Plan',
+          codingPlanQuotaInfo: {
+            per5HourUsedQuota: 25,
+            per5HourTotalQuota: 100,
+            per5HourQuotaNextRefreshTime: '2026-10-23T05:00:00Z',
+            perWeekUsedQuota: 150,
+            perWeekTotalQuota: 500,
+            perWeekQuotaNextRefreshTime: '2026-10-28T00:00:00Z'
+          }
+        }
+      ]
+    })
+  }, at);
+  assert.equal(qwenRes.entitlement.plan, 'Bailian Pro Coding Plan');
+  assert.equal(qwenRes.entitlement.state, 'active');
+  assert.equal(qwenRes.pools[0].windows.length, 2);
+  assert.equal(qwenRes.pools[0].windows[0].usedPercent, 25);
+  assert.equal(qwenRes.pools[0].windows[1].usedPercent, 30);
+
+  // 2. Mistral Vibe + wallet credits
+  const mistralRes = fromProvider('mistral-web', {
+    vibe: [{ result: { data: { json: { usagePercentage: 42.5, resetAt: '2026-11-01T00:00:00Z' } } } }],
+    credits: { walletAmount: 20, creditNotesAmount: 5, ongoingUsageBalance: 3.5, currency: 'EUR' }
+  }, at);
+  assert.equal(mistralRes.pools.length, 2);
+  assert.equal(mistralRes.pools[0].windows[0].usedPercent, 42.5);
+  assert.equal(mistralRes.pools[1].balances[0].currency, 'EUR');
+  assert.equal(mistralRes.pools[1].balances[0].remaining, '21.5');
+
+  // 3. Grok CLI credits + prepaid balance
+  const grokRes = fromProvider('grok-cli', {
+    billing: {
+      config: {
+        creditUsagePercent: 18,
+        currentPeriod: { start: '2026-10-01T00:00:00Z', end: '2026-11-01T00:00:00Z' },
+        subscriptionTier: 'SuperGrok',
+        prepaidBalance: { val: 1250 }
+      }
+    },
+    settings: null
+  }, at);
+  assert.equal(grokRes.entitlement.plan, 'SuperGrok');
+  assert.equal(grokRes.pools[0].windows[0].usedPercent, 18);
+  assert.equal(grokRes.pools[1].balances[0].remaining, '12.5');
+
+  // 4. Command Code billing + subscriptions (exercising quotaJSON exact decimal preservation)
+  const ccRes = fromProvider('commandcode-api', quotaJSON(JSON.stringify({
+    credits: {
+      credits: { monthlyCredits: 18.5, monthlyCreditsGranted: 25, purchasedCredits: 10 },
+      windowLimits: {
+        fiveHour: { used: 40, cap: 100, resetAt: '2026-10-23T05:00:00Z' },
+        weekly: { used: 200, cap: 1000, resetAt: '2026-10-30T00:00:00Z' }
+      }
+    },
+    subscriptions: { success: true, data: { planId: 'max', status: 'active', currentPeriodEnd: '2026-11-23T00:00:00Z' } }
+  })), at);
+  assert.equal(ccRes.entitlement.plan, 'max');
+  assert.equal(ccRes.entitlement.state, 'active');
+  assert.equal(ccRes.pools[0].windows[0].usedPercent, 40);
+  assert.equal(ccRes.pools[0].windows[1].usedPercent, 20);
+  assert.equal(ccRes.pools[0].balances[0].remaining, '18.5');
+  assert.equal(ccRes.pools[0].balances[1].remaining, '10');
+
+  // 5. Amp userDisplayBalanceInfo text parser
+  const ampRes = fromProvider('amp-api', {
+    ok: true,
+    result: {
+      displayText: [
+        'Signed in as demo@example.com',
+        'Amp Pro Tier: agent usage $12.50 of $50 remaining, orb usage 2h of 10h a1.small orb hours remaining, period 2026-10-01 to 2026-11-01, resets upon renewal in 9 days',
+        'Amp Free: $4.00 / $10.00 remaining (replenishes +$0.50/hour)',
+        'Individual credits: $15.25 remaining',
+        'Workspace Acme: $88 remaining'
+      ].join('\n')
+    }
+  }, at);
+  assert.equal(ampRes.entitlement.plan, 'Pro');
+  assert.equal(ampRes.pools[0].windows[0].usedPercent, 75);
+  assert.equal(ampRes.pools[0].windows[1].usedPercent, 80);
+  assert.equal(ampRes.pools[1].windows[0].usedPercent, 60);
+  assert.equal(ampRes.pools[2].balances[0].remaining, '15.25');
+  assert.equal(ampRes.pools[2].balances[1].remaining, '88');
+
+  // 6. Muse OAuth strictly ignores any inference API key in response
+  const museRes = fromProvider('muse-oauth', {
+    is_subs_active: true,
+    subs_tier_name: 'Muse Pro',
+    api_key: 'LLM|DO_NOT_EVER_PERSIST_THIS_SECRET',
+    subs_usage: {
+      window: { used_percent: 33, resets_at: 1792731600 },
+      weekly: { used_percent: 12, resets_at: 1793250000 }
+    }
+  }, at);
+  assert.equal(museRes.entitlement.plan, 'Muse Pro');
+  assert.equal(museRes.entitlement.state, 'active');
+  assert.equal(museRes.pools[0].windows[0].usedPercent, 33);
+  assert.equal(museRes.pools[0].windows[1].usedPercent, 12);
+  assert.equal(JSON.stringify(museRes).includes('DO_NOT_EVER_PERSIST'), false);
+
+  // 7. AICodeMirror web credits + profile
+  const acmRes = fromProvider('aicodemirror-web', {
+    credits: { remainingCredits: 4200, totalCredits: 10000, usedCredits: 5800, paygoCredits: 500 },
+    profile: { planName: 'PRO', status: 'active', expiresAt: '2026-11-23T00:00:00Z' }
+  }, at);
+  assert.equal(acmRes.entitlement.plan, 'PRO');
+  assert.equal(acmRes.entitlement.state, 'active');
+  assert.equal(acmRes.pools[0].balances[0].remaining, '4200');
+  assert.equal(acmRes.pools[0].balances[1].remaining, '500');
+
+  // Local explicit-connect discovery for Grok, Command Code, Amp, Muse, Qwen
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'helm-b2-local-auth-'));
+  t.after(() => remove(fakeHome));
+  writeFile(path.join(fakeHome, '.grok/auth.json'), {
+    'https://auth.x.ai::supergrok': { key: 'grok_oidc_synthetic_token_12345', auth_mode: 'oidc' }
+  });
+  writeFile(path.join(fakeHome, '.commandcode/auth.json'), { apiKey: 'cc_synthetic_key_12345' });
+  writeFile(path.join(fakeHome, '.local/share/amp/secrets.json'), { 'apiKey@https://ampcode.com/': 'amp_synthetic_key_12345' });
+  writeFile(path.join(fakeHome, '.config/muse/auth.json'), { providers: { meta: { access_token: 'dca:muse_synthetic_token_12345' } } });
+
+  assert.equal(readClientCredential('grok-cli', fakeHome, {})?.credential, 'grok_oidc_synthetic_token_12345');
+  assert.equal(readClientCredential('commandcode-api', fakeHome, {})?.credential, 'cc_synthetic_key_12345');
+  assert.equal(readClientCredential('amp-api', fakeHome, {})?.credential, 'amp_synthetic_key_12345');
+  assert.equal(readClientCredential('muse-oauth', fakeHome, {})?.credential, 'dca:muse_synthetic_token_12345');
+  assert.equal(readClientCredential('qwen-bailian-cn', fakeHome, { DASHSCOPE_API_KEY: 'sk-dashscope-synthetic' })?.credential, 'sk-dashscope-synthetic');
+
+  // Verify Mistral console cookie scoping in HTTP layer
+  const captures = [];
+  const transport = makeTransport(200, '{}', captures);
+  await readProvider('mistral-web', 'ory_session_1=abc123; csrftoken=csrf999; unrelated_admin=secret_admin', { get: transport });
+  assert.equal(captures[0].options.headers.Cookie, 'ory_session_1=abc123; csrftoken=csrf999');
+  assert.equal(captures[0].options.headers['X-CSRFToken'], 'csrf999');
+});
+
+test('account-identity extracts real login names across agents, rejects secrets/UUIDs, and persists across restart', async t => {
+  const { sanitizeAccountName, extractAccountName } = require('../../src/quota/account-identity');
+  const { observeProvider } = require('../../src/quota/provider-observation');
+  const { buildDaemonQuota } = require('../../src/quota/antigravity-daemon');
+
+  assert.equal(sanitizeAccountName('  alice@example.com  '), 'alice@example.com');
+  assert.equal(sanitizeAccountName('sk-1234567890abcdef'), null);
+  assert.equal(sanitizeAccountName('ghp_abc1234567890'), null);
+  assert.equal(sanitizeAccountName('dca:secret'), null);
+  assert.equal(sanitizeAccountName('11111111-2222-4333-8444-555555555555'), null);
+  assert.equal(sanitizeAccountName('user_01JABCDEF123456'), null);
+
+  // Amp Signed in as
+  assert.equal(extractAccountName('amp-api', { result: { displayText: 'Signed in as demo@amp.dev (Pro)\nAmp Free: $8/$10 remaining' } }), 'demo@amp.dev');
+
+  // Cursor JWT fallback & authMe
+  const jwtPayload = Buffer.from(JSON.stringify({ sub: 'auth0|1', email: 'cursor@example.com' })).toString('base64url');
+  assert.equal(extractAccountName('cursor-web', {}, `WorkosCursorSessionToken=user_1%3A%3Aaaa.${jwtPayload}.ccc`), 'cursor@example.com');
+  assert.equal(extractAccountName('cursor-web', { _authMe: { email: 'me@cursor.sh' } }), 'me@cursor.sh');
+
+  // Antigravity daemon userStatus email
+  const agy = buildDaemonQuota(
+    { groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'g-5h', displayName: '5h', remainingFraction: 0.7 }] }] },
+    { userStatus: { email: 'agy-work@gmail.com', userTier: { name: 'Pro' } } },
+    '2026-10-23T00:00:00.000Z'
+  );
+  assert.equal(agy.accountName, 'agy-work@gmail.com');
+
+  // observeProvider attaches Copilot login & Claude org name without leaking UUID into resources
+  const signal = new AbortController().signal;
+  const copilotObs = await observeProvider('copilot-api', 'gho_synthetic', { signal }, {
+    transport: async (_a, _c, opts) => opts.part === 'user'
+      ? { login: 'octocat', name: 'The Octocat' }
+      : { copilot_plan: 'individual', quota_snapshots: { chat: { percent_remaining: 80, entitlement: 100 } } }
+  });
+  assert.equal(copilotObs.accountName, 'octocat');
+
+  const orgUuid = '11111111-2222-4333-8444-555555555555';
+  const claudeObs = await observeProvider('claude-web', 'sessionKey=synthetic', { signal }, {
+    transport: async (_a, _c, opts) => opts.organization
+      ? { five_hour: { utilization: 25 } }
+      : [{ uuid: orgUuid, name: 'Acme Workspace' }]
+  });
+  assert.equal(claudeObs.accountName, 'Acme Workspace');
+  assert(!JSON.stringify(claudeObs.resources).includes(orgUuid));
+
+  // Persistence across ProviderQuotaService restart
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'helm-acct-name-'));
+  t.after(() => remove(dir));
+  const at = '2026-10-23T00:00:00.000Z';
+  const service = new ProviderQuotaService(dir, {
+    now: () => Date.parse(at),
+    run: async () => ({
+      resources: fromProvider('deepseek-api', { is_available: true, balance_infos: [{ currency: 'CNY', total_balance: '10.00' }] }, at),
+      accountName: 'deepseek-alice@example.com'
+    })
+  });
+  await service.connect({ adapter: 'deepseek-api', alias: 'DeepSeek', credential: 'sk-synthetic' });
+  await service.tail;
+  assert.equal(service.state().accounts[0].accountName, 'deepseek-alice@example.com');
+  await service.close();
+
+  const reloaded = new ProviderQuotaService(dir, { now: () => Date.parse(at) });
+  assert.equal(reloaded.state().accounts[0].accountName, 'deepseek-alice@example.com');
+  await reloaded.close();
+});
+
+test('replacing or resupplying a connection clears stale accountName when new observation has none', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'helm-acct-clear-'));
+  t.after(() => remove(dir));
+  const at = '2026-10-23T00:00:00.000Z';
+  let observedName = 'first-account@example.com';
+  const service = new ProviderQuotaService(dir, {
+    now: () => Date.parse(at),
+    run: async () => ({
+      resources: fromProvider('deepseek-api', { is_available: true, balance_infos: [{ currency: 'CNY', total_balance: '10.00' }] }, at),
+      ...(observedName ? { accountName: observedName } : {})
+    })
+  });
+  await service.connect({ adapter: 'deepseek-api', alias: 'DeepSeek', credential: 'sk-first' });
+  await service.tail;
+  const id = service.state().accounts[0].id;
+  assert.equal(service.state().accounts[0].accountName, 'first-account@example.com');
+
+  observedName = null;
+  await service.supply(id, 'sk-second-nameless');
+  await service.tail;
+  assert.equal(service.state().accounts[0].accountName, undefined, 'supply() must clear stale accountName when replacement returns none');
+  await service.close();
+
+  const reloaded = new ProviderQuotaService(dir, { now: () => Date.parse(at) });
+  assert.equal(reloaded.state().accounts[0].accountName, undefined, 'cleared accountName must not resurrect after restart');
+  await reloaded.close();
+});
+
+test('every quota route resolves a dedicated vendor guide URL without z.ai wildcard fallback', () => {
+  const newlyEnabled = new Set(['qwen', 'mistral', 'grok', 'commandcode', 'amp', 'muse', 'aicodemirror']);
+  for (const [adapterId, route] of Object.entries(routes)) {
+    const url = guideUrlFor(adapterId);
+    assert.ok(url && /^https:\/\//.test(url), `${adapterId} must resolve a valid HTTPS guide URL (got ${url})`);
+    if (newlyEnabled.has(route.provider)) {
+      assert.equal(url.includes('z.ai'), false, `${adapterId} (${route.provider}) must not fall back to z.ai (got ${url})`);
+    }
+  }
+  assert.equal(guideUrlFor('non-existent-route'), null);
 });

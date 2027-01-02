@@ -29,7 +29,7 @@ test('successful ZCode empty bucket response preserves encrypted login and unkno
   assert.throws(() => fromProvider('opencode-go', { usage: {} }, now()), /QUOTA_UNAVAILABLE/);
 });
 test('all connected built-ins expose a connection route and every provider source remains explicit', () => {
-  const all = capabilities().filter(row => row.mode !== 'planned'); assert.equal(all.length, 28);
+  const all = capabilities().filter(row => row.mode !== 'planned'); assert.equal(all.length, 35);
   for (const item of all) assert(item.provider === 'codex' || item.adapters.some(route => route.websiteLogin || route.clientLogin || route.customBaseUrl), item.provider);
   assert(all.find(row => row.provider === 'gemini').adapters.some(row => row.id === 'gemini-web'));
 });

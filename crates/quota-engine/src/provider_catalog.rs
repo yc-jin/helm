@@ -124,6 +124,12 @@ fn adapter(id: &str, route: &Value) -> Result<AdapterCapability, InvalidCatalog>
                 | "zenmux-subscription"
                 | "aihubmix-key"
                 | "devin-enterprise"
+                | "qwen-bailian-cn"
+                | "qwen-bailian-intl"
+                | "grok-cli"
+                | "commandcode-api"
+                | "amp-api"
+                | "muse-oauth"
         )
         .then(|| "key".to_owned()),
         kind: route["kind"].as_str().unwrap_or("http").to_owned(),

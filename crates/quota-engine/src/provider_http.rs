@@ -193,6 +193,25 @@ fn extract_cookie_value<'a>(cookie: &'a str, target: &str) -> Option<&'a str> {
     None
 }
 
+fn mistral_console_cookie(cookie: &str) -> String {
+    let mut kept = Vec::new();
+    for part in cookie.split(';') {
+        if let Some((name, val)) = part.split_once('=') {
+            let name = name.trim();
+            let val = val.trim();
+            let low = name.to_ascii_lowercase();
+            if !val.is_empty() && (low == "csrftoken" || low.starts_with("ory_session_")) {
+                kept.push(format!("{name}={val}"));
+            }
+        }
+    }
+    if kept.is_empty() {
+        cookie.to_owned()
+    } else {
+        kept.join("; ")
+    }
+}
+
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Result<[u8; 32], ProviderHttpError> {
     let mut mac = <Hmac<Sha256>>::new_from_slice(key).map_err(|_| ActionInvalid)?;
     mac.update(data);
@@ -339,8 +358,10 @@ fn prepare(
         return Err(ActionInvalid);
     }
     let cursor_events = adapter == "cursor-web" && options.part == Some("usageEvents");
+    let cursor_auth_me = adapter == "cursor-web" && options.part == Some("authMe");
     let cursor_grok_grpc = adapter == "cursor-web" && options.part == Some("grokCredits");
-    let cursor_rpc = adapter == "cursor-web" && options.part.is_some() && !cursor_events;
+    let cursor_rpc =
+        adapter == "cursor-web" && options.part.is_some() && !cursor_events && !cursor_auth_me;
     let cursor_rpc_url = if cursor_grok_grpc {
         let edge = project["edgeBaseUrl"]
             .as_str()
@@ -371,7 +392,12 @@ fn prepare(
         credential_header(&mut headers, header::AUTHORIZATION, bearer.as_str())?;
         insert(&mut headers, "connect-protocol-version", "1")?;
     } else if route["kind"] == "cookie" {
-        credential_header(&mut headers, header::COOKIE, token.as_str())?;
+        if adapter == "mistral-web" && options.part.is_none() {
+            let scoped = Zeroizing::new(mistral_console_cookie(token.as_str()));
+            credential_header(&mut headers, header::COOKIE, scoped.as_str())?;
+        } else {
+            credential_header(&mut headers, header::COOKIE, token.as_str())?;
+        }
     } else if adapter == "volcengine-ark-api" {
         // Signed via Volcengine Signature V4 below once URL & body are ready.
     } else {
@@ -501,6 +527,44 @@ fn prepare(
                 credential_header(&mut headers, HeaderName::from_static("x-csrf-token"), csrf)?;
             }
         }
+        "qwen-bailian-cn" => {
+            credential_header(&mut headers, HeaderName::from_static("x-api-key"), token.as_str())?;
+            credential_header(&mut headers, HeaderName::from_static("x-dashscope-api-key"), token.as_str())?;
+            insert(&mut headers, "origin", "https://bailian.console.aliyun.com")?;
+            insert(&mut headers, "referer", "https://bailian.console.aliyun.com/cn-beijing/?tab=model")?;
+        }
+        "qwen-bailian-intl" => {
+            credential_header(&mut headers, HeaderName::from_static("x-api-key"), token.as_str())?;
+            credential_header(&mut headers, HeaderName::from_static("x-dashscope-api-key"), token.as_str())?;
+            insert(&mut headers, "origin", "https://modelstudio.console.alibabacloud.com")?;
+            insert(&mut headers, "referer", "https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=coding-plan")?;
+        }
+        "mistral-web" => {
+            if options.part == Some("credits") {
+                insert(&mut headers, "origin", "https://admin.mistral.ai")?;
+                insert(&mut headers, "referer", "https://admin.mistral.ai/organization/billing")?;
+            } else {
+                insert(&mut headers, "origin", "https://console.mistral.ai")?;
+                insert(&mut headers, "referer", "https://console.mistral.ai/")?;
+            }
+            if let Some(csrf) = extract_cookie_value(token.as_str(), "csrftoken") {
+                credential_header(&mut headers, HeaderName::from_static("x-csrftoken"), csrf)?;
+            }
+        }
+        "grok-cli" => {
+            insert(&mut headers, "x-xai-token-auth", "xai-grok-cli")?;
+        }
+        "commandcode-web" => {
+            insert(&mut headers, "origin", "https://commandcode.ai")?;
+            insert(&mut headers, "referer", "https://commandcode.ai/")?;
+        }
+        "muse-oauth" => {
+            insert(&mut headers, "x-api-version", "1.0.0")?;
+        }
+        "aicodemirror-web" => {
+            insert(&mut headers, "origin", "https://www.aicodemirror.com")?;
+            insert(&mut headers, "referer", "https://www.aicodemirror.com/dashboard")?;
+        }
         "droid-api" => {
             if let Some(org) = project.get("organization").filter(|v| !v.is_null()) {
                 let org_id = context::factory_org_id(org).ok_or(ActionInvalid)?;
@@ -571,7 +635,15 @@ fn prepare(
             insert(&mut headers, "content-length", &FRAME.len().to_string())?;
             *request.body_mut() = Some(FRAME.to_vec().into());
         } else {
-            let payload = if cursor_events {
+            let payload = if adapter == "qwen-bailian-cn" {
+                json!({"queryCodingPlanInstanceInfoRequest":{"commodityCode":"sfm_codingplan_public_cn"}})
+            } else if adapter == "qwen-bailian-intl" {
+                json!({"queryCodingPlanInstanceInfoRequest":{"commodityCode":"sfm_codingplan_public_intl"}})
+            } else if adapter == "amp-api" {
+                json!({"method":"userDisplayBalanceInfo","params":{}})
+            } else if adapter == "muse-oauth" {
+                json!({"onboard":false})
+            } else if cursor_events {
                 let page = project["page"].as_u64().filter(|&p| (1..=20).contains(&p)).unwrap_or(1);
                 let page_size = project["pageSize"].as_u64().filter(|&n| (1..=200).contains(&n)).unwrap_or(100);
                 json!({"teamId": 0, "page": page, "pageSize": page_size})
@@ -1005,7 +1077,7 @@ mod tests {
             'sub2api-account': {baseUrl:'https://sub2.example.com'},
             'devin-enterprise': {baseUrl:'https://devin.example.com'},
           };
-          const cookies = {'cursor-web':'WorkosCursorSessionToken=user_synthetic%3A%3Aaaa.bbb.ccc','claude-web':'sessionKey=synthetic_key','mimo-web':'api-platform_serviceToken=synthetic_key; userId=test_user','volcengine-ark-web':'sessionid=synthetic_key; csrfToken=synthetic_csrf'};
+          const cookies = {'cursor-web':'WorkosCursorSessionToken=user_synthetic%3A%3Aaaa.bbb.ccc','claude-web':'sessionKey=synthetic_key','mimo-web':'api-platform_serviceToken=synthetic_key; userId=test_user','volcengine-ark-web':'sessionid=synthetic_key; csrfToken=synthetic_csrf','mistral-web':'ory_session_demo=synthetic_ory; csrftoken=synthetic_csrf; extra_admin=ignored','commandcode-web':'better-auth.session_token=synthetic_cc','aicodemirror-web':'next-auth.session-token=synthetic_acm'};
           function capture(call) {
             let observed;
             const mock = (url, {method, headers}, consume) => {

@@ -49,13 +49,15 @@ async function read({ adapter, credential, signal, project, transport }) {
       return null;
     }
   };
-  const [planInfo, periodUsage, prepaid, xaiToken] = await Promise.all([
+  const [planInfo, periodUsage, prepaid, xaiToken, authMe] = await Promise.all([
     tryPart('planInfo', undefined),
     tryPart('periodUsage', undefined),
     tryPart('prepaid', undefined),
     tryPart('xaiToken', undefined),
+    tryPart('authMe', undefined),
   ]);
   if (record(planInfo)) raw._planInfo = planInfo;
+  if (record(authMe)) raw._authMe = authMe;
   if (record(periodUsage)) { raw._periodUsage = periodUsage; rpcHits++; }
   if (record(prepaid)) { raw._prepaid = prepaid; rpcHits++; }
   const cred = record(xaiToken?.credential) ? xaiToken.credential : null;

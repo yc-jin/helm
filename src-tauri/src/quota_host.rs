@@ -156,6 +156,7 @@ impl QuotaHost {
                 observation: Observation {
                     resources,
                     identity_context: None,
+                    account_name: None,
                 },
                 renewed: None,
             });
@@ -187,6 +188,7 @@ impl QuotaHost {
                                 observation: Observation {
                                     resources,
                                     identity_context: None,
+                                    account_name: probed.account_name,
                                 },
                                 renewed: None,
                             });
@@ -197,6 +199,7 @@ impl QuotaHost {
             let (profiles, tools) = self.cli_paths().ok_or(ProviderHttpError::ActionInvalid)?;
             let cancel_check = request.cancellation.clone();
             let secret = request.secret;
+            let secret_for_userinfo = Arc::clone(&secret);
             let cli_result = tauri::async_runtime::spawn_blocking(move || {
                 provider_antigravity_cli::observe(&profiles, &tools, &secret, || {
                     *cancel_check.borrow() || cancel_check.has_changed().is_err()
@@ -205,7 +208,24 @@ impl QuotaHost {
             .await
             .map_err(|_| ObservationError::ClientUnsupported)?;
             match cli_result {
-                Ok(result) => return Ok(result),
+                Ok(mut result) => {
+                    if result.observation.account_name.is_none() && !*request.cancellation.borrow() {
+                        let token_ref = result
+                            .renewed
+                            .as_ref()
+                            .map(|s| s.credential.as_str())
+                            .unwrap_or(secret_for_userinfo.credential.as_str());
+                        let resolved = tokio::select! {
+                            biased;
+                            _ = request.cancellation.wait_for(|canceled| *canceled) => None,
+                            name = quota_engine::account_identity::google_userinfo_account_name(token_ref) => name,
+                        };
+                        if resolved.is_some() {
+                            result.observation.account_name = resolved;
+                        }
+                    }
+                    return Ok(result);
+                }
                 Err(err @ ObservationError::ClientUnsupported)
                     if self.accounts.count_by_adapter("antigravity-cli") == 1
                         && !*request.cancellation.borrow() =>
@@ -229,6 +249,7 @@ impl QuotaHost {
                                     observation: Observation {
                                         resources,
                                         identity_context: None,
+                                        account_name: probed.account_name,
                                     },
                                     renewed: None,
                                 });
@@ -414,6 +435,25 @@ impl QuotaHost {
         if request.adapter == "cursor-web" {
             let active_cred = renewed.as_ref().unwrap_or(&request.secret).credential.as_str().to_owned();
             self.spawn_cursor_usage_sync(active_cred);
+        }
+        let mut observation = observation;
+        if request.adapter == "gemini-code-assist"
+            && observation.account_name.is_none()
+            && !*request.cancellation.borrow()
+        {
+            let active_cred = renewed
+                .as_ref()
+                .unwrap_or(&request.secret)
+                .credential
+                .as_str();
+            let resolved = tokio::select! {
+                biased;
+                _ = request.cancellation.wait_for(|canceled| *canceled) => None,
+                name = quota_engine::account_identity::google_userinfo_account_name(active_cred) => name,
+            };
+            if resolved.is_some() {
+                observation.account_name = resolved;
+            }
         }
         Ok(ReadResult {
             observation,
@@ -1412,7 +1452,7 @@ async fn client_login_inner(
         })
         .await
         .map_err(|_| AccountError::ClientUnavailable)?;
-        let (secret, quota) = match initial {
+        let (secret, mut quota) = match initial {
             Ok(pair) => pair,
             Err(AccountError::ClientUnavailable) => {
                 let cancel_bridge =
@@ -1454,6 +1494,21 @@ async fn client_login_inner(
         };
         if *canceled.borrow() {
             return Err(AccountError::Canceled);
+        }
+        if quota.observation.account_name.is_none() {
+            let token_ref = quota
+                .renewed
+                .as_ref()
+                .map(|s| s.credential.as_str())
+                .unwrap_or(secret.credential.as_str());
+            let resolved = tokio::select! {
+                biased;
+                _ = canceled.wait_for(|cancel| *cancel) => None,
+                name = quota_engine::account_identity::google_userinfo_account_name(token_ref) => name,
+            };
+            if resolved.is_some() {
+                quota.observation.account_name = resolved;
+            }
         }
         return host
             .accounts
@@ -1593,8 +1648,17 @@ pub async fn quota_provider_guide(
         (_, Some("newapi")) => Some("https://docs.newapi.pro"),
         (_, Some("sub2api")) => Some("https://github.com/Wei-Shaw/sub2api"),
         (_, Some("devin")) => Some("https://docs.devin.ai/api-reference/overview"),
+        ("qwen-bailian-cn", _) => Some("https://bailian.console.aliyun.com/"),
+        ("qwen-bailian-intl", _) => Some("https://modelstudio.console.alibabacloud.com/"),
+        (_, Some("mistral")) => Some("https://admin.mistral.ai/organization/billing"),
+        (_, Some("grok")) => Some("https://console.x.ai"),
+        (_, Some("commandcode")) => Some("https://commandcode.ai/dashboard"),
+        (_, Some("amp")) => Some("https://ampcode.com/settings"),
+        (_, Some("muse")) => Some("https://www.meta.ai"),
+        (_, Some("aicodemirror")) => Some("https://www.aicodemirror.com/dashboard"),
+        (_, Some("zcode")) => Some("https://zcode.z.ai"),
         ("zai-cn", _) => Some("https://bigmodel.cn/coding-plan/personal/usage"),
-        (_, Some(_)) => Some("https://z.ai/manage-apikey/coding-plan/personal/my-plan"),
+        ("zai-global", _) => Some("https://z.ai/manage-apikey/coding-plan/personal/my-plan"),
         _ => None,
     };
     let result = match url {

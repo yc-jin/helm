@@ -35,6 +35,7 @@ pub struct HubConfig {
 pub struct DaemonProbeResult {
     pub quota: Option<Value>,
     pub model_labels: BTreeMap<String, String>,
+    pub account_name: Option<String>,
     pub pid: u32,
     pub port: u16,
     pub tls: bool,
@@ -258,10 +259,12 @@ async fn probe_port(
     let summary_val = summary.unwrap_or(Value::Null);
     let status_val = status.unwrap_or(Value::Null);
     let (quota, model_labels) = build_daemon_quota(&summary_val, &status_val, fetched_at)?;
+    let account_name = extract_daemon_account_name(&status_val);
     if quota.is_some() || !model_labels.is_empty() {
         Some(DaemonProbeResult {
             quota,
             model_labels,
+            account_name,
             pid,
             port,
             tls,
@@ -509,6 +512,19 @@ pub fn decode_status_pools(status_body: &Value) -> Vec<Value> {
             "balances": [],
         })]
     }
+}
+
+pub fn extract_daemon_account_name(status_body: &Value) -> Option<String> {
+    let us = &status_body["userStatus"];
+    [
+        &us["email"],
+        &us["name"],
+        &us["userInfo"]["email"],
+        &us["userInfo"]["name"],
+        &status_body["email"],
+    ]
+    .into_iter()
+    .find_map(crate::account_identity::sanitize_value)
 }
 
 pub fn build_daemon_quota(

@@ -180,11 +180,31 @@
       ? window.__helmAgentMarkHtml(capability.provider, 'quota-card-logo')
       : '<img class="quota-card-logo' + (MARK_TONE[capability.provider] || '') + '" src="' + logo(capability.provider) + '" alt="">';
     const head = '<header class="quota-card-head">' + logoHtml + '<h3>' + name + '</h3>' + plan + '<button class="quota-age' + (outdated(item.quota) ? ' is-old' : '') + '" ' + (item.agent === 'codex' ? 'data-quota-refresh="' + esc(item.lead.id) + '"' : 'data-provider-action="refresh" data-id="' + esc(item.lead.id) + '"') + ' aria-label="刷新 ' + name + ' 额度" title="最近成功 ' + esc(at(item.quota?.fetchedAt)) + '"' + (item.refresh.disabled ? ' disabled' : '') + '>' + icon('refresh') + '<span>' + esc(age(item.quota)) + '</span></button></header>';
-    // Only where it tells cards apart: connections sharing one card, or one of several accounts.
-    // When several accounts share one provider, ensure each card has a clear unique alias/account tag.
-    const customAlias = item.alias && item.alias.toLowerCase() !== String(CARD_NAMES[capability.provider] || capability.name).toLowerCase() ? item.alias : '';
-    const fallbackAlias = many ? (customAlias || '账号 ' + (indexInProvider || 1)) : customAlias;
-    const subtitle = merged ? item.members.length + ' 个连接 · 同一账号' : fallbackAlias;
+    // Show observed login identity (email / username / workspace) whenever available so multi-account
+    // and single-account cards are immediately distinguishable, while preserving meaningful custom aliases.
+    const providerTitle = String(CARD_NAMES[capability.provider] || capability.name);
+    const rawAlias = String(item.alias || '').trim();
+    const isGenericAlias = !rawAlias
+      || rawAlias.toLowerCase() === providerTitle.toLowerCase()
+      || rawAlias.toLowerCase() === String(capability.name || '').toLowerCase()
+      || rawAlias.toLowerCase() === String(capability.provider || '').toLowerCase()
+      || rawAlias === 'Codex 账号'
+      || rawAlias === 'GitHub Copilot'
+      || rawAlias === 'DeepSeek Harness'
+      || rawAlias === '个人账号'
+      || rawAlias === '个人积分'
+      || /^账号\s*\d+$/.test(rawAlias)
+      || rawAlias === providerTitle + ' 账号'
+      || rawAlias === providerTitle + ' 账户'
+      || rawAlias === String(capability.name || '') + ' 账号'
+      || rawAlias === String(capability.name || '') + ' 账户';
+    const customAlias = rawAlias && rawAlias.toLowerCase() !== providerTitle.toLowerCase() ? rawAlias : '';
+    const observedName = String(item.accountName || item.lead?.accountName || '').trim();
+    const subtitle = merged
+      ? (observedName ? observedName + ' · ' + item.members.length + ' 个连接' : item.members.length + ' 个连接 · 同一账号')
+      : observedName
+        ? ((!isGenericAlias && customAlias && customAlias.toLowerCase() !== observedName.toLowerCase()) ? customAlias + ' · ' + observedName : observedName)
+        : (many ? (customAlias || '账号 ' + (indexInProvider || 1)) : customAlias);
     const alias = subtitle ? '<p class="quota-alias" title="' + esc(merged ? sharedNote(item) : subtitle) + '">' + esc(subtitle) + '</p>' : '';
     const mark = '<img class="quota-card-mark" src="' + logo(capability.provider) + '" alt="" aria-hidden="true">';
     // A shared card keeps its full reading while one of its connections still reads; the footer and

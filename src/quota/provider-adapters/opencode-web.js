@@ -20,6 +20,7 @@ async function read({ adapter, credential, signal, project, transport }) {
   const workspaces = raw.filter(row => /^(?:wrk_|org_)[A-Za-z0-9_-]{1,100}$/.test(row?.id || ''));
   const selected = project?.workspace ? workspaces.find(row => row.id === project.workspace) : workspaces.length === 1 ? workspaces[0] : null;
   if (!selected) throw Error('PROVIDER_ORGANIZATION_REQUIRED');
-  return { raw: await transport(adapter, credential, { signal, project: { workspace: selected.id }, part: 'usage' }), identityContext: { workspace: selected.id } };
+  const accountName = typeof selected.name === 'string' && selected.name.trim() ? selected.name : (typeof selected.slug === 'string' ? selected.slug : undefined);
+  return { raw: await transport(adapter, credential, { signal, project: { workspace: selected.id }, part: 'usage' }), identityContext: { workspace: selected.id }, ...(accountName ? { accountName } : {}) };
 }
 module.exports = { parse, read };

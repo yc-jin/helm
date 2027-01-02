@@ -53,6 +53,6 @@ async function read({ adapter, credential, signal, project, transport }) {
   const organizations = raw.filter(row => typeof row?.uuid === 'string' && /^[a-f0-9-]{36}$/i.test(row.uuid));
   const selected = project?.organization ? organizations.find(row => row.uuid === project.organization) : organizations.length === 1 ? organizations[0] : null;
   if (!selected) throw Error('PROVIDER_ORGANIZATION_REQUIRED');
-  return { raw: await transport(adapter, credential, { signal, organization: selected.uuid }), identityContext: { organization: selected.uuid } };
+  return { raw: await transport(adapter, credential, { signal, organization: selected.uuid }), identityContext: { organization: selected.uuid }, ...(typeof selected.name === 'string' ? { accountName: selected.name } : {}) };
 }
 module.exports = { parse, read };

@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { OFFICIAL_VECTOR_MARKS, type VectorMarkAst } from "./official-mark-data";
 
 // Pure vector brand marks rendered inline as native SVG (zero CSS filter rasterization blur at any Windows DPI).
 const CODEX_D = "M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z";
@@ -7,10 +8,8 @@ const WORKBUDDY_HEAD_D = "M28.5931 3.12762C28.9853 2.77585 29.0091 2.76226 29.29
 const MIMO_D = "M315.261 6.88082V50.7653C315.261 53.1848 313.301 55.1452 310.882 55.1452C308.462 55.1452 306.502 53.1848 306.502 50.7653V6.88082C306.502 4.46138 308.462 2.50094 310.882 2.50094C313.301 2.50094 315.261 4.46138 315.261 6.88082ZM247.733 22.4184C245.313 22.4184 243.353 24.3789 243.353 26.7983V50.8254C243.353 53.2448 245.313 55.2052 247.733 55.2052C250.152 55.2052 252.112 53.2448 252.112 50.8254V26.7983C252.112 24.3789 250.152 22.4184 247.733 22.4184ZM297.207 6.44755C297.203 6.38749 297.19 6.33172 297.181 6.27596C297.168 6.19016 297.16 6.10865 297.143 6.02286C297.13 5.95422 297.108 5.88559 297.091 5.82124C297.074 5.7526 297.057 5.67968 297.035 5.61104C297.014 5.5424 296.988 5.47806 296.967 5.40942C296.941 5.34078 296.92 5.27215 296.894 5.20351C296.868 5.13916 296.838 5.07911 296.808 5.01905C296.778 4.95041 296.744 4.88178 296.709 4.81314C296.679 4.75308 296.641 4.69731 296.606 4.64155C296.568 4.5772 296.529 4.50856 296.486 4.44422C296.443 4.37987 296.396 4.3241 296.353 4.26405C296.315 4.20828 296.276 4.15251 296.233 4.10104C296.143 3.9895 296.045 3.88226 295.942 3.7793C295.839 3.67635 295.731 3.58197 295.62 3.4876C295.568 3.4447 295.517 3.41038 295.465 3.37177C295.401 3.32458 295.341 3.2774 295.277 3.2345C295.217 3.1916 295.152 3.15728 295.088 3.12296C295.028 3.08865 294.968 3.05004 294.908 3.01572C294.844 2.9814 294.779 2.95137 294.715 2.92134C294.65 2.89132 294.586 2.857 294.518 2.83126C294.457 2.80552 294.393 2.78407 294.329 2.76262C294.256 2.73688 294.187 2.71114 294.114 2.68541C294.054 2.66825 293.99 2.65109 293.926 2.63822C293.848 2.61677 293.775 2.59961 293.698 2.58245C293.63 2.56958 293.561 2.561 293.488 2.55242C293.415 2.54384 293.346 2.52668 293.274 2.52239C293.153 2.50952 293.029 2.50523 292.909 2.50523C292.888 2.50523 292.866 2.50523 292.845 2.50523C292.819 2.50523 292.797 2.50523 292.772 2.50523C292.652 2.50523 292.532 2.50952 292.416 2.52239C292.339 2.53097 292.266 2.54384 292.193 2.55671C292.128 2.56529 292.06 2.57387 291.995 2.58674C291.914 2.6039 291.837 2.62535 291.755 2.6468C291.695 2.66396 291.635 2.67254 291.579 2.69399C291.502 2.71543 291.425 2.74546 291.352 2.77549C291.292 2.79694 291.232 2.8141 291.176 2.83984C291.103 2.86987 291.034 2.90418 290.966 2.9385C290.906 2.96853 290.846 2.99427 290.79 3.0243C290.721 3.06291 290.657 3.10151 290.588 3.14441C290.533 3.17873 290.477 3.20876 290.421 3.24737C290.344 3.29885 290.275 3.35461 290.202 3.40609C290.159 3.43612 290.117 3.46615 290.078 3.50046C289.962 3.59484 289.855 3.69351 289.752 3.79646L270.295 23.2549L250.834 3.79217C249.122 2.08055 246.351 2.08055 244.64 3.79217C242.928 5.50379 242.928 8.275 244.64 9.98662L267.198 32.5466C268.91 34.2582 271.681 34.2582 273.392 32.5466L288.474 17.4637V50.834C288.474 53.2534 290.434 55.2138 292.853 55.2138C295.272 55.2138 297.233 53.2534 297.233 50.834V6.88511C297.233 6.73925 297.224 6.5934 297.211 6.44755H297.207ZM328.915 22.4184C326.495 22.4184 324.535 24.3789 324.535 26.7983V50.8254C324.535 53.2448 326.495 55.2052 328.915 55.2052C331.334 55.2052 333.294 53.2448 333.294 50.8254V26.7983C333.294 24.3789 331.334 22.4184 328.915 22.4184ZM378.385 6.44755C378.38 6.38749 378.368 6.33172 378.359 6.27596C378.346 6.19445 378.338 6.10865 378.32 6.02715C378.308 5.95851 378.286 5.88987 378.269 5.82124C378.252 5.7526 378.235 5.67968 378.213 5.61104C378.192 5.5424 378.166 5.47806 378.145 5.40942C378.119 5.34078 378.097 5.27215 378.072 5.20351C378.046 5.13916 378.016 5.07911 377.986 5.01905C377.956 4.95041 377.921 4.88178 377.887 4.81314C377.857 4.75308 377.819 4.69731 377.784 4.64155C377.746 4.5772 377.707 4.50856 377.664 4.44422C377.621 4.37987 377.574 4.3241 377.531 4.26405C377.493 4.20828 377.454 4.15251 377.411 4.10104C377.321 3.9895 377.222 3.88226 377.119 3.7793C377.016 3.67635 376.909 3.58197 376.798 3.4876C376.746 3.4447 376.695 3.41038 376.643 3.37177C376.579 3.32458 376.519 3.2774 376.454 3.2345C376.394 3.1916 376.33 3.15728 376.266 3.12296C376.206 3.08865 376.146 3.05004 376.086 3.01572C376.021 2.9814 375.957 2.95137 375.893 2.92134C375.828 2.89132 375.764 2.857 375.695 2.83126C375.635 2.80552 375.571 2.78407 375.507 2.76262C375.434 2.73688 375.365 2.71114 375.288 2.68541C375.228 2.66825 375.163 2.65538 375.099 2.63822C375.022 2.61677 374.949 2.59961 374.872 2.58245C374.803 2.56958 374.734 2.561 374.661 2.55242C374.589 2.54384 374.52 2.52668 374.447 2.52239C374.327 2.50952 374.203 2.50523 374.082 2.50523C374.061 2.50523 374.04 2.50523 374.018 2.50523C373.992 2.50523 373.971 2.50523 373.945 2.50523C373.825 2.50523 373.705 2.50952 373.589 2.52239C373.512 2.53097 373.439 2.54384 373.366 2.55671C373.302 2.56529 373.233 2.57387 373.169 2.58674C373.087 2.6039 373.01 2.62535 372.929 2.6468C372.868 2.65967 372.808 2.67254 372.753 2.69399C372.675 2.71543 372.598 2.74546 372.525 2.77549C372.465 2.79694 372.41 2.8141 372.349 2.83984C372.277 2.86987 372.208 2.90418 372.139 2.9385C372.079 2.96853 372.019 2.99427 371.963 3.0243C371.895 3.06291 371.83 3.10151 371.762 3.14441C371.706 3.17873 371.65 3.20876 371.595 3.24737C371.517 3.29885 371.449 3.35461 371.376 3.40609C371.333 3.43612 371.29 3.46615 371.251 3.50046C371.136 3.59484 371.028 3.69351 370.925 3.79646L351.468 23.2549L332.007 3.79217C330.296 2.08055 327.525 2.08055 325.813 3.79217C324.102 5.50379 324.102 8.275 325.813 9.98662L348.371 32.5466C350.083 34.2582 352.854 34.2582 354.565 32.5466L369.647 17.4637V50.834C369.647 53.2534 371.607 55.2138 374.027 55.2138C376.446 55.2138 378.406 53.2534 378.406 50.834V6.88511C378.406 6.73925 378.398 6.5934 378.385 6.44755ZM419.855 45.4202C412.958 48.7362 404.439 47.4407 398.863 41.8597C393.286 36.283 391.987 27.7635 395.302 20.8655C396.203 18.9952 395.615 16.743 393.951 15.499C391.721 13.8303 388.534 14.6367 387.337 17.1506C382.503 27.3302 384.433 39.8607 392.647 48.0756C400.861 56.2906 413.391 58.221 423.57 53.3864C426.083 52.1938 426.885 49.0022 425.221 46.7715C423.977 45.1071 421.725 44.5194 419.855 45.4202ZM431.076 9.64344C422.862 1.4285 410.333 -0.501905 400.154 4.33268C397.64 5.52524 396.838 8.71684 398.502 10.9475C399.746 12.612 401.998 13.1997 403.868 12.2988C410.766 8.98281 419.285 10.2783 424.861 15.8593C430.437 21.4361 431.737 29.9556 428.421 36.8535C427.52 38.7239 428.108 40.976 429.772 42.2201C432.003 43.8888 435.19 43.0823 436.387 40.5685C441.221 30.3888 439.291 17.8541 431.076 9.64344Z";
 
 export const INLINE_AGENTS = new Set([
-  "codex", "claude", "opencode", "cursor", "deepseek", "gemini", "zcode", "workbuddy", "mimo",
-  "droid", "mistral", "grok", "commandcode", "amp", "muse",
-  "glm", "minimax", "ollama", "openrouter", "openaiapi", "volcengine",
-  "zenmux", "aihubmix", "aicodemirror", "packyapi", "newapi", "sub2api", "devin",
+  "codex", "claude", "opencode", "cursor", "gemini", "zcode", "workbuddy", "mimo", "openaiapi",
+  ...Object.keys(OFFICIAL_VECTOR_MARKS),
 ]);
 
 let htmlUid = 0;
@@ -24,11 +23,60 @@ function escAttr(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function resolveGradFill(fill: string | undefined, uid: string): string | undefined {
+  if (!fill) return undefined;
+  return fill.replace(/__GID(\d+)__/g, (_, idx) => `${uid}_g${idx}`);
+}
+
+function renderAstHtml(spec: VectorMarkAst, baseAttr: string, uid: string): string {
+  const fillAttr = spec.fill ? ` fill="${escAttr(spec.fill)}"` : "";
+  const frAttr = spec.fillRule ? ` fill-rule="${escAttr(spec.fillRule)}"` : "";
+  let defs = "";
+  if (spec.gradients?.length) {
+    const grads = spec.gradients.map((g, i) => {
+      const gid = `${uid}_g${i}`;
+      const attrs = [
+        `id="${gid}"`,
+        g.x1 ? `x1="${escAttr(g.x1)}"` : "",
+        g.y1 ? `y1="${escAttr(g.y1)}"` : "",
+        g.x2 ? `x2="${escAttr(g.x2)}"` : "",
+        g.y2 ? `y2="${escAttr(g.y2)}"` : "",
+        g.gradientUnits ? `gradientUnits="${escAttr(g.gradientUnits)}"` : "",
+      ].filter(Boolean).join(" ");
+      const stops = g.stops.map(s => {
+        const sa = [
+          s.offset ? `offset="${escAttr(s.offset)}"` : "",
+          `stop-color="${escAttr(s.stopColor)}"`,
+          s.stopOpacity ? `stop-opacity="${escAttr(s.stopOpacity)}"` : "",
+        ].filter(Boolean).join(" ");
+        return `<stop ${sa}/>`;
+      }).join("");
+      return `<linearGradient ${attrs}>${stops}</linearGradient>`;
+    }).join("");
+    defs = `<defs>${grads}</defs>`;
+  }
+  const paths = spec.paths.map(p => {
+    const fill = resolveGradFill(p.fill, uid);
+    const pa = [
+      `d="${escAttr(p.d)}"`,
+      fill ? `fill="${escAttr(fill)}"` : "",
+      p.fillRule ? `fill-rule="${escAttr(p.fillRule)}"` : "",
+      p.clipRule ? `clip-rule="${escAttr(p.clipRule)}"` : "",
+      p.opacity ? `opacity="${escAttr(p.opacity)}"` : "",
+    ].filter(Boolean).join(" ");
+    return `<path ${pa}/>`;
+  }).join("");
+  const body = spec.groupTransform ? `<g transform="${escAttr(spec.groupTransform)}">${paths}</g>` : paths;
+  return `<svg ${baseAttr} viewBox="${escAttr(spec.viewBox)}"${fillAttr}${frAttr}>${defs}${body}</svg>`;
+}
+
 export function renderInlineMarkHtml(agent: string, cls: string): string | null {
   if (!INLINE_AGENTS.has(agent)) return null;
   const uid = "am" + (++htmlUid);
   const safeCls = escAttr(cls);
   const baseAttr = `class="${safeCls} ff-agent-svg" aria-hidden="true" shape-rendering="geometricPrecision"`;
+  const official = OFFICIAL_VECTOR_MARKS[agent];
+  if (official) return renderAstHtml(official, baseAttr, uid);
   if (agent === "codex" || agent === "openaiapi") {
     return `<svg ${baseAttr} viewBox="-1.6 -1.6 27.2 27.2" fill="currentColor" fill-rule="evenodd"><path d="${CODEX_D}"/></svg>`;
   }
@@ -41,9 +89,6 @@ export function renderInlineMarkHtml(agent: string, cls: string): string | null 
   if (agent === "cursor") {
     return `<svg ${baseAttr} viewBox="0 0 24 24"><path fill="#3A3A42" d="m12 1 10 5.8v10.4L12 23 2 17.2V6.8Z"/><path fill="#A6A6B0" d="m12 1 10 5.8-10 5.7L2 6.8Z"/><path fill="#F4F4F6" d="m12 6 5 2.9v5.3l-5 2.9V11.7L7 8.9Z"/></svg>`;
   }
-  if (agent === "deepseek") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24"><path fill="#4d6bfe" d="M22 7c-2 1-3 2-3 4 0 0-1-1-2-1C12 2 2 6 2 13c0 4 4 7 9 7 4 0 7-2 8-5 3-1 4-4 3-8Z"/><path fill="#fff" d="M6 12c2 4 5 5 9 4-3 3-8 2-9-4Z"/><circle fill="#fff" cx="15" cy="11" r="1"/></svg>`;
-  }
   if (agent === "gemini") {
     return `<svg ${baseAttr} viewBox="0 0 24 24"><defs><linearGradient id="${uid}" x2="1" y2="1"><stop stop-color="#4285f4"/><stop offset=".5" stop-color="#9670dd"/><stop offset="1" stop-color="#ec84a3"/></linearGradient></defs><path fill="url(#${uid})" d="M12 0c1.8 7 5 10.2 12 12-7 1.8-10.2 5-12 12C10.2 17 7 13.8 0 12 7 10.2 10.2 7 12 0Z"/></svg>`;
   }
@@ -55,60 +100,6 @@ export function renderInlineMarkHtml(agent: string, cls: string): string | null 
   }
   if (agent === "workbuddy") {
     return `<svg ${baseAttr} viewBox="0 0 40 40" fill="none"><defs><clipPath id="${uid}c"><rect width="40" height="40" rx="20"/></clipPath><linearGradient id="${uid}b" x1="20" y1="0" x2="20" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#0EC8A9"/><stop offset="1" stop-color="#01C886"/></linearGradient><radialGradient id="${uid}g" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFE355" stop-opacity="0.52"/><stop offset="1" stop-color="#FFE355" stop-opacity="0"/></radialGradient><linearGradient id="${uid}h" x1="14.66" y1="11.08" x2="33.38" y2="43.49" gradientUnits="userSpaceOnUse"><stop stop-color="white" stop-opacity="0.82"/><stop offset="0.44" stop-color="white"/></linearGradient></defs><g clip-path="url(#${uid}c)"><rect width="40" height="40" rx="20" fill="url(#${uid}b)"/><circle cx="31.34" cy="40.5" r="18" fill="url(#${uid}g)"/><path d="${WORKBUDDY_HEAD_D}" fill="url(#${uid}h)"/><rect x="16.5" y="31.33" width="4.01" height="8.33" rx="2" transform="rotate(-30 16.5 31.33)" fill="white"/><rect x="27.31" y="25.09" width="4.01" height="8.33" rx="2" transform="rotate(-30 27.31 25.09)" fill="white"/></g></svg>`;
-  }
-  if (agent === "droid") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8"/></svg>`;
-  }
-  if (agent === "mistral") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24"><path fill="#FFD800" d="M3 4h3.6v3.2H3zm14.4 0H21v3.2h-3.6z"/><path fill="#FFAF00" d="M3 7.2h7.2v3.2H3zm10.8 0H21v3.2h-7.2z"/><path fill="#FF8205" d="M3 10.4h18v3.2H3z"/><path fill="#FA500F" d="M3 13.6h3.6v3.2H3zm7.2 0h3.6v3.2h-3.6zm7.2 0H21v3.2h-3.6z"/><path fill="#E10500" d="M2 16.8h5.6V20H2zm14.4 0H22V20h-5.6z"/></svg>`;
-  }
-  if (agent === "grok") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18.3 8.2a7.5 7.5 0 1 1-3.1-3.4"/><path d="M5.5 18.5 19.5 4.5"/></svg>`;
-  }
-  if (agent === "commandcode") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>`;
-  }
-  if (agent === "amp") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13.5 12 6.5l7 7"/><path d="M5 18.5 12 11.5l7 7"/><path d="M8.5 7 12 3.5 15.5 7"/></svg>`;
-  }
-  if (agent === "muse") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 18 7.5 6l4.2 8.2L16.5 6l4 12"/></svg>`;
-  }
-  if (agent === "glm") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 5h15v2.8L9.6 16.2h9.9V19h-15v-2.8l9.9-8.4H4.5V5z"/></svg>`;
-  }
-  if (agent === "minimax") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="#E8455C" stroke-width="2" stroke-linecap="round"><path d="M3 12v1M6 9v6M9 5v14M12 7.5v9M15 4v16M18 8.5v7M21 11v2"/></svg>`;
-  }
-  if (agent === "ollama") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9V5.5a1.5 1.5 0 0 1 3 0V7h2V5.5a1.5 1.5 0 0 1 3 0V9"/><path d="M7 9a5 5 0 0 0-2 4v3a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-3a5 5 0 0 0-2-4"/><circle cx="9.5" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1" fill="currentColor" stroke="none"/><path d="M10.5 16c.8.6 2.2.6 3 0"/></svg>`;
-  }
-  if (agent === "openrouter") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h4.2l3.3-3.3M12.7 12l3.3 3.3"/><circle cx="16.2" cy="8.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="16.2" cy="15.5" r="1.1" fill="currentColor" stroke="none"/></svg>`;
-  }
-  if (agent === "volcengine") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none"><path fill="#3370FF" d="M2 19 8.2 5.5l4.4 9.2L10.3 19H2z"/><path fill="#00C4A7" d="M10.5 19 15.6 8l6.4 11h-11.5z"/><path fill="#6DA2FF" opacity=".75" d="M8.2 5.5 12.6 14.7 15.6 8 12 4.5z"/></svg>`;
-  }
-  if (agent === "zenmux") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9.5" r="5"/><circle cx="10.2" cy="9" r=".9" fill="currentColor" stroke="none"/><circle cx="13.8" cy="9" r=".9" fill="currentColor" stroke="none"/><path d="M8.2 13.5c-1.8 1.3-2.5 3.2-2.2 5.5M10.4 14.3c-.6 1.8-.5 3.6.1 5.2M13.6 14.3c.6 1.8.5 3.6-.1 5.2M15.8 13.5c1.8 1.3 2.5 3.2 2.2 5.5"/></svg>`;
-  }
-  if (agent === "aihubmix") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="#5A67F2" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5c0 5.5 3.3 9.5 7.5 9.5s7.5-4 7.5-9.5"/><path d="M12 5.5v11.5"/><path d="M8 19h8"/></svg>`;
-  }
-  if (agent === "aicodemirror") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 4.5 19 19.5M19 4.5 5 19.5"/></svg>`;
-  }
-  if (agent === "packyapi") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="6"/><path d="M7.5 15V9.5h3.2a2 2 0 1 1 0 4H7.5"/><path d="M14 14.5c1.2-.9 2.5-1.7 3.8-3.8"/></svg>`;
-  }
-  if (agent === "newapi") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 7.2c.7 2.8 2 4.1 4.8 4.8-2.8.7-4.1 2-4.8 4.8-.7-2.8-2-4.1-4.8-4.8 2.8-.7 4.1-2 4.8-4.8Z"/></svg>`;
-  }
-  if (agent === "sub2api") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 6.8C16 5.2 13.7 4.5 11.2 4.8 8 5.2 6 7 6.3 9.2c.3 2.1 2.4 2.8 5.7 3.3 3.3.5 5.4 1.2 5.7 3.3.3 2.2-1.7 4-4.9 4.4-2.5.3-4.8-.4-6.3-2"/></svg>`;
-  }
-  if (agent === "devin") {
-    return `<svg ${baseAttr} viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="4.2" r="2"/><circle cx="18.7" cy="8.1" r="2"/><circle cx="18.7" cy="15.9" r="2"/><circle cx="12" cy="19.8" r="2"/><circle cx="5.3" cy="15.9" r="2"/><circle cx="5.3" cy="8.1" r="2"/><circle cx="12" cy="12" r="1.5" opacity=".45"/></svg>`;
   }
   return null;
 }
@@ -123,6 +114,43 @@ export function InlineAgentSvg({ agent, size, className, label }: { agent: strin
     "aria-label": label,
     shapeRendering: "geometricPrecision" as const,
   };
+  const official = OFFICIAL_VECTOR_MARKS[agent];
+  if (official) {
+    const pathNodes = official.paths.map((p, idx) => (
+      <path
+        key={idx}
+        d={p.d}
+        fill={resolveGradFill(p.fill, uid)}
+        fillRule={p.fillRule}
+        clipRule={p.clipRule}
+        opacity={p.opacity}
+      />
+    ));
+    return (
+      <svg {...common} viewBox={official.viewBox} fill={official.fill} fillRule={official.fillRule}>
+        {official.gradients?.length ? (
+          <defs>
+            {official.gradients.map((g, i) => (
+              <linearGradient
+                key={i}
+                id={`${uid}_g${i}`}
+                x1={g.x1}
+                y1={g.y1}
+                x2={g.x2}
+                y2={g.y2}
+                gradientUnits={g.gradientUnits}
+              >
+                {g.stops.map((s, si) => (
+                  <stop key={si} offset={s.offset} stopColor={s.stopColor} stopOpacity={s.stopOpacity} />
+                ))}
+              </linearGradient>
+            ))}
+          </defs>
+        ) : null}
+        {official.groupTransform ? <g transform={official.groupTransform}>{pathNodes}</g> : pathNodes}
+      </svg>
+    );
+  }
   switch (agent) {
     case "codex":
     case "openaiapi":
@@ -152,14 +180,6 @@ export function InlineAgentSvg({ agent, size, className, label }: { agent: strin
           <path fill="#3A3A42" d="m12 1 10 5.8v10.4L12 23 2 17.2V6.8Z" />
           <path fill="#A6A6B0" d="m12 1 10 5.8-10 5.7L2 6.8Z" />
           <path fill="#F4F4F6" d="m12 6 5 2.9v5.3l-5 2.9V11.7L7 8.9Z" />
-        </svg>
-      );
-    case "deepseek":
-      return (
-        <svg {...common} viewBox="0 0 24 24">
-          <path fill="#4d6bfe" d="M22 7c-2 1-3 2-3 4 0 0-1-1-2-1C12 2 2 6 2 13c0 4 4 7 9 7 4 0 7-2 8-5 3-1 4-4 3-8Z" />
-          <path fill="#fff" d="M6 12c2 4 5 5 9 4-3 3-8 2-9-4Z" />
-          <circle fill="#fff" cx="15" cy="11" r="1" />
         </svg>
       );
     case "gemini":
@@ -212,145 +232,6 @@ export function InlineAgentSvg({ agent, size, className, label }: { agent: strin
             <rect x="16.5" y="31.33" width="4.01" height="8.33" rx="2" transform="rotate(-30 16.5 31.33)" fill="white" />
             <rect x="27.31" y="25.09" width="4.01" height="8.33" rx="2" transform="rotate(-30 27.31 25.09)" fill="white" />
           </g>
-        </svg>
-      );
-    case "droid":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="12" r="3" />
-          <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8" />
-        </svg>
-      );
-    case "mistral":
-      return (
-        <svg {...common} viewBox="0 0 24 24">
-          <path fill="#FFD800" d="M3 4h3.6v3.2H3zm14.4 0H21v3.2h-3.6z" />
-          <path fill="#FFAF00" d="M3 7.2h7.2v3.2H3zm10.8 0H21v3.2h-7.2z" />
-          <path fill="#FF8205" d="M3 10.4h18v3.2H3z" />
-          <path fill="#FA500F" d="M3 13.6h3.6v3.2H3zm7.2 0h3.6v3.2h-3.6zm7.2 0H21v3.2h-3.6z" />
-          <path fill="#E10500" d="M2 16.8h5.6V20H2zm14.4 0H22V20h-5.6z" />
-        </svg>
-      );
-    case "grok":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-          <path d="M18.3 8.2a7.5 7.5 0 1 1-3.1-3.4" />
-          <path d="M5.5 18.5 19.5 4.5" />
-        </svg>
-      );
-    case "commandcode":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z" />
-        </svg>
-      );
-    case "amp":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M5 13.5 12 6.5l7 7" />
-          <path d="M5 18.5 12 11.5l7 7" />
-          <path d="M8.5 7 12 3.5 15.5 7" />
-        </svg>
-      );
-    case "muse":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M3.5 18 7.5 6l4.2 8.2L16.5 6l4 12" />
-        </svg>
-      );
-    case "glm":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="currentColor">
-          <path d="M4.5 5h15v2.8L9.6 16.2h9.9V19h-15v-2.8l9.9-8.4H4.5V5z" />
-        </svg>
-      );
-    case "minimax":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="#E8455C" strokeWidth="2" strokeLinecap="round">
-          <path d="M3 12v1M6 9v6M9 5v14M12 7.5v9M15 4v16M18 8.5v7M21 11v2" />
-        </svg>
-      );
-    case "ollama":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M8 9V5.5a1.5 1.5 0 0 1 3 0V7h2V5.5a1.5 1.5 0 0 1 3 0V9" />
-          <path d="M7 9a5 5 0 0 0-2 4v3a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-3a5 5 0 0 0-2-4" />
-          <circle cx="9.5" cy="13" r="1" fill="currentColor" stroke="none" />
-          <circle cx="14.5" cy="13" r="1" fill="currentColor" stroke="none" />
-          <path d="M10.5 16c.8.6 2.2.6 3 0" />
-        </svg>
-      );
-    case "openrouter":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="12" r="8.5" />
-          <path d="M8.5 12h4.2l3.3-3.3M12.7 12l3.3 3.3" />
-          <circle cx="16.2" cy="8.5" r="1.1" fill="currentColor" stroke="none" />
-          <circle cx="16.2" cy="15.5" r="1.1" fill="currentColor" stroke="none" />
-        </svg>
-      );
-    case "volcengine":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none">
-          <path fill="#3370FF" d="M2 19 8.2 5.5l4.4 9.2L10.3 19H2z" />
-          <path fill="#00C4A7" d="M10.5 19 15.6 8l6.4 11h-11.5z" />
-          <path fill="#6DA2FF" opacity="0.75" d="M8.2 5.5 12.6 14.7 15.6 8 12 4.5z" />
-        </svg>
-      );
-    case "zenmux":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="9.5" r="5" />
-          <circle cx="10.2" cy="9" r="0.9" fill="currentColor" stroke="none" />
-          <circle cx="13.8" cy="9" r="0.9" fill="currentColor" stroke="none" />
-          <path d="M8.2 13.5c-1.8 1.3-2.5 3.2-2.2 5.5M10.4 14.3c-.6 1.8-.5 3.6.1 5.2M13.6 14.3c.6 1.8.5 3.6-.1 5.2M15.8 13.5c1.8 1.3 2.5 3.2 2.2 5.5" />
-        </svg>
-      );
-    case "aihubmix":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="#5A67F2" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4.5 7.5c0 5.5 3.3 9.5 7.5 9.5s7.5-4 7.5-9.5" />
-          <path d="M12 5.5v11.5" />
-          <path d="M8 19h8" />
-        </svg>
-      );
-    case "aicodemirror":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-          <path d="M5 4.5 19 19.5M19 4.5 5 19.5" />
-        </svg>
-      );
-    case "packyapi":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="3" y="6" width="18" height="12" rx="6" />
-          <path d="M7.5 15V9.5h3.2a2 2 0 1 1 0 4H7.5" />
-          <path d="M14 14.5c1.2-.9 2.5-1.7 3.8-3.8" />
-        </svg>
-      );
-    case "newapi":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <circle cx="12" cy="12" r="8.5" />
-          <path fill="currentColor" stroke="none" d="M12 7.2c.7 2.8 2 4.1 4.8 4.8-2.8.7-4.1 2-4.8 4.8-.7-2.8-2-4.1-4.8-4.8 2.8-.7 4.1-2 4.8-4.8Z" />
-        </svg>
-      );
-    case "sub2api":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M17.5 6.8C16 5.2 13.7 4.5 11.2 4.8 8 5.2 6 7 6.3 9.2c.3 2.1 2.4 2.8 5.7 3.3 3.3.5 5.4 1.2 5.7 3.3.3 2.2-1.7 4-4.9 4.4-2.5.3-4.8-.4-6.3-2" />
-        </svg>
-      );
-    case "devin":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="currentColor">
-          <circle cx="12" cy="4.2" r="2" />
-          <circle cx="18.7" cy="8.1" r="2" />
-          <circle cx="18.7" cy="15.9" r="2" />
-          <circle cx="12" cy="19.8" r="2" />
-          <circle cx="5.3" cy="15.9" r="2" />
-          <circle cx="5.3" cy="8.1" r="2" />
-          <circle cx="12" cy="12" r="1.5" opacity="0.45" />
         </svg>
       );
     default:

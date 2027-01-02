@@ -101,10 +101,10 @@ async fn run_login(host: &QuotaHost, app: &AppHandle, alias: &str) -> Result<(),
     })
     .await
     .map_err(|_| "CODEX_PROCESS_UNAVAILABLE".to_owned())?;
-    let (quota, identity) = read.map_err(|error| error.to_string())?;
+    let (quota, identity, account_name) = read.map_err(|error| error.to_string())?;
     host.codex.verify_identity(&id, identity).map_err(|error| error.to_string())?;
     host.accounts
-        .publish_codex(&id, Some(alias), quota)
+        .publish_codex(&id, Some(alias), quota, account_name)
         .map_err(|error| error.to_string())
 }
 
@@ -218,14 +218,16 @@ async fn refresh_once(
         let canceled = || *cancel_check.borrow() || cancel_check.has_changed().is_err();
         if let Some((mut rpc, uses)) = warm {
             match rpc.refresh_warm(&local_id, &canceled) {
-                Ok((quota, identity)) => return Ok((quota, identity, Some((rpc, uses + 1)))),
+                Ok((quota, identity, account_name)) => {
+                    return Ok((quota, identity, account_name, Some((rpc, uses + 1))))
+                }
                 Err(err @ (Error::Canceled | Error::AuthRequired)) => return Err(err),
                 Err(_) => drop(rpc),
             }
         }
         let mut rpc = CodexRpc::launch(&pin, &home, &canceled)?;
-        let (quota, identity) = rpc.refresh(&local_id, &canceled)?;
-        Ok((quota, identity, Some((rpc, 1))))
+        let (quota, identity, account_name) = rpc.refresh(&local_id, &canceled)?;
+        Ok((quota, identity, account_name, Some((rpc, 1))))
     })
     .await
     .map_err(|_| "CODEX_PROCESS_UNAVAILABLE".to_owned())?;
@@ -233,16 +235,16 @@ async fn refresh_once(
     if *canceled.borrow() {
         return Ok(Some(RefreshOutcome::Skipped));
     }
-    match outcome.and_then(|(quota, identity, reusable)| {
+    match outcome.and_then(|(quota, identity, account_name, reusable)| {
         host.codex.verify_identity(id, identity)?;
-        Ok((quota, reusable))
+        Ok((quota, account_name, reusable))
     }) {
-        Ok((quota, reusable)) => {
+        Ok((quota, account_name, reusable)) => {
             if let Some((rpc, uses)) = reusable {
                 host.codex.put_warm(id.to_owned(), pin_sha256, rpc, uses);
             }
             host.accounts
-                .publish_codex(id, None, quota)
+                .publish_codex(id, None, quota, account_name)
                 .map_err(|error| error.to_string())?;
             host.quiet.forget(id);
             crate::desktop_shell::record_read(app, id, None, automatic);

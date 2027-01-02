@@ -1,6 +1,7 @@
 'use strict';
 const { adapters } = require('./provider-adapters');
 const { fromProvider } = require('./provider-resources');
+const { extractAccountName, sanitizeAccountName } = require('./account-identity');
 
 /**
  * Worker-only composition. Transports are injected by the existing IPC child;
@@ -16,9 +17,11 @@ async function observeProvider(adapter, credential, { signal, project }, { trans
   const observation = implementation?.read
     ? await implementation.read({ adapter, credential, signal, project, transport, packages })
     : { raw: await transport(adapter, credential, { signal, project }) };
+  const accountName = sanitizeAccountName(observation.accountName) || extractAccountName(adapter, observation.raw, credential, project);
   return {
     resources: fromProvider(adapter, observation.raw, new Date().toISOString(), { completePackages: observation.completePackages === true }),
-    identityContext: observation.identityContext
+    identityContext: observation.identityContext,
+    ...(accountName ? { accountName } : {})
   };
 }
 module.exports = { observeProvider };

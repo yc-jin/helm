@@ -10,6 +10,7 @@ const http = require('node:http');
 const https = require('node:https');
 const { createHash } = require('node:crypto');
 const { projectResources, instant, text } = require('./resource-contract');
+const { sanitizeAccountName } = require('./account-identity');
 
 const SUMMARY_PATH = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
 const STATUS_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
@@ -215,12 +216,23 @@ function extractPlan(statusBody) {
   return null;
 }
 
+function extractDaemonAccountName(statusBody) {
+  if (!record(statusBody)) return null;
+  const userStatus = statusBody.userStatus;
+  for (const candidate of [userStatus?.email, userStatus?.name, userStatus?.userInfo?.email, userStatus?.userInfo?.name, statusBody.email]) {
+    const clean = sanitizeAccountName(candidate);
+    if (clean) return clean;
+  }
+  return null;
+}
+
 function buildDaemonQuota(summaryBody, statusBody, fetchedAt = new Date().toISOString()) {
   if (!instant(fetchedAt)) return null;
   const summaryPools = decodeSummaryPools(summaryBody);
   const pools = summaryPools.length ? summaryPools : decodeStatusPools(statusBody);
   const modelLabels = extractModelLabels(statusBody);
-  if (!pools.length) return { quota: null, modelLabels };
+  const accountName = extractDaemonAccountName(statusBody);
+  if (!pools.length) return { quota: null, modelLabels, accountName };
   const quota = projectResources({
     schemaVersion: 'AccountQuotaV2',
     provider: 'antigravity',
@@ -229,7 +241,7 @@ function buildDaemonQuota(summaryBody, statusBody, fetchedAt = new Date().toISOS
     entitlement: { plan: extractPlan(statusBody), state: 'unknown', observedAt: fetchedAt },
     pools,
   });
-  return { quota, modelLabels };
+  return { quota, modelLabels, accountName };
 }
 
 async function probeLocalDaemon({ home = os.homedir(), checkPid = isPidAlive, rpc = postLoopback, fetchedAt = new Date().toISOString() } = {}) {

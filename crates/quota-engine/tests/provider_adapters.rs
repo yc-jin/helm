@@ -10,7 +10,7 @@ fn all_provider_routes_match_the_electron_wire_fixture() {
     .expect("Electron parity fixture");
     assert_eq!(fixture["syntheticOnly"], true);
     let rows = fixture["rows"].as_array().expect("parity rows");
-    assert_eq!(rows.len(), 42);
+    assert_eq!(rows.len(), 51);
     for row in rows {
         let adapter = row["adapter"].as_str().expect("adapter id");
         let actual = from_provider(

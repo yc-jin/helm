@@ -187,6 +187,7 @@ async fn console(
             .filter(|value| normalize_credential("opencode-zen", value).is_some())
             .ok_or(AccountError::Response)?;
         let orgs;
+        let mut org_name: Option<String> = None;
         let org_id = if let Some(org) = token.0.get("org_id").filter(|org| !org.is_null()) {
             org.as_str().ok_or(AccountError::Response)?
         } else {
@@ -208,22 +209,30 @@ async fn console(
                     ObservationError::OrganizationRequired,
                 ));
             }
+            org_name = crate::account_identity::sanitize_value(&list[0]["name"])
+                .or_else(|| crate::account_identity::sanitize_value(&list[0]["slug"]));
             list[0]["id"].as_str().ok_or(AccountError::Response)?
         };
-        return console_secret(&token.0, org_id);
+        return console_secret(&token.0, org_id, org_name);
     }
 }
 
-fn console_secret(raw: &Value, org: &str) -> Result<Secret, AccountError> {
+fn console_secret(raw: &Value, org: &str, org_name: Option<String>) -> Result<Secret, AccountError> {
     let expiry = raw["expires_in"]
         .as_f64()
         .filter(|value| (1. ..=2_678_400.).contains(value) && value.fract() == 0.)
         .ok_or(AccountError::Response)? as i64;
     let at = iso_from_ms(now_ms().saturating_add(expiry * 1000));
-    let context = json!({
+    let mut context = json!({
         "console":{"orgId":org}, "deviceGrant":true,
         "oauth":{"clientId":CONSOLE_CLIENT,"refreshToken":raw["refresh_token"],"expiresAt":at}
     });
+    if let Some(name) = org_name.or_else(|| {
+        crate::account_identity::sanitize_value(&raw["email"])
+            .or_else(|| crate::account_identity::sanitize_value(&raw["name"]))
+    }) {
+        context["accountName"] = json!(name);
+    }
     Secret::new(
         "opencode-zen",
         raw["access_token"].as_str().ok_or(AccountError::Response)?,
@@ -342,10 +351,24 @@ fn zcode_secret(data: &Value) -> Result<Secret, AccountError> {
     if expiry.is_some_and(|at| at <= now_ms()) {
         return Err(AccountError::AuthRequired);
     }
+    let mut secret_ctx = json!({"zcode":context});
+    if let Some(name) = [
+        &data["user"]["nickname"],
+        &data["user"]["nickName"],
+        &data["user"]["name"],
+        &data["user"]["username"],
+        &data["user"]["email"],
+        &data["user"]["mobile"],
+    ]
+    .into_iter()
+    .find_map(crate::account_identity::sanitize_value)
+    {
+        secret_ctx["accountName"] = json!(name);
+    }
     Secret::new(
         "zcode-device",
         token,
-        json!({"zcode":context}),
+        secret_ctx,
         expiry.map(iso_from_ms),
     )
     .map_err(|_| AccountError::Response)
@@ -374,7 +397,9 @@ mod tests {
                 "access_token":"synthetic-access","refresh_token":"synthetic-renew","expires_in":300
             }),
             "org_fixture",
+            Some("Demo Workspace".to_owned()),
         )?;
+        assert_eq!(secret.context["accountName"], json!("Demo Workspace"));
         assert!(secret.can_renew("opencode-zen"));
         assert!(zcode_secret(&json!({"token":"synthetic-token","user":{"id":"fixture"}})).is_ok());
         assert!(

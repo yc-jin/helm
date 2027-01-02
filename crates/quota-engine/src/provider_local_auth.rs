@@ -135,6 +135,12 @@ pub fn adapter_env_keys(adapter: &str) -> Option<&'static [&'static str]> {
         "zenmux-payg" | "zenmux-subscription" => &["ZENMUX_MANAGEMENT_KEY", "ZENMUX_API_KEY"],
         "aihubmix-key" => &["AIHUBMIX_API_KEY"],
         "devin-enterprise" => &["DEVIN_API_KEY"],
+        "qwen-bailian-cn" => &["DASHSCOPE_API_KEY", "BAILIAN_API_KEY", "QWEN_API_KEY"],
+        "qwen-bailian-intl" => &["DASHSCOPE_INTL_API_KEY", "MODELSTUDIO_API_KEY", "DASHSCOPE_API_KEY"],
+        "grok-cli" => &["GROK_ACCESS_TOKEN", "GROK_CLI_TOKEN"],
+        "commandcode-api" => &["COMMAND_CODE_API_KEY", "COMMANDCODE_API_KEY"],
+        "amp-api" => &["AMP_API_KEY"],
+        "muse-oauth" => &["MUSE_DEVICE_TOKEN", "MUSE_ACCESS_TOKEN"],
         _ => return None,
     })
 }
@@ -197,6 +203,86 @@ pub fn discover_environment_key(adapter: &str) -> Result<Secret, AccountError> {
                 .or_else(|| json_token_file(&p, "/providers/cline/settings/apiKey"))
         }
         "kilo-api" => kilo_auth_key(&env.home, &env.local_app_data),
+        "grok-cli" => {
+            let grok_home = std::env::var("GROK_HOME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .or_else(|| (!env.home.trim().is_empty()).then(|| Path::new(&env.home).join(".grok")));
+            grok_home.and_then(|dir| {
+                let doc = read_json_auth_file(&dir.join("auth.json"))?;
+                let obj = doc.as_object()?;
+                let mut oidc: Option<&str> = None;
+                let mut legacy: Option<&str> = None;
+                for (scope, entry) in obj {
+                    let Some(key) = entry.get("key").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    if scope.starts_with("https://auth.x.ai::") {
+                        oidc = Some(key);
+                    } else if scope.contains("/sign-in") {
+                        legacy = Some(key);
+                    }
+                }
+                oidc.or(legacy).map(|k| Zeroizing::new(k.to_owned()))
+            })
+        }
+        "commandcode-api" if !env.home.trim().is_empty() => {
+            let doc = read_json_auth_file(&Path::new(&env.home).join(".commandcode/auth.json"));
+            doc.and_then(|d| {
+                ["apiKey", "api_key", "accessToken", "access_token", "token"]
+                    .into_iter()
+                    .find_map(|k| d.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+                    .map(|k| Zeroizing::new(k.to_owned()))
+            })
+        }
+        "amp-api" => {
+            let mut candidates = Vec::new();
+            if !env.home.trim().is_empty() {
+                candidates.push(Path::new(&env.home).join(".local/share/amp/secrets.json"));
+            }
+            if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+                if !xdg.trim().is_empty() {
+                    candidates.push(PathBuf::from(xdg).join("amp/secrets.json"));
+                }
+            }
+            if !env.app_data.trim().is_empty() {
+                candidates.push(Path::new(&env.app_data).join("amp/secrets.json"));
+            }
+            if !env.local_app_data.trim().is_empty() {
+                candidates.push(Path::new(&env.local_app_data).join("amp/secrets.json"));
+            }
+            candidates.into_iter().find_map(|p| {
+                let doc = read_json_auth_file(&p)?;
+                ["apiKey@https://ampcode.com/", "apiKey@https://ampcode.com", "apiKey", "api_key"]
+                    .into_iter()
+                    .find_map(|k| doc.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+                    .map(|k| Zeroizing::new(k.to_owned()))
+            })
+        }
+        "muse-oauth" => {
+            let mut candidates = Vec::new();
+            if let Ok(custom) = std::env::var("MUSE_AUTH_PATH") {
+                if !custom.trim().is_empty() {
+                    candidates.push(PathBuf::from(custom));
+                }
+            }
+            if !env.home.trim().is_empty() {
+                candidates.push(Path::new(&env.home).join(".config/muse/auth.json"));
+            }
+            if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+                if !xdg.trim().is_empty() {
+                    candidates.push(PathBuf::from(xdg).join("muse/auth.json"));
+                }
+            }
+            if !env.app_data.trim().is_empty() {
+                candidates.push(Path::new(&env.app_data).join("muse/auth.json"));
+            }
+            candidates.into_iter().find_map(|p| {
+                json_token_file(&p, "/providers/meta/access_token")
+                    .filter(|tok| tok.starts_with("dca:"))
+            })
+        }
         _ => None,
     };
     file_candidate

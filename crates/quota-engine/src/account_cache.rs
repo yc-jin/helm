@@ -160,6 +160,8 @@ pub struct StoredAccount {
     pub adapter: Option<String>,
     pub provider: String,
     pub alias: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_name: Option<String>,
     pub plan: Option<String>,
     pub quota: Option<Value>,
     pub last_attempt: Option<String>,
@@ -390,6 +392,10 @@ fn decode_cache(bytes: &[u8]) -> Result<Cache, CacheError> {
             );
         }
         account.error_code = account.error_code.take().filter(|code| safe_code(code));
+        account.account_name = account
+            .account_name
+            .take()
+            .and_then(|name| crate::account_identity::sanitize_account_name(&name));
     }
     Ok(cache)
 }
@@ -507,6 +513,9 @@ pub fn legacy_accounts(root: &Path) -> Result<Vec<StoredAccount>, CacheError> {
                     .filter(|alias| valid_alias(alias, 160))
                     .unwrap_or("Codex 账号")
                     .to_owned(),
+                account_name: row
+                    .get("accountName")
+                    .and_then(crate::account_identity::sanitize_value),
                 plan: row["plan"]
                     .as_str()
                     .filter(|plan| plan.encode_utf16().count() <= 160)
@@ -559,6 +568,9 @@ pub fn legacy_accounts(root: &Path) -> Result<Vec<StoredAccount>, CacheError> {
                 adapter: Some(adapter.to_owned()),
                 provider: provider.to_owned(),
                 alias: row["alias"].as_str().ok_or(CacheError::Invalid)?.to_owned(),
+                account_name: row
+                    .get("accountName")
+                    .and_then(crate::account_identity::sanitize_value),
                 plan: None,
                 quota,
                 last_attempt: None,
@@ -595,6 +607,7 @@ mod tests {
             adapter: Some("deepseek-api".to_owned()),
             provider: "deepseek".to_owned(),
             alias: "Base64 Test".to_owned(),
+            account_name: None,
             plan: None,
             quota: None,
             last_attempt: None,

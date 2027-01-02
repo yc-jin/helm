@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.1.24] - 2027-01-02
+
+### 全部 35 家内置额度平台全面打通、登录账号自动识别与官方品牌图标升级
+
+- **自动识别并展示登录账号名称**：读取额度后自动提取并持久化各 Agent / 平台返回的真实登录账号名（邮箱、用户名、昵称或工作区名），覆盖 Codex、Antigravity、WorkBuddy、Cursor、Qoder、OpenCode、DeepSeek、Copilot、Claude、Gemini、Amp、AICodeMirror 等全部已接入额度平台，在主界面额度卡片、账号详情、需处理提示栏与托盘小卡片统一展示，多账号一眼分辨；提取过程自动过滤密钥与内部 ID，仅保存在本机。
+
+- **补齐剩余 7 家额度读取，待接入归零**：新增 **Qwen Code**（阿里云百炼国内/国际 Coding Plan）、**Mistral**（网页控制台 Vibe 订阅与钱包余额）、**Grok**（本机登录与令牌周期/预付余额）、**Command Code**（令牌与网页双通道月度/加购积分与窗口）、**Amp**（订阅 Tier、Amp Free 与个人/工作区 Credits）、**Muse**（本机登录 5 小时与每周订阅窗口，严格不保存推理密钥）及 **AICodeMirror**（网页登录剩余积分与每日/每周限额）。
+- **22 个品牌图标升级为官方高清矢量**：将 DeepSeek、Qwen Code、Kimi、Cline、Droid、Mistral、Grok、Command Code、Amp、Muse、GLM、MiniMax、Ollama、OpenRouter、火山引擎、ZenMux、AIHubMix、AICodeMirror、PackyAPI、NewAPI、Sub2API、Devin 全部替换为官方品牌矢量轮廓，浅色与深色主题下边缘锐利、对比度统一。
+- **界面口径更清晰**：概览页移除「暂未开放额度接口 / 待接入」分组，纯本地工具（Pi、Continue）改标为「仅统计本地用量」。
+
 ## [0.1.23] - 2027-01-02
 
 ### 应用自动更新修复

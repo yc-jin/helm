@@ -43,6 +43,8 @@ export function showShellView(view: ViewName, restoreTop = 0) {
   if (snapshot.view !== view) patchShell({ view, visit: { restoreTop } });
 }
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let themeSwitchFrameA = 0;
+let themeSwitchFrameB = 0;
 let route: (name: ViewName) => void = showShellView;
 export function ownNavigation(navigate: typeof route) { route = navigate; return () => { route = showShellView; }; }
 export const appShell = Object.freeze({
@@ -70,7 +72,18 @@ export const appShell = Object.freeze({
     else if (name === "workbench") name = "projects";
     if (views.includes(name as typeof views[number])) route(name as ViewName);
   },
-  theme(dark: boolean) { patchShell({ dark }); document.body.classList.toggle("dark", dark); },
+  theme(dark: boolean) {
+    cancelAnimationFrame(themeSwitchFrameA);
+    cancelAnimationFrame(themeSwitchFrameB);
+    document.body.classList.add("theme-switching");
+    patchShell({ dark });
+    document.body.classList.toggle("dark", dark);
+    themeSwitchFrameA = requestAnimationFrame(() => {
+      themeSwitchFrameB = requestAnimationFrame(() => {
+        document.body.classList.remove("theme-switching");
+      });
+    });
+  },
   profile(profile: Profile) { patchShell({ profile }); },
   facts(historyStart: string, updated: string) { patchShell({ historyStart, updated }); },
   collectionState(collectionState: string) { patchShell({ collectionState }); },

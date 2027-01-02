@@ -19,7 +19,8 @@ const hasRoute = provider => Object.values(routes).some(route => route.provider 
 const KEY_CLIENT_MODES = new Set([
   'opencode-go', 'deepseek-api', 'zai-cn', 'zai-global', 'cline-api', 'kimi-cli', 'kilo-api',
   'droid-api', 'openrouter-credits', 'openrouter-key', 'ollama-cloud', 'minimax-cn', 'minimax-global',
-  'volcengine-ark-api', 'openai-org-costs', 'zenmux-payg', 'zenmux-subscription', 'aihubmix-key', 'devin-enterprise'
+  'volcengine-ark-api', 'openai-org-costs', 'zenmux-payg', 'zenmux-subscription', 'aihubmix-key', 'devin-enterprise',
+  'qwen-bailian-cn', 'qwen-bailian-intl', 'grok-cli', 'commandcode-api', 'amp-api', 'muse-oauth'
 ]);
 function capabilities() {
   const catalog = require('../m1/agent-catalog').agents;

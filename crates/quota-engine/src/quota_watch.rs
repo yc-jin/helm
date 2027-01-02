@@ -180,7 +180,10 @@ pub fn window_rows(accounts: &[Value]) -> Vec<WindowRow<'_>> {
                     account: id,
                     agent,
                     agent_name: catalog[agent]["name"].as_str().unwrap_or(agent).to_owned(),
-                    alias: account["alias"].as_str(),
+                    alias: account["accountName"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| account["alias"].as_str()),
                     window: name(item, pool),
                     remaining: (remaining + 0.5).floor(),
                     resets_at: item["resetsAt"].as_str(),

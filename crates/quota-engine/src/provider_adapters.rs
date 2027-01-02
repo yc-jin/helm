@@ -120,6 +120,13 @@ pub fn from_provider(
         "newapi-billing" | "packyapi-billing" => gateways::newapi_billing(raw),
         "sub2api-account" => gateways::sub2api_account(raw),
         "devin-enterprise" => gateways::devin_enterprise(raw),
+        "qwen-bailian-cn" | "qwen-bailian-intl" => gateways::qwen_coding_plan(raw),
+        "mistral-web" => gateways::mistral_web(raw),
+        "grok-cli" => gateways::grok_cli(raw),
+        "commandcode-api" | "commandcode-web" => gateways::commandcode_billing(raw),
+        "amp-api" => gateways::amp_api(raw),
+        "muse-oauth" => gateways::muse_oauth(raw),
+        "aicodemirror-web" => gateways::aicodemirror_web(raw),
         _ => Err(InvalidResponse),
     }?;
     let has_items = draft.pools.iter().any(|pool| {

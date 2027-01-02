@@ -1751,6 +1751,11 @@ body.dark .quota-card-mark {
   margin: 2px 0 0 calc(var(--compact-icon) + var(--space-2));
   color: var(--muted);
   font-size: var(--app-leaf-caption);
+  min-width: 0;
+  max-width: calc(100% - var(--compact-icon) - var(--space-2));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .quota-card-body {
   display: flex;

@@ -116,7 +116,7 @@ impl Invocation {
         &self,
         version: &str,
         canceled: &impl Fn() -> bool,
-    ) -> Result<Value, ObservationError> {
+    ) -> Result<(Value, Option<String>), ObservationError> {
         let output = JobProcess::run(
             &self.pin,
             self.options(
@@ -142,7 +142,14 @@ impl Invocation {
         if output.code != 0 {
             return Err(ProviderHttpError::RequestFailed.into());
         }
-        Ok(quota)
+        let account_name = stdout
+            .trim()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+            .find_map(|doc| {
+                crate::account_identity::extract_account_name("antigravity-cli", &doc, None, None)
+            });
+        Ok((quota, account_name))
     }
 
     fn close(self) -> Result<(), AccountError> {
@@ -289,11 +296,21 @@ fn report_error(error: CliError) -> ObservationError {
     }
 }
 
-fn output(resources: Value, renewed: Option<Secret>) -> ReadResult {
+fn resolve_antigravity_account_name(
+    cli_name: Option<String>,
+    secret: &Secret,
+) -> Option<String> {
+    cli_name
+        .or_else(|| crate::account_identity::extract_from_context(&secret.context))
+        .or_else(|| crate::account_identity::extract_jwt_account_name(secret.credential.as_str()))
+}
+
+fn output(resources: Value, renewed: Option<Secret>, account_name: Option<String>) -> ReadResult {
     ReadResult {
         observation: Observation {
             resources,
             identity_context: None,
+            account_name,
         },
         renewed,
     }
@@ -333,14 +350,15 @@ pub fn login_with_browser(
         }
         // Confirm the interactive login wrote its own grant before running /usage.
         drop(seal_input(run.profile.path())?);
-        let resources = run
+        let (resources, cli_name) = run
             .report(&version, &canceled)
             .map_err(AccountError::Observation)?;
         if canceled() {
             return Err(AccountError::Canceled);
         }
         let secret = seal_input(run.profile.path())?;
-        Ok((secret, output(resources, None)))
+        let account_name = resolve_antigravity_account_name(cli_name, &secret);
+        Ok((secret, output(resources, None, account_name)))
     })();
     run.close()?;
     result
@@ -360,14 +378,15 @@ pub fn observe(
     let result = (|| {
         let version = run.version(&canceled)?;
         restore(run.profile.path(), current)?;
-        let resources = run.report(&version, &canceled)?;
+        let (resources, cli_name) = run.report(&version, &canceled)?;
         if canceled() {
             return Err(ProviderHttpError::Canceled.into());
         }
         let fresh = seal_input_with_current(run.profile.path(), Some(&current.context[PROFILE_CONTEXT]))
             .map_err(|_| ProviderHttpError::AuthRequired)?;
+        let account_name = resolve_antigravity_account_name(cli_name, &fresh);
         let rotated = (fresh.context != current.context).then_some(fresh);
-        Ok(output(resources, rotated))
+        Ok(output(resources, rotated, account_name))
     })();
     run.close().map_err(|_| ProviderHttpError::RequestFailed)?;
     result

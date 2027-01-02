@@ -2,8 +2,9 @@ use super::{
     list, pool, scaled, scaled_amount, AdapterError, Draft, InvalidResponse, Parsed,
 };
 use crate::resource_contract::{amount, instant, javascript_iso};
+use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::OnceLock};
 use usage_engine::amount::amount_str;
 
 fn double_decimal(normalized: &str) -> Option<String> {
@@ -1033,4 +1034,1007 @@ pub(super) fn devin_enterprise(raw: &Value) -> Parsed<'_> {
         vec![pool("devin-acus", "Devin 企业 ACU 消耗", "workspace", vec![], balances)],
         true,
     ))
+}
+
+fn expand_embedded_json(value: &Value, depth: usize) -> Value {
+    if depth >= 6 {
+        return value.clone();
+    }
+    match value {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if (trimmed.starts_with('{') && trimmed.ends_with('}'))
+                || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+            {
+                if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+                    return expand_embedded_json(&parsed, depth + 1);
+                }
+            }
+            value.clone()
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .take(64)
+                .map(|v| expand_embedded_json(v, depth + 1))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                out.insert(k.clone(), expand_embedded_json(v, depth + 1));
+            }
+            Value::Object(out)
+        }
+        _ => value.clone(),
+    }
+}
+
+fn find_deep_key<'a>(node: &'a Value, keys: &[&str], depth: usize) -> Option<&'a Value> {
+    if depth >= 8 {
+        return None;
+    }
+    match node {
+        Value::Array(items) => {
+            for item in items {
+                if let Some(found) = find_deep_key(item, keys, depth + 1) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Object(map) => {
+            for k in keys {
+                if let Some(v) = map.get(*k).filter(|v| !v.is_null()) {
+                    return Some(v);
+                }
+            }
+            for v in map.values() {
+                if let Some(found) = find_deep_key(v, keys, depth + 1) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn find_deep_object_with_any<'a>(
+    node: &'a Value,
+    keys: &[&str],
+    depth: usize,
+) -> Option<&'a serde_json::Map<String, Value>> {
+    if depth >= 8 {
+        return None;
+    }
+    match node {
+        Value::Array(items) => {
+            for item in items {
+                if let Some(found) = find_deep_object_with_any(item, keys, depth + 1) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Object(map) => {
+            if keys
+                .iter()
+                .any(|k| map.get(*k).is_some_and(|v| !v.is_null()))
+            {
+                return Some(map);
+            }
+            for v in map.values() {
+                if let Some(found) = find_deep_object_with_any(v, keys, depth + 1) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn non_neg_num(v: Option<&Value>) -> Option<f64> {
+    let v = v?;
+    if let Some(n) = v.as_f64() {
+        return (n.is_finite() && n >= 0.0).then_some(n);
+    }
+    let s = v.as_str()?.trim().replace(',', "");
+    let n = s.parse::<f64>().ok()?;
+    (n.is_finite() && n >= 0.0).then_some(n)
+}
+
+pub(super) fn qwen_coding_plan(raw: &Value) -> Parsed<'_> {
+    let expanded = expand_embedded_json(raw, 0);
+    if !expanded.is_object() {
+        return Err(InvalidResponse);
+    }
+    let code_num = find_deep_key(&expanded, &["statusCode", "status_code", "code"], 0).and_then(
+        |v| {
+            v.as_i64().or_else(|| {
+                v.as_str()
+                    .map(str::trim)
+                    .and_then(|s| s.parse::<i64>().ok())
+            })
+        },
+    );
+    let msg_low = find_deep_key(
+        &expanded,
+        &["statusMessage", "status_msg", "message", "msg", "errorMsg"],
+        0,
+    )
+    .and_then(Value::as_str)
+    .unwrap_or("")
+    .to_ascii_lowercase();
+    if matches!(code_num, Some(401 | 403))
+        || msg_low.contains("unauthorized")
+        || msg_low.contains("api key")
+        || msg_low.contains("not login")
+        || msg_low.contains("login required")
+        || msg_low.contains("console session")
+    {
+        return Err(AdapterError::AuthRequired);
+    }
+    if let Some(c) = code_num {
+        if c != 0 && c != 200 {
+            return Err(InvalidResponse);
+        }
+    }
+    let instances: Vec<&Value> = find_deep_key(
+        &expanded,
+        &["codingPlanInstanceInfos", "coding_plan_instance_infos"],
+        0,
+    )
+    .and_then(Value::as_array)
+    .map(|arr| arr.iter().filter(|v| v.is_object()).collect())
+    .unwrap_or_default();
+    let mut selected = instances.first().copied();
+    for inst in &instances {
+        let st = inst
+            .get("status")
+            .or_else(|| inst.get("instanceStatus"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        if st == "VALID"
+            || st == "ACTIVE"
+            || inst.get("isActive") == Some(&json!(true))
+            || inst.get("active") == Some(&json!(true))
+        {
+            selected = Some(*inst);
+            break;
+        }
+    }
+    let quota_keys = [
+        "per5HourTotalQuota",
+        "perFiveHourTotalQuota",
+        "perWeekTotalQuota",
+        "perBillMonthTotalQuota",
+        "perMonthTotalQuota",
+    ];
+    let quota_obj = selected
+        .and_then(|s| find_deep_object_with_any(s, &quota_keys, 0))
+        .or_else(|| find_deep_object_with_any(&expanded, &quota_keys, 0))
+        .ok_or(InvalidResponse)?;
+    let mut windows = Vec::new();
+    let specs: [(&str, &str, &str, Option<i64>, &[&str], &[&str], &[&str]); 3] = [
+        (
+            "five-hour",
+            "5 小时",
+            "primary",
+            Some(300),
+            &["per5HourUsedQuota", "perFiveHourUsedQuota"],
+            &["per5HourTotalQuota", "perFiveHourTotalQuota"],
+            &["per5HourQuotaNextRefreshTime", "perFiveHourQuotaNextRefreshTime"],
+        ),
+        (
+            "weekly",
+            "每周",
+            "secondary",
+            Some(10080),
+            &["perWeekUsedQuota"],
+            &["perWeekTotalQuota"],
+            &["perWeekQuotaNextRefreshTime"],
+        ),
+        (
+            "monthly",
+            "每月",
+            "secondary",
+            None,
+            &["perBillMonthUsedQuota", "perMonthUsedQuota"],
+            &["perBillMonthTotalQuota", "perMonthTotalQuota"],
+            &["perBillMonthQuotaNextRefreshTime", "perMonthQuotaNextRefreshTime"],
+        ),
+    ];
+    for (id, label, role, dur, used_keys, total_keys, reset_keys) in specs {
+        let Some(total) = total_keys
+            .iter()
+            .find_map(|k| non_neg_num(quota_obj.get(*k)).filter(|&n| n > 0.0))
+        else {
+            continue;
+        };
+        let used = used_keys
+            .iter()
+            .find_map(|k| non_neg_num(quota_obj.get(*k)))
+            .unwrap_or(0.0);
+        let used_pct = ((used / total) * 100.0).clamp(0.0, 100.0);
+        let resets_at = reset_keys
+            .iter()
+            .find_map(|k| quota_obj.get(*k).and_then(parse_epoch_iso))
+            .map(Value::String)
+            .unwrap_or(Value::Null);
+        windows.push(json!({
+            "id": id,
+            "label": label,
+            "role": role,
+            "cadence": if dur == Some(300) { "rolling" } else { "calendar" },
+            "durationMins": dur,
+            "unit": "percent",
+            "usedPercent": used_pct,
+            "resetsAt": resets_at,
+        }));
+    }
+    let mut draft = Draft::new(
+        vec![pool("qwen-coding-plan", "百炼 Coding Plan", "account", windows, vec![])],
+        false,
+    );
+    let plan_keys = [
+        "planName",
+        "plan_name",
+        "packageName",
+        "package_name",
+        "instanceName",
+        "instance_name",
+    ];
+    if let Some(plan) = selected
+        .and_then(|s| find_deep_key(s, &plan_keys, 0))
+        .or_else(|| find_deep_key(&expanded, &plan_keys, 0))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        draft.plan = Some(json!(plan));
+    }
+    if let Some(st) = selected
+        .and_then(|s| s.get("status").or_else(|| s.get("instanceStatus")))
+        .and_then(Value::as_str)
+    {
+        draft.entitlement_state = match st.to_ascii_uppercase().as_str() {
+            "VALID" | "ACTIVE" => "active",
+            "EXPIRED" | "INVALID" => "expired",
+            _ => "unknown",
+        };
+    }
+    Ok(draft)
+}
+
+pub(super) fn mistral_web(raw: &Value) -> Parsed<'_> {
+    let mut pools = Vec::new();
+    let vibe_entry = raw
+        .get("vibe")
+        .and_then(|v| v.as_array().and_then(|a| a.first()).or(Some(v)));
+    let vibe_json = vibe_entry
+        .and_then(|v| v.pointer("/result/data/json"))
+        .and_then(Value::as_object);
+    if let Some(vj) = vibe_json {
+        if let Some(pct) = vj.get("usagePercentage").and_then(parse_percent_flex) {
+            let resets_at = vj
+                .get("resetAt")
+                .and_then(parse_epoch_iso)
+                .map(Value::String)
+                .unwrap_or(Value::Null);
+            pools.push(pool(
+                "mistral-vibe",
+                "Mistral Vibe 订阅",
+                "account",
+                vec![json!({
+                    "id": "vibe-cycle",
+                    "label": "Vibe 周期额度",
+                    "role": "primary",
+                    "cadence": "calendar",
+                    "durationMins": Value::Null,
+                    "unit": "percent",
+                    "usedPercent": pct,
+                    "resetsAt": resets_at,
+                })],
+                vec![],
+            ));
+        }
+    }
+    let parse_signed = |val: Option<&Value>| -> Option<f64> {
+        let v = val?;
+        if let Some(n) = v.as_f64() {
+            return n.is_finite().then_some(n);
+        }
+        v.as_str()
+            .and_then(|s| s.trim().replace(',', "").parse::<f64>().ok())
+            .filter(|n| n.is_finite())
+    };
+    let cr = raw.get("credits").and_then(Value::as_object);
+    if let Some(cr) = cr {
+        if let Some(wallet) = parse_signed(cr.get("walletAmount")) {
+            let notes = parse_signed(cr.get("creditNotesAmount")).unwrap_or(0.0);
+            let ongoing = parse_signed(cr.get("ongoingUsageBalance")).unwrap_or(0.0);
+            let avail = (wallet + notes - ongoing).max(0.0);
+            if let Some(rem_str) = amount_str(&format!("{avail:.6}")) {
+                let cur = currency_code(cr.get("currency").unwrap_or(&Value::Null), "EUR");
+                let mut balances = vec![json!({
+                    "id": "wallet",
+                    "label": "钱包可用余额",
+                    "kind": "purchased",
+                    "unit": "currency",
+                    "currency": cur,
+                    "remaining": rem_str,
+                })];
+                if ongoing > 0.0 {
+                    if let Some(used_str) = amount_str(&format!("{ongoing:.6}")) {
+                        balances.push(json!({
+                            "id": "ongoing",
+                            "label": "当期进行中消费",
+                            "kind": "unknown",
+                            "unit": "currency",
+                            "currency": cur,
+                            "used": used_str,
+                            "remainingMode": "reported-only",
+                        }));
+                    }
+                }
+                pools.push(pool("mistral-credits", "Mistral 钱包余额", "account", vec![], balances));
+            }
+        }
+    }
+    Ok(Draft::new(pools, vibe_json.is_none() || cr.is_none()))
+}
+
+pub(super) fn grok_cli(raw: &Value) -> Parsed<'_> {
+    let billing = raw
+        .get("billing")
+        .filter(|v| v.is_object())
+        .unwrap_or(raw);
+    let settings = raw.get("settings").and_then(Value::as_object);
+    let cfg = billing
+        .get("config")
+        .and_then(Value::as_object)
+        .ok_or(InvalidResponse)?;
+    let mut pools = Vec::new();
+    let start_iso = cfg
+        .get("currentPeriod")
+        .and_then(|p| p.get("start"))
+        .or_else(|| cfg.get("billingPeriodStart"))
+        .and_then(parse_epoch_iso);
+    let end_iso = cfg
+        .get("currentPeriod")
+        .and_then(|p| p.get("end"))
+        .or_else(|| cfg.get("billingPeriodEnd"))
+        .and_then(parse_epoch_iso);
+    let duration_mins = match (start_iso.as_deref(), end_iso.as_deref()) {
+        (Some(s), Some(e)) => {
+            let sd = chrono::DateTime::parse_from_rfc3339(s).ok();
+            let ed = chrono::DateTime::parse_from_rfc3339(e).ok();
+            match (sd, ed) {
+                (Some(sd), Some(ed)) => {
+                    let mins = (ed.timestamp() - sd.timestamp()) / 60;
+                    (mins > 0 && mins <= 525_600).then_some(mins)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let pct = cfg
+        .get("creditUsagePercent")
+        .and_then(parse_percent_flex)
+        .or_else(|| {
+            let cap = non_neg_num(cfg.get("onDemandCap").and_then(|v| v.get("val")))?;
+            let used = non_neg_num(cfg.get("onDemandUsed").and_then(|v| v.get("val")))?;
+            (cap > 0.0).then(|| ((used / cap) * 100.0).clamp(0.0, 100.0))
+        });
+    if let Some(pct) = pct {
+        pools.push(pool(
+            "grok-period",
+            "Grok 订阅周期额度",
+            "account",
+            vec![json!({
+                "id": "credits-period",
+                "label": "周期额度",
+                "role": "primary",
+                "cadence": "calendar",
+                "durationMins": duration_mins,
+                "unit": "percent",
+                "usedPercent": pct,
+                "resetsAt": end_iso.map(Value::String).unwrap_or(Value::Null),
+            })],
+            vec![],
+        ));
+    }
+    if let Some(pre) = cfg.get("prepaidBalance").and_then(Value::as_object) {
+        let usd = match pre.get("val") {
+            None => Some("0".to_owned()),
+            Some(v) => scaled(v, 2).ok(),
+        };
+        if let Some(usd) = usd {
+            pools.push(pool(
+                "grok-prepaid",
+                "Grok 预付余额",
+                "account",
+                vec![],
+                vec![json!({
+                    "id": "prepaid",
+                    "label": "预付余额",
+                    "kind": "purchased",
+                    "unit": "currency",
+                    "currency": "USD",
+                    "remaining": usd,
+                })],
+            ));
+        }
+    }
+    let mut draft = Draft::new(pools, false);
+    if let Some(tier) = cfg
+        .get("subscriptionTier")
+        .or_else(|| billing.get("subscriptionTier"))
+        .or_else(|| settings.and_then(|s| s.get("subscriptionTier")))
+        .or_else(|| settings.and_then(|s| s.get("plan")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        draft.plan = Some(json!(tier));
+    }
+    Ok(draft)
+}
+
+pub(super) fn commandcode_billing(raw: &Value) -> Parsed<'_> {
+    let root = raw
+        .get("credits")
+        .filter(|v| v.get("credits").is_some_and(Value::is_object))
+        .unwrap_or(raw);
+    let cr = root
+        .get("credits")
+        .and_then(Value::as_object)
+        .ok_or(InvalidResponse)?;
+    let wl = root
+        .get("windowLimits")
+        .and_then(Value::as_object)
+        .or_else(|| cr.get("windowLimits").and_then(Value::as_object));
+    let mut windows = Vec::new();
+    if let Some(wl) = wl {
+        for (k, id, label, role, dur) in [
+            ("fiveHour", "five-hour", "5 小时", "primary", 300i64),
+            ("weekly", "weekly", "每周", "secondary", 10080i64),
+        ] {
+            let Some(w) = wl.get(k).and_then(Value::as_object) else {
+                continue;
+            };
+            let Some(cap) = non_neg_num(w.get("cap")).filter(|&n| n > 0.0) else {
+                continue;
+            };
+            let used = non_neg_num(w.get("used")).unwrap_or(0.0);
+            let resets_at = w
+                .get("resetAt")
+                .and_then(parse_epoch_iso)
+                .map(Value::String)
+                .unwrap_or(Value::Null);
+            windows.push(json!({
+                "id": id,
+                "label": label,
+                "role": role,
+                "cadence": "rolling",
+                "durationMins": dur,
+                "unit": "percent",
+                "usedPercent": ((used / cap) * 100.0).clamp(0.0, 100.0),
+                "resetsAt": resets_at,
+            }));
+        }
+    }
+    let mut balances = Vec::new();
+    if let Some(rem) = cr.get("monthlyCredits").and_then(amount) {
+        let mut bal = json!({
+            "id": "monthly",
+            "label": "月度剩余积分",
+            "kind": "subscription",
+            "unit": "currency",
+            "currency": "USD",
+            "remaining": rem,
+        });
+        if let Some(total) = cr.get("monthlyCreditsGranted").and_then(amount) {
+            bal["total"] = json!(total);
+        }
+        balances.push(bal);
+    }
+    if let Some(pur) = cr.get("purchasedCredits").and_then(amount) {
+        if pur != "0" {
+            balances.push(json!({
+                "id": "purchased",
+                "label": "加购积分余额",
+                "kind": "purchased",
+                "unit": "currency",
+                "currency": "USD",
+                "remaining": pur,
+            }));
+        }
+    }
+    let mut pools = Vec::new();
+    if !windows.is_empty() || !balances.is_empty() {
+        pools.push(pool("commandcode-credits", "Command Code 额度", "account", windows, balances));
+    }
+    let subs_obj = raw.get("subscriptions").and_then(Value::as_object);
+    let mut draft = Draft::new(pools, subs_obj.is_none());
+    if let Some(sub) = subs_obj
+        .filter(|s| s.get("success") == Some(&json!(true)))
+        .and_then(|s| s.get("data"))
+        .and_then(Value::as_object)
+    {
+        if let Some(plan) = sub
+            .get("planId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            draft.plan = Some(json!(plan));
+        }
+        if let Some(st) = sub.get("status").and_then(Value::as_str) {
+            draft.entitlement_state = match st.to_ascii_lowercase().as_str() {
+                "active" | "trialing" => "active",
+                "canceled" | "expired" => "expired",
+                _ => "unknown",
+            };
+        }
+        if let Some(exp) = sub.get("currentPeriodEnd").and_then(parse_epoch_iso) {
+            draft.valid_until_iso = Some(exp);
+        }
+    }
+    Ok(draft)
+}
+
+fn amp_re_ansi() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("valid amp ansi regex"))
+}
+fn amp_re_tier() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?im)^\s*Amp\s+([^\r\n]+?)\s+Tier:\s*agent\s+usage\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+of\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+remaining([^\r\n]*)")
+            .expect("valid amp tier regex")
+    })
+}
+fn amp_re_period() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\bperiod\s+\d{4}-\d{2}-\d{2}\s+to\s+(\d{4}-\d{2}-\d{2})\b")
+            .expect("valid amp period regex")
+    })
+}
+fn amp_re_orb() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\borb\s+usage\s+([0-9][0-9,]*(?:\.[0-9]+)?)h\s+of\s+([0-9][0-9,]*(?:\.[0-9]+)?)h\b")
+            .expect("valid amp orb regex")
+    })
+}
+fn amp_re_sub() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?im)^\s*(?:Subscription\s+(.+?)|Amp\s+(.+?)\s+Subscription):\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*%\s+other\s+usage\s+and\s+([0-9][0-9,]*(?:\.[0-9]+)?)\s*%\s+orb\s+usage\s+remaining")
+            .expect("valid amp sub regex")
+    })
+}
+fn amp_re_free_usd() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?im)^\s*Amp Free:\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s*/\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+remaining")
+            .expect("valid amp free usd regex")
+    })
+}
+fn amp_re_free_pct() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?im)^\s*Amp Free:\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*%\s+remaining")
+            .expect("valid amp free pct regex")
+    })
+}
+fn amp_re_ind() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?im)^\s*Individual credits:\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+remaining")
+            .expect("valid amp ind regex")
+    })
+}
+fn amp_re_ws() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?im)^\s*Workspace\s+(.+?):\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s+remaining")
+            .expect("valid amp ws regex")
+    })
+}
+
+fn parse_amp_num(raw: &str) -> Option<f64> {
+    let n = raw.replace(',', "").parse::<f64>().ok()?;
+    (n.is_finite() && n >= 0.0).then_some(n)
+}
+
+pub(super) fn amp_api(raw: &Value) -> Parsed<'_> {
+    if raw.get("ok") == Some(&json!(false)) {
+        if raw.pointer("/error/code").and_then(Value::as_str) == Some("auth-required") {
+            return Err(AdapterError::AuthRequired);
+        }
+        return Err(InvalidResponse);
+    }
+    let raw_text = raw
+        .pointer("/result/displayText")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or(InvalidResponse)?;
+    let stripped = amp_re_ansi().replace_all(raw_text, "");
+    let text = stripped.replace("**", "");
+    let mut pools = Vec::new();
+    let mut balances = Vec::new();
+    let mut plan: Option<String> = None;
+
+    if let Some(caps) = amp_re_tier().captures(&text) {
+        let p = caps[1].trim().to_owned();
+        let rem = parse_amp_num(&caps[2]);
+        let lim = parse_amp_num(&caps[3]);
+        let rest = caps.get(4).map_or("", |m| m.as_str());
+        let mut windows = Vec::new();
+        if let (Some(rem), Some(lim)) = (rem, lim) {
+            if lim > 0.0 {
+                let resets_at = amp_re_period()
+                    .captures(rest)
+                    .and_then(|pc| parse_epoch_iso(&Value::String(format!("{}T00:00:00Z", &pc[1]))))
+                    .map(Value::String)
+                    .unwrap_or(Value::Null);
+                windows.push(json!({
+                    "id": "agent",
+                    "label": "Agent 额度",
+                    "role": "primary",
+                    "cadence": "calendar",
+                    "durationMins": Value::Null,
+                    "unit": "percent",
+                    "usedPercent": (((lim - rem) / lim) * 100.0).clamp(0.0, 100.0),
+                    "resetsAt": resets_at,
+                }));
+                if let Some(oc) = amp_re_orb().captures(rest) {
+                    if let (Some(o_rem), Some(o_lim)) = (parse_amp_num(&oc[1]), parse_amp_num(&oc[2])) {
+                        if o_lim > 0.0 {
+                            windows.push(json!({
+                                "id": "orb",
+                                "label": "Orb 小时",
+                                "role": "secondary",
+                                "cadence": "calendar",
+                                "durationMins": Value::Null,
+                                "unit": "percent",
+                                "usedPercent": (((o_lim - o_rem) / o_lim) * 100.0).clamp(0.0, 100.0),
+                                "resetsAt": resets_at,
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        if !windows.is_empty() {
+            pools.push(pool("amp-subscription", &format!("Amp {p} 订阅"), "account", windows, vec![]));
+        }
+        plan = Some(p);
+    } else if let Some(caps) = amp_re_sub().captures(&text) {
+        let p = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .map(|m| m.as_str().trim().to_owned())
+            .unwrap_or_default();
+        let mut windows = Vec::new();
+        if let Some(o_rem) = parse_amp_num(&caps[3]) {
+            windows.push(json!({
+                "id": "other",
+                "label": "订阅额度",
+                "role": "primary",
+                "unit": "percent",
+                "usedPercent": (100.0 - o_rem).clamp(0.0, 100.0),
+                "resetsAt": Value::Null,
+            }));
+        }
+        if let Some(orb_rem) = parse_amp_num(&caps[4]) {
+            windows.push(json!({
+                "id": "orb",
+                "label": "Orb 额度",
+                "role": "secondary",
+                "unit": "percent",
+                "usedPercent": (100.0 - orb_rem).clamp(0.0, 100.0),
+                "resetsAt": Value::Null,
+            }));
+        }
+        if !windows.is_empty() {
+            pools.push(pool("amp-subscription", &format!("Amp {p} 订阅"), "account", windows, vec![]));
+        }
+        if !p.is_empty() {
+            plan = Some(p);
+        }
+    }
+
+    if let Some(caps) = amp_re_free_usd().captures(&text) {
+        if let (Some(rem), Some(q)) = (parse_amp_num(&caps[1]), parse_amp_num(&caps[2])) {
+            if q > 0.0 {
+                let role = if pools.is_empty() { "primary" } else { "secondary" };
+                pools.push(pool(
+                    "amp-free",
+                    "Amp Free",
+                    "account",
+                    vec![json!({
+                        "id": "free",
+                        "label": "Amp Free",
+                        "role": role,
+                        "cadence": "rolling",
+                        "durationMins": 1440,
+                        "unit": "percent",
+                        "usedPercent": (((q - rem) / q) * 100.0).clamp(0.0, 100.0),
+                        "resetsAt": Value::Null,
+                    })],
+                    vec![],
+                ));
+            }
+        }
+    } else if let Some(caps) = amp_re_free_pct().captures(&text) {
+        if let Some(rem) = parse_amp_num(&caps[1]) {
+            let role = if pools.is_empty() { "primary" } else { "secondary" };
+            pools.push(pool(
+                "amp-free",
+                "Amp Free",
+                "account",
+                vec![json!({
+                    "id": "free",
+                    "label": "Amp Free",
+                    "role": role,
+                    "cadence": "rolling",
+                    "durationMins": 1440,
+                    "unit": "percent",
+                    "usedPercent": (100.0 - rem).clamp(0.0, 100.0),
+                    "resetsAt": Value::Null,
+                })],
+                vec![],
+            ));
+        }
+    }
+
+    if let Some(caps) = amp_re_ind().captures(&text) {
+        if let Some(val) = amount_str(&caps[1].replace(',', "")) {
+            balances.push(json!({
+                "id": "individual",
+                "label": "个人 Credits",
+                "kind": "purchased",
+                "unit": "currency",
+                "currency": "USD",
+                "remaining": val,
+            }));
+        }
+    }
+    for (idx, caps) in amp_re_ws().captures_iter(&text).take(16).enumerate() {
+        if let Some(val) = amount_str(&caps[2].replace(',', "")) {
+            let name: String = caps[1].trim().chars().take(40).collect();
+            balances.push(json!({
+                "id": format!("ws-{idx}"),
+                "label": format!("工作区 · {name}"),
+                "kind": "purchased",
+                "unit": "currency",
+                "currency": "USD",
+                "remaining": val,
+            }));
+        }
+    }
+    if !balances.is_empty() {
+        pools.push(pool("amp-credits", "Amp Credits 余额", "account", vec![], balances));
+    }
+    let mut draft = Draft::new(pools, false);
+    if let Some(p) = plan {
+        draft.plan = Some(json!(p));
+    }
+    Ok(draft)
+}
+
+pub(super) fn muse_oauth(raw: &Value) -> Parsed<'_> {
+    // Security: strictly project subscription usage fields only; never read or expose any model API key.
+    let mut windows = Vec::new();
+    if let Some(usage) = raw.get("subs_usage").and_then(Value::as_object) {
+        for (k, id, label, role, dur) in [
+            ("window", "five-hour", "5 小时", "primary", 300i64),
+            ("weekly", "weekly", "每周", "secondary", 10080i64),
+        ] {
+            let Some(w) = usage.get(k).and_then(Value::as_object) else {
+                continue;
+            };
+            let Some(pct) = w.get("used_percent").and_then(parse_percent_flex) else {
+                continue;
+            };
+            let resets_at = w
+                .get("resets_at")
+                .and_then(parse_epoch_iso)
+                .map(Value::String)
+                .unwrap_or(Value::Null);
+            windows.push(json!({
+                "id": id,
+                "label": label,
+                "role": role,
+                "cadence": "rolling",
+                "durationMins": dur,
+                "unit": "percent",
+                "usedPercent": pct,
+                "resetsAt": resets_at,
+            }));
+        }
+    }
+    let pools = if windows.is_empty() {
+        vec![]
+    } else {
+        vec![pool("muse-sub", "Muse Code 订阅额度", "account", windows, vec![])]
+    };
+    let mut draft = Draft::new(pools, false);
+    draft.entitlement_state = match raw.get("is_subs_active").and_then(Value::as_bool) {
+        Some(true) => "active",
+        Some(false) => "expired",
+        None => "unknown",
+    };
+    if let Some(plan) = raw
+        .get("subs_tier_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        draft.plan = Some(json!(plan));
+    }
+    Ok(draft)
+}
+
+pub(super) fn aicodemirror_web(raw: &Value) -> Parsed<'_> {
+    let cr_root = raw.get("credits").filter(|v| v.is_object()).unwrap_or(raw);
+    let prof_root = raw.get("profile").filter(|v| v.is_object());
+    if let Some(err) = cr_root.get("error").and_then(Value::as_str) {
+        let low = err.to_ascii_lowercase();
+        if low.contains("unauth") || low.contains("forbidden") || low.contains("login") {
+            return Err(AdapterError::AuthRequired);
+        }
+    }
+    let cr = cr_root
+        .get("data")
+        .and_then(Value::as_object)
+        .or_else(|| cr_root.as_object())
+        .ok_or(InvalidResponse)?;
+    let prof = prof_root
+        .and_then(|p| p.get("data").and_then(Value::as_object).or_else(|| p.as_object()));
+    let mut balances = Vec::new();
+    let mut windows = Vec::new();
+
+    let rem_raw = [
+        "remainingCredits",
+        "remaining_credits",
+        "credits",
+        "availableCredits",
+        "available_credits",
+        "balance",
+    ]
+    .into_iter()
+    .find_map(|k| cr.get(k).filter(|v| !v.is_null()));
+    if let Some(rem_v) = rem_raw {
+        let rem = amount(rem_v).ok_or(InvalidResponse)?;
+        let total = ["totalCredits", "total_credits", "monthlyCredits", "monthly_credits"]
+            .into_iter()
+            .find_map(|k| cr.get(k).and_then(amount));
+        let used = ["usedCredits", "used_credits"]
+            .into_iter()
+            .find_map(|k| cr.get(k).and_then(amount));
+        let mut bal = json!({
+            "id": "credits",
+            "label": "剩余积分",
+            "kind": "purchased",
+            "unit": "credits",
+            "remaining": rem,
+        });
+        if let Some(t) = total {
+            bal["total"] = json!(t);
+        }
+        if let Some(u) = used {
+            bal["used"] = json!(u);
+        }
+        balances.push(bal);
+    }
+    for (keys, id, label, kind) in [
+        (&["paygoCredits", "paygo_credits"][..], "paygo", "按量积分（PAYGO）", "purchased"),
+        (
+            &["subscriptionCredits", "subscription_credits", "planCredits", "plan_credits"][..],
+            "subscription",
+            "套餐积分",
+            "subscription",
+        ),
+    ] {
+        if let Some(v) = keys.iter().find_map(|k| cr.get(*k).filter(|v| !v.is_null())) {
+            if let Some(rem) = amount(v) {
+                if rem != "0" {
+                    balances.push(json!({
+                        "id": id,
+                        "label": label,
+                        "kind": kind,
+                        "unit": "credits",
+                        "remaining": rem,
+                    }));
+                }
+            }
+        }
+    }
+    for (used_k, lim_k, reset_k, id, label, role, dur) in [
+        ("dailyUsed", "dailyLimit", "dailyResetAt", "daily", "每日额度", "primary", 1440i64),
+        ("weeklyUsed", "weeklyLimit", "weeklyResetAt", "weekly", "每周额度", "secondary", 10080i64),
+    ] {
+        if let Some(lim) = non_neg_num(cr.get(lim_k)).filter(|&n| n > 0.0) {
+            let used = non_neg_num(cr.get(used_k)).unwrap_or(0.0);
+            let resets_at = cr
+                .get(reset_k)
+                .and_then(parse_epoch_iso)
+                .map(Value::String)
+                .unwrap_or(Value::Null);
+            windows.push(json!({
+                "id": id,
+                "label": label,
+                "role": role,
+                "cadence": "calendar",
+                "durationMins": dur,
+                "unit": "percent",
+                "usedPercent": ((used / lim) * 100.0).clamp(0.0, 100.0),
+                "resetsAt": resets_at,
+            }));
+        }
+    }
+    let mut pools = Vec::new();
+    if !windows.is_empty() || !balances.is_empty() {
+        pools.push(pool(
+            "aicodemirror-credits",
+            "AICodeMirror 积分额度",
+            "account",
+            windows,
+            balances,
+        ));
+    }
+    let mut draft = Draft::new(pools, prof.is_none());
+    let plan = ["plan", "planName", "plan_name", "tier", "subscriptionTier"]
+        .into_iter()
+        .find_map(|k| cr.get(k).and_then(Value::as_str))
+        .or_else(|| {
+            prof.and_then(|p| {
+                ["plan", "planName", "tier"]
+                    .into_iter()
+                    .find_map(|k| p.get(k).and_then(Value::as_str))
+                    .or_else(|| p.get("subscription").and_then(|s| s.get("plan")).and_then(Value::as_str))
+            })
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(p) = plan {
+        draft.plan = Some(json!(p));
+    }
+    let exp = ["expiresAt", "expires_at", "subscriptionExpiresAt"]
+        .into_iter()
+        .find_map(|k| cr.get(k).and_then(parse_epoch_iso))
+        .or_else(|| {
+            prof.and_then(|p| {
+                ["expiresAt", "expires_at"]
+                    .into_iter()
+                    .find_map(|k| p.get(k).and_then(parse_epoch_iso))
+                    .or_else(|| p.get("subscription").and_then(|s| s.get("expiresAt")).and_then(parse_epoch_iso))
+            })
+        });
+    if let Some(e) = exp {
+        draft.valid_until_iso = Some(e);
+    }
+    if let Some(st) = cr
+        .get("status")
+        .or_else(|| prof.and_then(|p| p.get("status")))
+        .or_else(|| prof.and_then(|p| p.get("subscription").and_then(|s| s.get("status"))))
+        .and_then(Value::as_str)
+    {
+        draft.entitlement_state = match st.to_ascii_lowercase().as_str() {
+            "active" | "valid" => "active",
+            "expired" => "expired",
+            _ => "unknown",
+        };
+    }
+    Ok(draft)
 }

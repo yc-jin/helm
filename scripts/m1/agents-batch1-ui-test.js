@@ -76,11 +76,11 @@ function conversations(home, fixture) {
     await page.screenshot({ path: path.join(output, 'sources-dark.png') });
     await setTheme(page, 'light');
 
-    // No quota route yet: no card and no way to connect; the five with a card waiting say so. Nothing in the installer pretends otherwise.
+    // Quota overview: usage-only sources (Pi, Continue) have no connect button; the five quota-enabled batch-1 sources expose live Connect entries without stale placeholder copy.
     await showView(page, 'quota'); await settle(page);
     for (const agent of NEW) assert.equal(await page.locator('#quotaCards [data-provider-row="' + agent + '"]').count(), 0, agent + ' has no quota card');
     for (const agent of ['pi', 'continue']) assert.equal(await page.locator('[data-quota-idle-agent="' + agent + '"]').count(), 0, agent + ' has no account of its own');
-    for (const agent of ['kimi', 'copilot', 'qwen', 'kilo', 'cline']) { const row = page.locator('[data-quota-idle-agent="' + agent + '"]'); assert.match(await row.innerText(), /读取待接入/); assert.equal(await row.locator('[data-provider-connect]').count(), 0); }
+    for (const agent of ['kimi', 'copilot', 'qwen', 'kilo', 'cline']) { const row = page.locator('[data-quota-idle-agent="' + agent + '"]'); assert.doesNotMatch(await row.innerText(), /读取待接入|暂未开放额度接口/); assert.ok(await row.locator('[data-provider-connect]').count() > 0, agent + ' exposes a live connect button'); }
     await page.screenshot({ path: path.join(output, 'overview.png') });
     const installers = await page.evaluate(() => window.usageBridge?.installers?.());
     if (installers?.rows) for (const agent of NEW) assert(!installers.rows.some(row => row.agent === agent), agent + ' has no install plan');

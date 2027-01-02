@@ -71,6 +71,7 @@ pub struct CodexRpc {
     request_id: u32,
     login_event: Option<(String, bool)>,
     cached_plan: Option<Value>,
+    cached_account_name: Option<String>,
 }
 
 /// Check a desktop-distributed Codex executable before automatic selection.
@@ -124,6 +125,7 @@ impl CodexRpc {
             request_id: 0,
             login_event: None,
             cached_plan: None,
+            cached_account_name: None,
         };
         rpc.call("initialize", json!({
             "clientInfo":{"name":"agent_usage_quota","title":"Agent Usage Quota","version":"0.1.0"},
@@ -256,7 +258,7 @@ impl CodexRpc {
         &mut self,
         local_account_key: &str,
         canceled: &impl Fn() -> bool,
-    ) -> Result<(Value, Option<String>), Error> {
+    ) -> Result<(Value, Option<String>, Option<String>), Error> {
         let observed = self.call("account/read", json!({"refreshToken":false}), canceled)?;
         let account = &observed.0["account"];
         if account["type"] != "chatgpt" {
@@ -273,15 +275,26 @@ impl CodexRpc {
         let identity = rates.0["accountId"].as_str()
             .filter(|id| !id.is_empty() && id.encode_utf16().count() <= 512)
             .map(|id| usage_engine::normalize::digest(local_account_key, id));
+        let account_name = [
+            &account["email"],
+            &account["displayName"],
+            &account["name"],
+            &account["username"],
+            &rates.0["accountEmail"],
+            &rates.0["email"],
+        ]
+        .into_iter()
+        .find_map(crate::account_identity::sanitize_value);
         self.cached_plan = Some(plan_type);
-        Ok((quota, identity))
+        self.cached_account_name = account_name.clone();
+        Ok((quota, identity, account_name))
     }
 
     pub fn refresh_warm(
         &mut self,
         local_account_key: &str,
         canceled: &impl Fn() -> bool,
-    ) -> Result<(Value, Option<String>), Error> {
+    ) -> Result<(Value, Option<String>, Option<String>), Error> {
         let Some(plan_type) = self.cached_plan.clone() else {
             return self.refresh(local_account_key, canceled);
         };
@@ -296,7 +309,12 @@ impl CodexRpc {
             .as_str()
             .filter(|id| !id.is_empty() && id.encode_utf16().count() <= 512)
             .map(|id| usage_engine::normalize::digest(local_account_key, id));
-        Ok((quota, identity))
+        let account_name = self.cached_account_name.clone().or_else(|| {
+            [&rates.0["accountEmail"], &rates.0["email"]]
+                .into_iter()
+                .find_map(crate::account_identity::sanitize_value)
+        });
+        Ok((quota, identity, account_name))
     }
 
     pub fn logout(&mut self, canceled: &impl Fn() -> bool) -> Result<(), Error> {

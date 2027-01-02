@@ -79,7 +79,7 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 - **Verify SHA-256**: every release ships `nsis-receipt.json` alongside the installer. Verify integrity before installing:
 
 ```powershell
-Get-FileHash .\Helm_0.1.23_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Helm_0.1.24_x64-setup.exe -Algorithm SHA256
 ```
 
 - **Updater manifest**: when configured in release CI, `latest-tauri.json` carries a separate Ed25519 Tauri updater signature (independent of Windows Authenticode).
@@ -116,15 +116,15 @@ The Rust desktop mainline compiles vendored `tokscale-core` in-process from `ven
 | Pi | `~/.pi/agent/sessions` (v3 JSONL) | Usage only |
 | Continue | `~/.continue/dev_data/devdata.sqlite` | Usage only (estimated) |
 | Kilo Code | VS Code `kilocode.kilo-code/tasks` / `~/.local/share/kilo/kilo.db` | Experimental API |
-| Qwen Code | `~/.qwen/projects/*/chats/*.jsonl` | Usage only (no upstream quota API) |
+| Qwen Code | `~/.qwen/projects/*/chats/*.jsonl` | Experimental Coding Plan API (Bailian CN / Model Studio Global) |
 | Kimi | `~/.kimi/sessions`, `~/.kimi-code/sessions` (`wire.jsonl`) | Experimental API |
 | Qoder | `~/.qoder`, `~/.qoder-cn` (JSONL & local DB) | Experimental web (Global & CN isolated) |
 | Droid (Factory) | `~/.factory/sessions` (JSONL) | Official API key (`X-Factory-Org-Id` optional) |
-| Mistral Vibe | `~/.vibe/logs/session` (`meta.json` / `messages.jsonl`) | Usage only (quota planned) |
-| Grok Build | `~/.grok/sessions` (`updates.jsonl`) | Usage only (quota planned) |
-| Command Code | `~/.commandcode/projects` (JSONL) | Usage only (quota planned) |
-| Amp | `~/.config/amp/threads`, `~/.local/share/amp/threads` (JSON / JSONL) | Usage only (quota planned) |
-| Muse Code | `~/.muse/sessions`, `~/.config/muse/sessions` (JSONL) | Usage only (quota planned) |
+| Mistral Vibe | `~/.vibe/logs/session` (`meta.json` / `messages.jsonl`) | Experimental web (Vibe subscription + wallet credits) |
+| Grok Build | `~/.grok/sessions` (`updates.jsonl`) | Experimental CLI token (`~/.grok/auth.json`) |
+| Command Code | `~/.commandcode/projects` (JSONL) | Experimental API key (`~/.commandcode/auth.json`) / Experimental web |
+| Amp | `~/.config/amp/threads`, `~/.local/share/amp/threads` (JSON / JSONL) | Experimental API key (`AMP_API_KEY` / `secrets.json`) |
+| Muse Code | `~/.muse/sessions`, `~/.config/muse/sessions` (JSONL) | Experimental CLI device token (`~/.config/muse/auth.json`) |
 
 ### API & Gateway Quota Platforms (13 Built-In, Quota Only)
 
@@ -138,7 +138,7 @@ The Rust desktop mainline compiles vendored `tokscale-core` in-process from `ven
 | 火山引擎 (Volcengine Ark) | Official AK/SK SigV4 API / Experimental web |
 | ZenMux | Official API key (Pay-as-you-go & Subscription) |
 | AIHubMix | Official API key / Self account balance |
-| AICodeMirror | Quota planned |
+| AICodeMirror | Experimental web (credits & plan) |
 | PackyAPI | Relay API / Billing endpoint (custom HTTPS base URL supported) |
 | NewAPI | Relay API / Billing endpoint (custom HTTPS base URL + `New-Api-User`) |
 | Sub2API | Relay account & subscription endpoint (custom HTTPS base URL) |

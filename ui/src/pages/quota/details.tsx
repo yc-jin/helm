@@ -462,8 +462,9 @@ function AccountDetails({
   const { percent, money } = m.parts(quota);
   const sum = m.creditTotal(account, money) || m.addonCreditTotal?.(account, money) || null;
   const ladder = sum ? m.ladderView(sum) : null;
-  const accountTitle = m.displayName(account.id, account.alias || capability.name);
-  const showAccountTitle = multiAccount || accountTitle !== capability.name;
+  const observedName = account.accountName || row.accountName || null;
+  const accountTitle = m.displayName(account.id, account.alias || observedName || capability.name);
+  const showAccountTitle = multiAccount || accountTitle !== capability.name || Boolean(observedName);
 
   // Complementary first summary column so we don't repeat the hero figure verbatim.
   const firstFact = (() => {
@@ -521,6 +522,7 @@ function AccountDetails({
   })();
 
   const metaItems = [
+    observedName ? { label: "登录账号", value: observedName } : null,
     quota?.entitlement?.plan ? { label: "当前套餐", value: quota.entitlement.plan } : null,
     quota?.entitlement?.validUntil ? { label: "会员有效期", value: shortClock(quota.entitlement.validUntil) } : null,
     quota?.resetCredits != null ? { label: "可用重置次数", value: String(quota.resetCredits) } : null,
@@ -556,8 +558,13 @@ function AccountDetails({
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
             {showAccountTitle ? (
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h3 className="truncate text-subtitle font-semibold text-foreground">{accountTitle}</h3>
+                {observedName && observedName.toLowerCase() !== accountTitle.toLowerCase() ? (
+                  <span className="truncate text-caption text-muted-foreground" title={observedName}>
+                    {observedName}
+                  </span>
+                ) : null}
                 {quota?.entitlement?.plan ? (
                   <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-micro font-medium text-muted-foreground">
                     {quota.entitlement.plan}
@@ -998,7 +1005,11 @@ export function QuotaDetails({
                     size="compact"
                     onClick={() => jump(account.id)}
                   >
-                    {m.displayName(account.id, account.alias || capability.name)}
+                    {(() => {
+                      const base = m.displayName(account.id, account.alias || capability.name);
+                      const obs = account.accountName || account.row?.accountName;
+                      return obs && obs.toLowerCase() !== base.toLowerCase() ? `${base} (${obs})` : base;
+                    })()}
                   </Button>
                 );
               })}

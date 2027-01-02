@@ -20,6 +20,17 @@ function extractCookieValue(cookie, target) {
   }
   return null;
 }
+function mistralConsoleCookie(cookie) {
+  const kept = [];
+  for (const part of String(cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i <= 0) continue;
+    const name = part.slice(0, i).trim(), val = part.slice(i + 1).trim();
+    const low = name.toLowerCase();
+    if (val && (low === 'csrftoken' || low.startsWith('ory_session_'))) kept.push(name + '=' + val);
+  }
+  return kept.length ? kept.join('; ') : cookie;
+}
 function volcengineSigV4(rawCred, rawUrl, body, nowMs = Date.now()) {
   const sep = rawCred.indexOf(':');
   if (sep <= 0 || sep >= rawCred.length - 1) return null;
@@ -80,8 +91,9 @@ function readProvider(adapter, token, { signal, project, part, organization, pag
   if (route.requiresUserId && (typeof project?.userId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(project.userId))) return Promise.reject(new Error('PROVIDER_ACTION_INVALID'));
   if (adapter === 'droid-api' && project?.organization != null && (typeof project.organization !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(project.organization))) return Promise.reject(new Error('PROVIDER_ACTION_INVALID'));
   const cursorEvents = adapter === 'cursor-web' && part === 'usageEvents';
+  const cursorAuthMe = adapter === 'cursor-web' && part === 'authMe';
   const cursorGrokGrpc = adapter === 'cursor-web' && part === 'grokCredits';
-  const cursorRpc = adapter === 'cursor-web' && part !== undefined && !cursorEvents;
+  const cursorRpc = adapter === 'cursor-web' && part !== undefined && !cursorEvents && !cursorAuthMe;
   const cursorJwt = cursorRpc && !cursorGrokGrpc ? extractCursorJwt(token) : null;
   const xaiEdge = cursorGrokGrpc ? validXaiEdgeOrigin(project?.edgeBaseUrl) : null;
   const xaiBearer = cursorGrokGrpc && credential(project?.xaiToken) ? project.xaiToken : null;
@@ -99,16 +111,34 @@ function readProvider(adapter, token, { signal, project, part, organization, pag
   if (cursorGrokGrpc) Object.assign(desktopHeaders, { 'x-grpc-web': '1', 'x-user-agent': 'connect-es/2.2.0' });
   else if (cursorRpc) desktopHeaders['Connect-Protocol-Version'] = '1';
   const cursorBody = cursorEvents ? { teamId: 0, page: Number.isInteger(project?.page) && project.page >= 1 && project.page <= 20 ? project.page : 1, pageSize: Number.isInteger(project?.pageSize) && project.pageSize >= 1 && project.pageSize <= 200 ? project.pageSize : 100 } : cursorRpc && !cursorGrokGrpc ? (part === 'prepaid' ? { limit: 1 } : part === 'xaiToken' ? { purpose: 'XAI_COMMERCE_BEARER_PURPOSE_PREPAID_TOP_UP' } : {}) : null;
-  const body = cursorGrokGrpc ? Buffer.from([0x00, 0x00, 0x00, 0x00, 0x02, 0x08, 0x01]) : (routes[adapter].method === 'POST' || cursorRpc || cursorEvents) ? JSON.stringify(cursorBody || desktopBody || (['workbuddy-web', 'volcengine-ark-web', 'volcengine-ark-api'].includes(adapter) ? {} : part === 'bootstrap' ? { metadata: { ideType: 'GEMINI_CLI', pluginType: 'GEMINI' } } : typeof project === 'string' ? { project } : {})) : null;
+  const fixedPostBody = adapter === 'qwen-bailian-cn'
+    ? { queryCodingPlanInstanceInfoRequest: { commodityCode: 'sfm_codingplan_public_cn' } }
+    : adapter === 'qwen-bailian-intl'
+      ? { queryCodingPlanInstanceInfoRequest: { commodityCode: 'sfm_codingplan_public_intl' } }
+      : adapter === 'amp-api'
+        ? { method: 'userDisplayBalanceInfo', params: {} }
+        : adapter === 'muse-oauth'
+          ? { onboard: false }
+          : null;
+  const body = cursorGrokGrpc ? Buffer.from([0x00, 0x00, 0x00, 0x00, 0x02, 0x08, 0x01]) : (routes[adapter].method === 'POST' || cursorRpc || cursorEvents) ? JSON.stringify(fixedPostBody || cursorBody || desktopBody || (['workbuddy-web', 'volcengine-ark-web', 'volcengine-ark-api'].includes(adapter) ? {} : part === 'bootstrap' ? { metadata: { ideType: 'GEMINI_CLI', pluginType: 'GEMINI' } } : typeof project === 'string' ? { project } : {})) : null;
   const baseTargetUrl = organization ? 'https://claude.ai/api/organizations/' + organization + '/usage' : cursorGrokGrpc ? xaiEdge + '/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig' : customUrl || (part ? routes[adapter].extra[part] : routes[adapter].url);
   const url = adapter === 'openai-org-costs' && !part ? `${baseTargetUrl}?start_time=${Math.max(0, Math.floor(Date.now() / 1000) - 30 * 86400)}&bucket_width=1d&limit=31` : (adapter === 'newapi-billing' || adapter === 'packyapi-billing') && part === 'usage' ? `${baseTargetUrl}?start_date=${new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)}&end_date=${new Date(Date.now() + 86400000).toISOString().slice(0, 10)}` : baseTargetUrl;
   const volcHeaders = adapter === 'volcengine-ark-api' ? volcengineSigV4(token, url, body || '{}') : null;
   if (adapter === 'volcengine-ark-api' && !volcHeaders) return Promise.reject(new Error('PROVIDER_CREDENTIAL_REQUIRED'));
-  const authHeader = adapter === 'volcengine-ark-api' ? volcHeaders : cursorRpc ? { Authorization: 'Bearer ' + (cursorGrokGrpc ? xaiBearer : cursorJwt) } : routes[adapter].kind === 'cookie' ? { Cookie: token } : { Authorization: adapter === 'zai-global' ? token : 'Bearer ' + token };
+  const authHeader = adapter === 'volcengine-ark-api' ? volcHeaders : cursorRpc ? { Authorization: 'Bearer ' + (cursorGrokGrpc ? xaiBearer : cursorJwt) } : routes[adapter].kind === 'cookie' ? { Cookie: adapter === 'mistral-web' && !part ? mistralConsoleCookie(token) : token } : { Authorization: adapter === 'zai-global' ? token : 'Bearer ' + token };
+  const mistralCsrf = adapter === 'mistral-web' ? extractCookieValue(token, 'csrftoken') : null;
   const extraGatewayHeaders = {
     ...(route.requiresUserId ? { 'New-Api-User': project.userId } : {}),
     ...(adapter === 'droid-api' && project?.organization ? { 'X-Factory-Org-Id': project.organization } : {}),
-    ...(adapter === 'volcengine-ark-web' ? { Origin: 'https://console.volcengine.com', Referer: 'https://console.volcengine.com/ark', ...(extractCookieValue(token, 'csrfToken') || extractCookieValue(token, 'x-csrf-token') ? { 'X-Csrf-Token': extractCookieValue(token, 'csrfToken') || extractCookieValue(token, 'x-csrf-token') } : {}) } : {})
+    ...(adapter === 'volcengine-ark-web' ? { Origin: 'https://console.volcengine.com', Referer: 'https://console.volcengine.com/ark', ...(extractCookieValue(token, 'csrfToken') || extractCookieValue(token, 'x-csrf-token') ? { 'X-Csrf-Token': extractCookieValue(token, 'csrfToken') || extractCookieValue(token, 'x-csrf-token') } : {}) } : {}),
+    ...(adapter === 'qwen-bailian-cn' ? { 'x-api-key': token, 'X-DashScope-API-Key': token, Origin: 'https://bailian.console.aliyun.com', Referer: 'https://bailian.console.aliyun.com/cn-beijing/?tab=model' } : {}),
+    ...(adapter === 'qwen-bailian-intl' ? { 'x-api-key': token, 'X-DashScope-API-Key': token, Origin: 'https://modelstudio.console.alibabacloud.com', Referer: 'https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=coding-plan' } : {}),
+    ...(adapter === 'mistral-web' ? (part === 'credits' ? { Origin: 'https://admin.mistral.ai', Referer: 'https://admin.mistral.ai/organization/billing' } : { Origin: 'https://console.mistral.ai', Referer: 'https://console.mistral.ai/' }) : {}),
+    ...(mistralCsrf ? { 'X-CSRFToken': mistralCsrf } : {}),
+    ...(adapter === 'grok-cli' ? { 'x-xai-token-auth': 'xai-grok-cli' } : {}),
+    ...(adapter === 'commandcode-web' ? { Origin: 'https://commandcode.ai', Referer: 'https://commandcode.ai/' } : {}),
+    ...(adapter === 'muse-oauth' ? { 'x-api-version': '1.0.0' } : {}),
+    ...(adapter === 'aicodemirror-web' ? { Origin: 'https://www.aicodemirror.com', Referer: 'https://www.aicodemirror.com/dashboard' } : {})
   };
   const userAgent = adapter === 'workbuddy-web' ? project.userAgent : adapter === 'zcode-device' ? 'ZCode/' + zcodeVersion : adapter === 'claude-oauth' ? claudeOAuthUserAgent() : (adapter === 'cursor-web' && !cursorRpc) ? protocolDefaults.cursorWebUserAgent : protocolDefaults.quotaUserAgent;
   const headers = { Accept: cursorGrokGrpc ? 'application/grpc-web+proto' : 'application/json', ...desktopHeaders, ...extraGatewayHeaders, ...authHeader, 'User-Agent': userAgent, ...(adapter === 'workbuddy-web' ? { Origin: 'https://www.workbuddy.cn', Referer: 'https://www.workbuddy.cn/profile/plans-usage' } : {}), ...(adapter === 'cursor-web' && !cursorRpc ? { Origin: 'https://cursor.com', Referer: 'https://cursor.com/dashboard', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' } : {}), ...(adapter === 'claude-oauth' ? { 'anthropic-beta': protocolDefaults.claudeOAuthBetaHeader } : {}), ...(adapter === 'deepseek-web' ? { 'x-client-platform': 'web' } : {}), ...(adapter === 'opencode-web' && part ? { 'x-org-id': project.workspace } : {}), ...(adapter === 'gemini-web' ? { Referer: 'https://gemini.google.com/usage' } : {}), ...(adapter === 'qoder-web' ? { Referer: 'https://qoder.com/account/usage' } : {}), ...(adapter === 'qoder-cn-web' ? { Referer: 'https://qoder.com.cn/account/usage' } : {}), ...(body ? { 'Content-Type': cursorGrokGrpc ? 'application/grpc-web+proto' : 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) };

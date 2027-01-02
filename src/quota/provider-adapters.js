@@ -46,5 +46,14 @@ const adapters = Object.freeze({
   'packyapi-billing': Object.freeze({ parse: gateways.newapiBilling, read: gateways.readNewapiBilling, rawArray: false, emptyAllowed: false }),
   'sub2api-account': Object.freeze({ parse: gateways.sub2apiAccount, read: gateways.readSub2apiAccount, rawArray: false, emptyAllowed: false }),
   'devin-enterprise': Object.freeze({ parse: gateways.devinEnterprise, rawArray: false, emptyAllowed: false }),
+  'qwen-bailian-cn': Object.freeze({ parse: gateways.qwenCodingPlan, rawArray: false, emptyAllowed: false }),
+  'qwen-bailian-intl': Object.freeze({ parse: gateways.qwenCodingPlan, rawArray: false, emptyAllowed: false }),
+  'mistral-web': Object.freeze({ parse: gateways.mistralWeb, read: gateways.readMistralWeb, rawArray: false, emptyAllowed: false }),
+  'grok-cli': Object.freeze({ parse: gateways.grokCli, read: gateways.readGrokCli, rawArray: false, emptyAllowed: false }),
+  'commandcode-api': Object.freeze({ parse: gateways.commandcodeBilling, read: gateways.readCommandcodeBilling, rawArray: false, emptyAllowed: false }),
+  'commandcode-web': Object.freeze({ parse: gateways.commandcodeBilling, read: gateways.readCommandcodeBilling, rawArray: false, emptyAllowed: false }),
+  'amp-api': Object.freeze({ parse: gateways.ampApi, rawArray: false, emptyAllowed: false }),
+  'muse-oauth': Object.freeze({ parse: gateways.museOauth, rawArray: false, emptyAllowed: false }),
+  'aicodemirror-web': Object.freeze({ parse: gateways.aicodemirrorWeb, read: gateways.readAicodemirrorWeb, rawArray: false, emptyAllowed: false }),
 });
 module.exports = { adapters };

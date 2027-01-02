@@ -50,8 +50,8 @@ test('multiple accounts remain separate; refresh failure and restart retain last
   const first = service.accounts[0], before = structuredClone(first.quota);
   service.factory = () => { const rpc = new FakeRpc(); rpc.error = true; return rpc; };
   await service.refresh(first.id); assert.equal(first.status, 'error'); assert.deepEqual(first.quota, before);
-  const disk = fs.readFileSync(service.file, 'utf8'); assert.equal(/SECRET_SENTINEL|SENTINEL@example|authUrl|accessToken/.test(disk), false);
-  const restored = new QuotaService(directory, 'codex.exe', () => {}, factory); assert.equal(restored.clients.size, 0); assert.deepEqual(restored.accounts[0].quota, before); assert.equal(restored.accounts[0].status, 'cached');
+  const disk = fs.readFileSync(service.file, 'utf8'); assert.equal(/SECRET_SENTINEL|authUrl|accessToken/.test(disk), false);
+  const restored = new QuotaService(directory, 'codex.exe', () => {}, factory); assert.equal(restored.clients.size, 0); assert.deepEqual(restored.accounts[0].quota, before); assert.equal(restored.accounts[0].status, 'cached'); assert.equal(restored.accounts[0].accountName, 'SENTINEL@example.com');
   await service.close(); await restored.close();
 });
 test('RPC rejects an effective plaintext credential store before any account request', async () => {

@@ -2,11 +2,11 @@ import { useRef, useSyncExternalStore } from "react";
 import type * as T from "./types";
 export type QuotaCapability = T.ProviderCapability & { login?: { note?: string } };
 export type QuotaRoute = T.ProviderCapability["adapters"][number];
-export type QuotaRow = T.ProviderAccount & { duplicateKnown?: boolean; duplicateAccountIds?: string[]; identityStatus?: string; nextRefreshAt?: string | null; lastAttempt?: string | null };
+export type QuotaRow = T.ProviderAccount & { accountName?: string | null; duplicateKnown?: boolean; duplicateAccountIds?: string[]; identityStatus?: string; nextRefreshAt?: string | null; lastAttempt?: string | null };
 export type QuotaResource = T.ResourceMeter & Partial<T.ResourceWindow & T.ResourceBalance>;
 export interface QuotaEntry { pool: Pick<T.ResourcePool,"id"> & Partial<T.ResourcePool>; item: QuotaResource; label: string; detail?: string }
 export interface QuotaStatus { text: string; title?: string | null; warn?: boolean }
-export interface QuotaAccount { agent: string; id: string; alias: string; plan?: string | null; row: QuotaRow; quota: T.AccountQuotaV2 | null; status: QuotaStatus; busy: boolean; refresh: {disabled: boolean} }
+export interface QuotaAccount { agent: string; id: string; alias: string; accountName?: string | null; plan?: string | null; row: QuotaRow; quota: T.AccountQuotaV2 | null; status: QuotaStatus; busy: boolean; refresh: {disabled: boolean} }
 export interface QuotaCard extends QuotaAccount { key: string; members: QuotaAccount[]; lead: QuotaAccount }
 export interface QuotaGridItem { key: string; warn: boolean; item: QuotaCard; capability: QuotaCapability; many: boolean }
 export interface QuotaPrefs { names: Record<string,string>; hidden: string[]; order: string[]; measure: "remaining"|"used"; range: "1d"|"7d"|"30d"; filter: "all"|"action"|"ready"|"idle"; slide: "now"|"next"|"wallets" }

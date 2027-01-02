@@ -31,6 +31,7 @@ fn observation() -> Result<ReadResult, ObservationError> {
         observation: Observation {
             resources,
             identity_context: None,
+            account_name: Some("deepseek-user@example.com".to_owned()),
         },
         renewed: None,
     })
@@ -177,8 +178,17 @@ async fn codex_refresh_keeps_its_cached_quota_and_restores_backoff_after_restart
         &json!("plus"),
     )?;
     let service = AccountService::open(root.path())?;
-    service.publish_codex(id, Some("Synthetic Codex"), resources)?;
+    service.publish_codex(
+        id,
+        Some("Synthetic Codex"),
+        resources,
+        Some("codex-user@example.com".to_owned()),
+    )?;
     assert_eq!(service.codex_refreshable(now)?, [id]);
+    assert_eq!(
+        service.quota_state(false, now)?["accounts"][0]["accountName"],
+        json!("codex-user@example.com")
+    );
 
     let cached = service.quota_state(false, now)?["accounts"][0]["quota"].clone();
     let permit = service.acquire_codex_refresh(id).await?;
@@ -234,6 +244,7 @@ async fn debounced_refresh_persists_on_close_and_delta_view_matches_contract(
             observation: Observation {
                 resources,
                 identity_context: None,
+                account_name: None,
             },
             renewed: None,
         })
@@ -258,6 +269,19 @@ async fn debounced_refresh_persists_on_close_and_delta_view_matches_contract(
             ["remaining"],
         json!("77.5")
     );
+    assert_eq!(
+        reopened.provider_state(now_ms())?["accounts"][0]["accountName"],
+        json!("deepseek-user@example.com")
+    );
+    // Replacing credentials (Mode::Replace) with a nameless login must clear the prior accountName.
+    reopened
+        .supply(&id, manual(true), |_| async { updated_obs() })
+        .await?;
+    assert_eq!(
+        reopened.provider_state(now_ms())?["accounts"][0]["accountName"],
+        Value::Null
+    );
+    reopened.close().await?;
     Ok(())
 }
 
@@ -308,6 +332,7 @@ async fn client_account_change_retains_credential_manual_bypasses_cooldown_and_z
                 observation: Observation {
                     resources: initial,
                     identity_context: None,
+                    account_name: None,
                 },
                 renewed: None,
             })
@@ -345,6 +370,7 @@ async fn client_account_change_retains_credential_manual_bypasses_cooldown_and_z
                 observation: Observation {
                     resources: recovered,
                     identity_context: None,
+                    account_name: None,
                 },
                 renewed: None,
             })

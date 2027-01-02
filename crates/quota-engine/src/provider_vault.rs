@@ -173,6 +173,7 @@ fn valid_context(value: &Value, adapter: &str) -> bool {
                 | "zcode"
                 | "console"
                 | "deviceGrant"
+                | "accountName"
                 | PROFILE_CONTEXT
         )
     }) {
@@ -180,6 +181,7 @@ fn valid_context(value: &Value, adapter: &str) -> bool {
     }
     for (key, entry) in map {
         let valid = match key.as_str() {
+            "accountName" => crate::account_identity::sanitize_value(entry).is_some(),
             "userAgent" => visible(entry, 0, 512, 0x20),
             "organization" => {
                 if adapter == "droid-api" {

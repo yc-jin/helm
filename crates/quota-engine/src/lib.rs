@@ -1,4 +1,5 @@
 pub mod account_cache;
+pub mod account_identity;
 #[cfg(windows)]
 pub mod account_service;
 #[cfg(windows)]

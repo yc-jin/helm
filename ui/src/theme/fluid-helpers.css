@@ -2043,6 +2043,14 @@ body[data-motion='off'] .ff-tour-dot-pill {
   background: transparent;
 }
 
+/* Theme toggles and reduced/off motion swap ink + surface tokens atomically without mid-transition low-contrast frames. */
+body.theme-switching :is([data-ui-root], [data-ui-portal]) :is([role="tab"], [role="tab"] *, button, button *),
+body[data-motion='reduced'] :is([data-ui-root], [data-ui-portal]) :is([role="tab"], [role="tab"] *, button, button *),
+body[data-motion='off'] :is([data-ui-root], [data-ui-portal]) :is([role="tab"], [role="tab"] *, button, button *) {
+  transition-property: none;
+  transition-duration: 0ms;
+}
+
 body[data-motion='reduced'] :is(.kit-inspector-nav-item, .kit-decision-opt, .kit-check-row, .ff-agent-heat-fill, .kit-sb-progress-fill),
 body[data-motion='off'] :is(.kit-inspector-nav-item, .kit-decision-opt, .kit-check-row, .ff-agent-heat-fill, .kit-sb-progress-fill) {
   transition: none;

@@ -16,7 +16,7 @@ pub fn allowed_cookie_names(provider: &str) -> Option<&'static [&'static str]> {
         ]),
         "claude" => Some(&["sessionKey"]),
         "opencode" => Some(&["auth", "__Host-auth", "__Host-console_session"]),
-        "workbuddy" | "gemini" | "qoder" | "volcengine" => None,
+        "workbuddy" | "gemini" | "qoder" | "volcengine" | "mistral" | "commandcode" | "aicodemirror" => None,
         _ => Some(&[
             "WorkosCursorSessionToken",
             "__Secure-next-auth.session-token",

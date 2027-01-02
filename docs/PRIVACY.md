@@ -49,7 +49,7 @@ Codex、Claude Code、OpenCode、WorkBuddy、MiMo Code、Gemini CLI、Cursor、Z
 3. 程序安装管理：仅在你主动检查版本、安装或升级时，由独立子进程读取固定官方公开版本接口、npm 公共仓库及下载文件。HTTPS 重定向继续核验域名；不继承认证、代理凭据、npmrc 或 Agent 配置。CLI 安装与版本探测使用应用自己的隔离 HOME，npm 禁用生命周期脚本；不会登录或调用模型。桌面安装器核验发行者签名后交给 Windows 打开，后续官方安装界面由你操作。打开安装器、官方网页或复制命令不等于安装完成或额度就绪。
 4. 额度适配器：明确连接／刷新及用户启用的自动刷新，只向所选提供商固定 HTTPS 额度接口发送必要凭据，拒绝重定向和错误正文回显，不调用模型。WorkBuddy billing summary 与 Gemini retrieveUserQuota/loadCodeAssist 是固定只读 POST。网站登录仅打开日常 Chrome 标签页，随后由用户手动提供必要凭据；不创建内置浏览器，不读取浏览器配置、现有标签页、Cookie 或本地存储，不开启调试端口。Claude/Gemini/Antigravity 可启动应用自有目录的官方 CLI 登录。明确选择复用客户端登录的连接／刷新路线才读取核对过的固定认证字段或有限环境变量/key 文件；启动恢复、状态查询、采集、自动刷新和配置健康不读取这些外部凭据。
 
-选择“保持连接”时，必要的 access token、本站 Cookie、匹配的 User-Agent、组织/workspace 选择和应用自有授权的续期上下文，以 Windows safeStorage/DPAPI 加密保存于 provider-quotas/website-secrets。系统加密不可用时拒绝保存，不降级为明文。手动连接可取消保持，仅在本次运行内存中使用。它不隔离同一 Windows 用户运行的恶意程序。重启恢复本身不访问网络；连接／刷新及已启用的自动刷新可查额度，应用自有 Claude/Gemini grant 可在刷新时通过固定 token 地址续期，不复制或轮换外部客户端的 refresh token。凭据、原始响应和续期上下文不进入 renderer、连接 JSON、日志或统计导出。
+选择“保持连接”时，必要的 access token、本站 Cookie、匹配的 User-Agent、组织/workspace 选择和应用自有授权的续期上下文，以 Windows safeStorage/DPAPI 加密保存于 provider-quotas/website-secrets。系统加密不可用时拒绝保存，不降级为明文。手动连接可取消保持，仅在本次运行内存中使用。它不隔离同一 Windows 用户运行的恶意程序。重启恢复本身不访问网络；连接／刷新及已启用的自动刷新可查额度，应用自有 Claude/Gemini grant 可在刷新时通过固定 token 地址续期，不复制或轮换外部客户端的 refresh token。凭据、原始响应和续期上下文不进入 renderer、连接 JSON、日志或统计导出。为方便在多账号卡片与托盘中区分当前登录账号，额度读取结果中经脱敏校验的登录展示名（邮箱、用户名或工作区名，严格剔除密钥前缀、JWT 与内部 ID）仅保存在本机 `quota-accounts.json` / `connections.json` 用于界面展示，不进入用量统计快照、统计导出、日志或任何网络上报。
 
 自动刷新使用一个共享定时器，仅处理已有的合格连接，跳过忙碌、冷却和未连接项，不补跑错过的周期；不启动登录，不重读外部 WorkBuddy/Cursor 客户端认证。
 

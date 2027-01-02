@@ -82,7 +82,7 @@ test('new source whitelists reject auth/config/body/index files and only accept 
 test('all seven new agents stay usage-only: no install, and planned cards await missing endpoints',()=>{
   const {agents}=require('../../src/m1/agent-catalog'),quota=require('../../src/quota/provider-catalog').capabilities(),{plans}=require('../../src/quota/agent-install-plans');
   for(const agent of ['copilot','cline','pi','continue','kilo','qwen','kimi']){assert(agents[agent].usageOnly);assert(!Object.hasOwn(plans,agent));}
-  for(const agent of ['qwen']){const row=quota.find(r=>r.provider===agent);assert(row&&row.mode==='planned'&&row.adapters.length===0);}
+  for(const agent of ['qwen']){const row=quota.find(r=>r.provider===agent);assert(row&&row.mode==='explicit-token'&&row.adapters.length===2);}
   for(const agent of ['copilot','cline','kimi','kilo']){const row=quota.find(r=>r.provider===agent);assert(row&&row.mode==='explicit-token'&&row.adapters.length===1);}
   assert(!quota.some(r=>r.provider==='pi'||r.provider==='continue'),'no account of their own to read');
 });

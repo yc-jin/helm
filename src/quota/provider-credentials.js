@@ -4,7 +4,7 @@ function normalizeCredential(adapter, value) {
   if (!Object.hasOwn(routes, adapter) || typeof value !== 'string' || value.length < 8 || value.length > 16384 || /[\x00-\x1f\x7f-\uffff]/.test(value)) return null;
   const route = routes[adapter];
   if (route.kind !== 'cookie') return /\s/.test(value) ? null : value;
-  const required = route.provider === 'mimo' ? ['api-platform_serviceToken', 'userId'] : route.provider === 'claude' ? ['sessionKey'] : [], allowed = route.provider === 'mimo' ? [...required, 'api-platform_ph', 'api-platform_slh'] : route.provider === 'claude' ? ['sessionKey'] : route.provider === 'opencode' ? ['auth', '__Host-auth', '__Host-console_session'] : ['workbuddy', 'gemini', 'qoder', 'volcengine'].includes(route.provider) ? null : ['WorkosCursorSessionToken', '__Secure-next-auth.session-token', 'next-auth.session-token'];
+  const required = route.provider === 'mimo' ? ['api-platform_serviceToken', 'userId'] : route.provider === 'claude' ? ['sessionKey'] : [], allowed = route.provider === 'mimo' ? [...required, 'api-platform_ph', 'api-platform_slh'] : route.provider === 'claude' ? ['sessionKey'] : route.provider === 'opencode' ? ['auth', '__Host-auth', '__Host-console_session'] : ['workbuddy', 'gemini', 'qoder', 'volcengine', 'mistral', 'commandcode', 'aicodemirror'].includes(route.provider) ? null : ['WorkosCursorSessionToken', '__Secure-next-auth.session-token', 'next-auth.session-token'];
   const selected = new Map();
   for (const part of value.replace(/^Cookie:\s*/i, '').split(';')) {
     const index = part.indexOf('='); if (index < 1) continue;

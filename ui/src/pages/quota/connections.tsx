@@ -303,10 +303,14 @@ export function ProviderConnectionBody({
       : route?.id === "volcengine-ark-web" ? "火山引擎控制台会话 Cookie"
         : route?.id === "openai-org-costs" ? "OpenAI 组织 Admin Key（sk-admin-...）"
           : route?.id === "devin-enterprise" ? "Devin 企业服务令牌（cog_...）"
-            : route?.requiresUserId ? "System Access Token"
-              : cookie ? capability.provider === "mimo" ? "本站 Cookie：api-platform_serviceToken 与 userId（可带 ph / slh）" : "所选网站的会话 Cookie"
-                : google ? "Google OAuth access token（不是 Gemini API key）"
-                  : "API key 或已授权 access token";
+            : route?.id === "qwen-bailian-cn" || route?.id === "qwen-bailian-intl" ? "阿里云百炼 / Model Studio Coding Plan API Key"
+              : route?.id === "grok-cli" ? "Grok CLI 访问令牌（可一键读取 ~/.grok/auth.json）"
+                : route?.id === "muse-oauth" ? "Muse 设备令牌（dca:...，可一键读取 ~/.config/muse/auth.json）"
+                  : route?.id === "amp-api" ? "Amp API Key（ampcode.com/settings）"
+                    : route?.requiresUserId ? "System Access Token"
+                      : cookie ? capability.provider === "mimo" ? "本站 Cookie：api-platform_serviceToken 与 userId（可带 ph / slh）" : "所选网站的会话 Cookie"
+                        : google ? "Google OAuth access token（不是 Gemini API key）"
+                          : "API key 或已授权 access token";
   const help = website ? "将在 Chrome 中打开登录页，登录完成后回到这里继续。"
     : !hidden && route?.websiteLogin ? route.id === "deepseek-web" ? "登录后从浏览器本地存储中复制 userToken 粘贴到上方。"
       : "登录后从浏览器网络请求中复制 Cookie 粘贴到上方。" + (workbuddy ? " 请同时复制同一请求的 User-Agent。" : "") : "";

@@ -225,7 +225,18 @@ pub fn read_secret(canceled: impl Fn() -> bool) -> Result<Secret, AccountError> 
     if canceled() {
         return Err(AccountError::Canceled);
     }
-    resolve_cursor_credential(&raw, Some(&cursor_root), now_ms())
+    let cached_email = read_item_table_value(path, &mut audit, "cursorAuth/cachedEmail")
+        .ok()
+        .flatten()
+        .and_then(|bytes| decode_raw_token(&bytes))
+        .and_then(|text| crate::account_identity::sanitize_account_name(&text));
+    let mut secret = resolve_cursor_credential(&raw, Some(&cursor_root), now_ms())?;
+    if let Some(email) = cached_email {
+        if let Some(map) = secret.context.as_object_mut() {
+            map.insert("accountName".to_owned(), json!(email));
+        }
+    }
+    Ok(secret)
 }
 
 #[cfg(test)]

@@ -908,6 +908,16 @@ impl AccountService {
                 renewed,
             }) => {
                 account.quota = Some(checked_quota(&account, &observation, started)?);
+                let next_name = observation
+                    .account_name
+                    .as_deref()
+                    .and_then(crate::account_identity::sanitize_account_name)
+                    .or_else(|| crate::account_identity::extract_from_context(&secret.context));
+                if mode == Mode::Replace {
+                    account.account_name = next_name;
+                } else if let Some(name) = next_name {
+                    account.account_name = Some(name);
+                }
                 if let Some(renewed) = renewed {
                     secret = Arc::new(renewed);
                     rotated = true;
@@ -1290,10 +1300,14 @@ impl AccountService {
         id: &str,
         alias: Option<&str>,
         quota: Value,
+        account_name: Option<String>,
     ) -> Result<(), AccountError> {
         if quota["provider"] != "codex" {
             return Err(AccountError::Response);
         }
+        let clean_name = account_name
+            .as_deref()
+            .and_then(crate::account_identity::sanitize_account_name);
         if alias.is_none() {
             {
                 let mut state = self.state()?;
@@ -1315,11 +1329,14 @@ impl AccountService {
                         "Codex 账号".to_owned()
                     }
                 };
+                let resolved_name = clean_name
+                    .or_else(|| state.cache.accounts[idx].account_name.clone());
                 let row = StoredAccount {
                     id: id.to_owned(),
                     adapter: None,
                     provider: "codex".to_owned(),
                     alias: resolved_alias,
+                    account_name: resolved_name,
                     plan: quota["entitlement"]["plan"].as_str().map(str::to_owned),
                     last_attempt: quota["fetchedAt"].as_str().map(str::to_owned),
                     quota: Some(quota),
@@ -1350,6 +1367,7 @@ impl AccountService {
             adapter: None,
             provider: "codex".to_owned(),
             alias: resolved_alias.to_owned(),
+            account_name: clean_name,
             plan: quota["entitlement"]["plan"].as_str().map(str::to_owned),
             last_attempt: quota["fetchedAt"].as_str().map(str::to_owned),
             quota: Some(quota),
@@ -1467,7 +1485,7 @@ fn codex_row(state: &Inner, account: &StoredAccount, version_two: bool, now: i64
         None if state.ready.contains(&account.id) => "ready",
         None => "cached",
     };
-    let mut view = json!({"id":account.id,"provider":"codex","alias":account.alias,"plan":account.plan,
+    let mut view = json!({"id":account.id,"provider":"codex","alias":account.alias,"accountName":account.account_name,"plan":account.plan,
         "status":status,"lastAttempt":account.last_attempt,"errorCode":account.error_code,
         "nextRefreshAt":account.next_refresh_at,"busy":false,"duplicateKnown":false,"duplicateAccountIds":[]});
     if version_two {
@@ -1587,7 +1605,7 @@ fn provider_row(state: &Inner, account: &StoredAccount, now: i64) -> Value {
     };
     let identity = state.identities.view(&account.id);
     let client_rebindable = account.adapter.as_deref() == Some("workbuddy-desktop");
-    let mut view = json!({"id":account.id,"adapter":account.adapter,"provider":account.provider,"alias":account.alias,
+    let mut view = json!({"id":account.id,"adapter":account.adapter,"provider":account.provider,"alias":account.alias,"accountName":account.account_name,
         "status":status,"lastAttempt":account.last_attempt,"errorCode":error,"nextRefreshAt":account.next_refresh_at,
         "remembered":account.sealed_credential.is_some(),"credentialExpiresAt":credential.and_then(|value| value.secret.expires_at.as_deref()),
         "passive":passive,"errorMessage":error.map(message),"credentialReady":passive || credential.is_some(),
@@ -1623,6 +1641,7 @@ fn new_provider_account(
             .ok_or(AccountError::Action)?
             .to_owned(),
         alias: alias.to_owned(),
+        account_name: None,
         plan: None,
         quota: None,
         last_attempt: None,

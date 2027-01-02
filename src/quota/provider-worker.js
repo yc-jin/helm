@@ -15,7 +15,7 @@ process.on('message', async message => {
     else if (message.operation === 'antigravity-daemon') {
       const probed = await require('./antigravity-daemon').probeLocalDaemon({ home: message.home });
       if (!probed?.quota) throw new Error('PROVIDER_QUOTA_UNAVAILABLE');
-      reply(id, { resources: probed.quota, modelLabels: probed.modelLabels });
+      reply(id, { resources: probed.quota, modelLabels: probed.modelLabels, ...(probed.accountName ? { accountName: probed.accountName } : {}) });
     } else reply(id, await observeProvider(message.adapter, message.credential, { signal: abort.signal, project: message.project }, { transport: readProvider, packages: require('./workbuddy-packages').readWorkBuddyPackages }));
   } catch (error) { reply(id, code(error)); }
   finally { message.credential = null; active.delete(id); if (!process.connected && !active.size) process.exit(); }

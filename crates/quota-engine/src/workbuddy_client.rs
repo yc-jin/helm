@@ -466,10 +466,28 @@ pub fn parse_info_and_credential(
         _ => None,
     };
 
+    let display_name = account.and_then(|map| {
+        [
+            "nickName",
+            "nickname",
+            "displayName",
+            "name",
+            "userName",
+            "username",
+            "email",
+        ]
+        .into_iter()
+        .find_map(|key| map.get(key).and_then(crate::account_identity::sanitize_value))
+    });
+    let mut secret_ctx = json!({ "desktop": context });
+    if let Some(name) = display_name {
+        secret_ctx["accountName"] = json!(name);
+    }
+
     Secret::new(
         "workbuddy-desktop",
         &token,
-        json!({ "desktop": context }),
+        secret_ctx,
         expires_at,
     )
     .map_err(|_| AccountError::ClientCredentialMissing)

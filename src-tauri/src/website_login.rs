@@ -227,6 +227,64 @@ fn site(adapter: &str) -> Option<Site> {
             ],
             &["volcengine.com", "bytedance.com", "volccdn.com"],
         ),
+        "mistral-web" => (
+            "https://admin.mistral.ai/organization/billing",
+            &["admin.mistral.ai", "console.mistral.ai", "mistral.ai"],
+            allowed_cookie_names("mistral"),
+            &[
+                "admin.mistral.ai",
+                "console.mistral.ai",
+                "auth.mistral.ai",
+                "accounts.google.com",
+                "github.com",
+                "login.microsoftonline.com",
+            ],
+            &[
+                "accounts.google.com",
+                "gstatic.com",
+                "github.com",
+                "microsoftonline.com",
+            ],
+        ),
+        "commandcode-web" => (
+            "https://commandcode.ai/dashboard",
+            &["commandcode.ai", "www.commandcode.ai", "api.commandcode.ai"],
+            allowed_cookie_names("commandcode"),
+            &[
+                "commandcode.ai",
+                "www.commandcode.ai",
+                "api.commandcode.ai",
+                "accounts.google.com",
+                "github.com",
+            ],
+            &[
+                "commandcode.ai",
+                "accounts.google.com",
+                "gstatic.com",
+                "github.com",
+            ],
+        ),
+        "aicodemirror-web" => (
+            "https://www.aicodemirror.com/dashboard",
+            &["www.aicodemirror.com", "aicodemirror.com"],
+            allowed_cookie_names("aicodemirror"),
+            &[
+                "www.aicodemirror.com",
+                "aicodemirror.com",
+                "www.aicodemirror.ai",
+                "aicodemirror.ai",
+                "accounts.google.com",
+                "github.com",
+                "open.weixin.qq.com",
+            ],
+            &[
+                "accounts.google.com",
+                "gstatic.com",
+                "github.com",
+                "weixin.qq.com",
+                "cloudflare.com",
+            ],
+        ),
         _ => return None,
     };
     Some(Site {
@@ -436,13 +494,32 @@ impl LoginWindow {
                     Value::Null
                 };
                 let window = self.window.clone();
-                let url = quota_url.clone();
-                let cookies =
-                    tauri::async_runtime::spawn_blocking(move || window.cookies_for_url(url))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default();
+                let mut urls = vec![quota_url.clone()];
+                if let Ok(entry_url) = Url::parse(site.entry) {
+                    if entry_url.origin() != quota_url.origin() {
+                        urls.push(entry_url);
+                    }
+                }
+                let cookies = tauri::async_runtime::spawn_blocking(move || {
+                    let mut collected = Vec::new();
+                    let mut seen_keys = std::collections::HashSet::new();
+                    for url in urls {
+                        if let Ok(batch) = window.cookies_for_url(url) {
+                            for cookie in batch {
+                                let dedup = (
+                                    cookie.name().to_owned(),
+                                    cookie.domain().unwrap_or_default().to_owned(),
+                                );
+                                if seen_keys.insert(dedup) {
+                                    collected.push(cookie);
+                                }
+                            }
+                        }
+                    }
+                    collected
+                })
+                .await
+                .unwrap_or_default();
                 extract_cookies(adapter, &site, &cookies, context, now_ms())
             };
             if let Some(secret) = candidate {
@@ -588,6 +665,7 @@ pub async fn fixture(app: AppHandle, root: std::path::PathBuf) -> Result<Value, 
                     observation: Observation {
                         resources: observed,
                         identity_context: None,
+                        account_name: None,
                     },
                     renewed: None,
                 })
@@ -737,6 +815,21 @@ mod tests {
                 "volcengine-ark-web",
                 &["https://console.volcengine.com/ark", "https://sso.volcengine.com/login", "https://passport.volcengine.com/auth"],
                 "https://ark.cn-beijing.volces.com/api/v3",
+            ),
+            (
+                "mistral-web",
+                &["https://admin.mistral.ai/organization/billing", "https://auth.mistral.ai/self-service/login/browser", "https://console.mistral.ai/home"],
+                "https://api.mistral.ai/v1/chat/completions",
+            ),
+            (
+                "commandcode-web",
+                &["https://commandcode.ai/dashboard", "https://accounts.google.com/ServiceLogin", "https://github.com/login"],
+                "https://evil.commandcode.example/dashboard",
+            ),
+            (
+                "aicodemirror-web",
+                &["https://www.aicodemirror.com/dashboard", "https://www.aicodemirror.ai/dashboard", "https://github.com/login"],
+                "https://api.aicodemirror.com/api/claudecode",
             ),
         ];
 

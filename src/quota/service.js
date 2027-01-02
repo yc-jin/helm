@@ -7,6 +7,7 @@ const { loginUrlAllowed, label } = require('./contract');
 const { fromCodex, fromLegacy, toLegacy, restoreQuota } = require('./codex-resources');
 const { resourceView } = require('./resource-state');
 const { safeCode, MESSAGES } = require('./errors');
+const { sanitizeAccountName } = require('./account-identity');
 const { RefreshScheduler } = require('./refresh-scheduler');
 const INTERVAL = 60000;
 // As in provider-service.js: an automatic read that hits a passing failure tries once more and stays quiet until the third tick in a row.
@@ -30,7 +31,8 @@ class QuotaService {
           const stored = a.resourceQuota ?? a.quota;
           const resources = stored == null ? null : restoreQuota(stored, a.plan);
           if (stored != null && !resources) { damaged = true; break; }
-          restored.push({ id: a.id, provider: 'codex', alias: label(a.alias, 'Codex 账号'), plan: label(a.plan), status: 'cached', quota: toLegacy(resources), resources,
+          const accountName = a.accountName != null ? sanitizeAccountName(a.accountName) : null;
+          restored.push({ id: a.id, provider: 'codex', alias: label(a.alias, 'Codex 账号'), ...(accountName ? { accountName } : {}), plan: label(a.plan), status: 'cached', quota: toLegacy(resources), resources,
             lastAttempt: validDate(a.lastAttempt), errorCode: Object.hasOwn(MESSAGES, a.errorCode) ? a.errorCode : null, nextRefreshAt: validDate(a.nextRefreshAt) });
         }
       } catch { damaged = true; }
@@ -63,11 +65,11 @@ class QuotaService {
   }
   persist(accounts = this.accounts, notify = true) {
     if (this.closing) return;
-    require('../m1/fs-atomic').writeJsonAtomic(this.file, { schemaVersion: 'QuotaCacheV2', accounts: accounts.map(({ id, provider, alias, plan, quota, resources, lastAttempt, errorCode, nextRefreshAt }) => {
+    require('../m1/fs-atomic').writeJsonAtomic(this.file, { schemaVersion: 'QuotaCacheV2', accounts: accounts.map(({ id, provider, alias, accountName, plan, quota, resources, lastAttempt, errorCode, nextRefreshAt }) => {
       const resourceQuota = resources || fromLegacy(quota, plan);
       // A V1 shadow, derived in this same atomic file, keeps older readers from
       // silently losing every window when they encounter the new cache.
-      return { id, provider, alias, plan, quota: toLegacy(resourceQuota), resourceQuota, lastAttempt, errorCode, nextRefreshAt };
+      return { id, provider, alias, ...(accountName ? { accountName } : {}), plan, quota: toLegacy(resourceQuota), resourceQuota, lastAttempt, errorCode, nextRefreshAt };
     }) });
     if (notify) this.notify();
   }
@@ -165,7 +167,8 @@ class QuotaService {
         const identity = typeof raw?.accountId === 'string' && raw.accountId.length <= 512 ? raw.accountId : null;
         if (identity && this.identities.has(id) && this.identities.get(id) !== identity) { account.status = 'login-required'; account.errorCode = 'LOGIN_REQUIRED'; return 'failed'; }
         const plan = label(response.account.planType), resources = fromCodex(raw, new Date(this.now()).toISOString(), plan);
-        const next = { ...account, plan, resources, quota: toLegacy(resources), status: 'ready', errorCode: null, nextRefreshAt: null };
+        const observedName = [response.account?.email, response.account?.displayName, response.account?.name, response.account?.username, raw?.accountEmail, raw?.email].map(sanitizeAccountName).find(Boolean) || account.accountName || null;
+        const next = { ...account, ...(observedName ? { accountName: observedName } : {}), plan, resources, quota: toLegacy(resources), status: 'ready', errorCode: null, nextRefreshAt: null };
         // Persist the complete new observation before publishing either getter.
         // A failed save must not expose an unsaved balance as a fresh success.
         this.persist(this.accounts.map(a => a === account ? next : a), false);

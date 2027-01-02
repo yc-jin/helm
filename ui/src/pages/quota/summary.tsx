@@ -20,7 +20,13 @@ export function AttentionList({ host, grid, inline = false }: { host: QuotaHost;
       return <div key={account.id} className="flex min-h-12 items-center gap-3 border-b border-border py-2 last:border-b-0" data-attention-row={account.id}>
         <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-warn-soft text-warn-text"><IconAlertTriangle size={15} aria-hidden="true" /></span>
         <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-body font-medium text-foreground">{nameOf(host, account.id, account.alias || capability?.name || account.agent)}</span>
+          <span className="truncate text-body font-medium text-foreground">
+            {(() => {
+              const title = nameOf(host, account.id, account.alias || capability?.name || account.agent);
+              const obs = account.accountName || account.row?.accountName;
+              return obs && obs.toLowerCase() !== title.toLowerCase() ? `${title} · ${obs}` : title;
+            })()}
+          </span>
           <span className="break-words text-caption text-muted-foreground" title={reason}>{m.brief(reason)}</span>
         </div>
         <QuotaFix host={host} account={account} capability={capability} />
@@ -81,6 +87,8 @@ export function IdleList({ host, grid, inline = false }: { host: QuotaHost; grid
     </article>;
   };
 
+  const hasPlanned = allPlanned.some(({ capability }) => capability.mode === "planned");
+  const activeHasPlanned = activePlanned.some(({ capability }) => capability.mode === "planned");
   const showSplitSections = activeGroup === "all" && !shouldFold && codingConnectable.length > 0 && gatewayConnectable.length > 0;
   const gridClass = inline
     ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
@@ -91,7 +99,7 @@ export function IdleList({ host, grid, inline = false }: { host: QuotaHost; grid
       <h2 id="quotaIdleTitle" className="flex flex-wrap items-baseline gap-2 text-subtitle font-semibold text-foreground">
         <span>{grid.live.length ? "未连接" : "还没有连接额度"}</span>
         <span className="text-caption font-normal tabular-nums text-muted-foreground">
-          {allConnectable.length + " 项可连接" + (allPlanned.length ? " · " + allPlanned.length + " 项待接入" : "")}
+          {allConnectable.length + " 项可连接" + (allPlanned.length ? " · " + allPlanned.length + (hasPlanned ? " 项待接入" : " 项仅本地统计") : "")}
         </span>
       </h2>
       {hasBothGroups ? (
@@ -141,7 +149,7 @@ export function IdleList({ host, grid, inline = false }: { host: QuotaHost; grid
     {activePlanned.length ? (
       <div data-quota-idle-planned>
         <Disclosure defaultOpen={activeConnectable.length === 0} summary={<span className="flex flex-wrap items-center gap-2 text-caption font-medium text-muted-foreground">
-          <span>暂未开放额度接口</span>
+          <span>{activeHasPlanned ? "暂未开放额度接口" : "仅统计本地用量"}</span>
           <span className="tabular-nums">{activePlanned.length} 项</span>
           <span className="inline-flex items-center gap-1 opacity-85" aria-hidden="true">
             {activePlanned.slice(0, 6).map(({ key, capability }) => (
@@ -154,7 +162,7 @@ export function IdleList({ host, grid, inline = false }: { host: QuotaHost; grid
         </span>}>
           <div className={"pt-2 " + (inline ? "grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" : "flex flex-col gap-2")}>
             {activePlanned.map(({ key, capability }) => {
-              const note = capability.mode === "planned" ? "读取待接入" : "暂不支持额度读取";
+              const note = capability.mode === "planned" ? "读取待接入" : "仅统计本地用量";
               return <div key={key} data-provider-row={capability.provider} data-quota-idle-agent={capability.provider}
                 className="flex min-w-0 items-center justify-between gap-2.5 rounded-xl bg-surface-2 px-3 py-2.5">
                 <div className="flex min-w-0 items-center gap-2.5">
