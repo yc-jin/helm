@@ -67,7 +67,7 @@ test('a damaged quota cache is quarantined and the app starts with no accounts',
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   // Truncated JSON previously escaped as a raw SyntaxError; an oversized account
   // list threw QUOTA_CACHE_INVALID; both aborted start-up.
-  for (const [bytes, code] of [['{"accounts":[', 'QUOTA_CACHE_INVALID'], [JSON.stringify({ accounts: new Array(21).fill({ id: 'x', provider: 'codex' }) }), 'QUOTA_CACHE_INVALID']]) {
+  for (const [bytes, code] of [['{"accounts":[', 'QUOTA_CACHE_INVALID'], [JSON.stringify({ accounts: new Array(65).fill({ id: 'x', provider: 'codex' }) }), 'QUOTA_CACHE_INVALID']]) {
     fs.writeFileSync(file, bytes);
     const service = new QuotaService(directory, 'codex.exe', () => {}, () => { throw new Error('unused'); });
     await service.close();

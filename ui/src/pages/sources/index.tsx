@@ -317,7 +317,7 @@ export function SourcesPage() {
               {!quietOpen ? (
                 <span className="inline-flex items-center gap-1 opacity-85" aria-hidden="true">
                   {quietSection.ids.slice(0, 7).map(qid => (
-                    <span key={qid} className="inline-grid size-5 place-items-center rounded-md bg-muted">
+                    <span key={qid} className="inline-grid size-5 place-items-center rounded-lg bg-muted">
                       <AgentMark agent={qid} variant="icon" size={14} />
                     </span>
                   ))}

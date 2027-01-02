@@ -145,7 +145,7 @@ export function IdleList({ host, grid, inline = false }: { host: QuotaHost; grid
           <span className="tabular-nums">{activePlanned.length} 项</span>
           <span className="inline-flex items-center gap-1 opacity-85" aria-hidden="true">
             {activePlanned.slice(0, 6).map(({ key, capability }) => (
-              <span key={key} className="inline-grid size-5 place-items-center rounded-md bg-muted">
+              <span key={key} className="inline-grid size-5 place-items-center rounded-lg bg-muted">
                 <AgentMark agent={capability.provider} variant="icon" size={14} />
               </span>
             ))}

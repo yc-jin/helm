@@ -1032,7 +1032,9 @@ mod tests {
     /// pinned to a fixed date so the plausibility window these tests exercise
     /// cannot drift out from under them.
     fn recent_epoch_seconds() -> i64 {
-        chrono::Utc::now().timestamp() - 3_600
+        // Keep odd seconds so `seconds * 1_000_000` never has a 0x00 low byte that
+        // can randomly mirror into the same Micros band under BE byte-reversal.
+        (chrono::Utc::now().timestamp() - 3_600) | 1
     }
 
     /// One `gen_metadata` blob whose `chatModel.#9` sub-message is exactly
