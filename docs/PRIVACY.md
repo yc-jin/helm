@@ -113,4 +113,4 @@ CLI 与 stdio MCP 只读取所选应用数据目录中的 statistics.json、bill
 
 - `docs/m1/DESKTOP-UI-BASELINE.md` 记录了界面参考来源；其中引用的公开主页属于设计参考，未复制进 fixtures 或可分发源码。
 - 界面中的"个人资料"（名称、简介、头像）保存在浏览器 localStorage，仅本机使用，不上传。默认值不含任何个人信息，请在首次使用时自行填写。
-- 应用无遥测、无行为统计、无崩溃上报。打包版桌面端仅向固定的 `ydan120980-source/helm` GitHub Releases 检查版本更新（支持手动检查与取消，未通过签名/SHA-256 校验的安装包拒绝自动静默安装）。
+- 应用无遥测、无行为统计、无崩溃上报。打包版桌面端仅向固定的 `yc-jin/helm` GitHub Releases 检查版本更新（支持手动检查与取消，未通过签名/SHA-256 校验的安装包拒绝自动静默安装）。

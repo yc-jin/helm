@@ -108,8 +108,8 @@ mod tests {
     #[test]
     fn remote_and_url_validation() {
         assert_eq!(
-            parse_git_remote_repo("https://github.com/ydan120980-source/helm.git").as_deref(),
-            Some("ydan120980-source/helm")
+            parse_git_remote_repo("https://github.com/yc-jin/helm.git").as_deref(),
+            Some("yc-jin/helm")
         );
         assert_eq!(
             parse_git_remote_repo("git@github.com:pingdotgg/t3code.git").as_deref(),

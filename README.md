@@ -74,12 +74,12 @@ Helm reads those local records, **read-only**, and turns them into one dashboard
 
 ## Download & Verification / 下载与校验
 
-- **Official downloads**: Windows x64 installers exclusively from [GitHub Releases](https://github.com/ydan120980-source/helm/releases). Never redistribute installers via messaging apps.
+- **Official downloads**: Windows x64 installers exclusively from [GitHub Releases](https://github.com/yc-jin/helm/releases). Never redistribute installers via messaging apps.
 - **Unsigned Windows binaries**: public Windows builds are currently **unsigned** (no Authenticode code-signing certificate). Windows SmartScreen may display an "Unknown publisher" warning on first launch — always verify the installer's SHA-256 against `nsis-receipt.json` before installing. See [docs/CODE-SIGNING-POLICY.md](docs/CODE-SIGNING-POLICY.md).
 - **Verify SHA-256**: every release ships `nsis-receipt.json` alongside the installer. Verify integrity before installing:
 
 ```powershell
-Get-FileHash .\Helm_0.1.22_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Helm_0.1.23_x64-setup.exe -Algorithm SHA256
 ```
 
 - **Updater manifest**: when configured in release CI, `latest-tauri.json` carries a separate Ed25519 Tauri updater signature (independent of Windows Authenticode).

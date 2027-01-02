@@ -91,6 +91,11 @@ mod tests {
 
     #[test]
     fn resolves_default_and_fork_override() {
+        let embedded = from_override(None);
+        assert_eq!(embedded.slug, "yc-jin/helm");
+        assert!(embedded.is_allowed_web_path("/yc-jin/helm/releases/latest/download/latest-tauri.json"));
+        assert!(!embedded.is_allowed_web_path("/ydan120980-source/helm/releases/latest/download/latest-tauri.json"));
+
         let def = current();
         assert!(!def.owner.is_empty());
         assert!(!def.repo.is_empty());

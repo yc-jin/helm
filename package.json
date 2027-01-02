@@ -1,7 +1,7 @@
 {
   "name": "agent-usage",
   "productName": "QuotaDock",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "description": "Windows-local usage statistics for local AI coding agents, provider-reported quota and explicit local configuration management",
   "main": "src/quota/main.js",
   "githubAppClientId": null,
@@ -107,7 +107,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "ydan120980-source",
+        "owner": "yc-jin",
         "repo": "helm"
       }
     ],
@@ -144,11 +144,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ydan120980-source/helm.git"
+    "url": "git+https://github.com/yc-jin/helm.git"
   },
-  "homepage": "https://github.com/ydan120980-source/helm#readme",
+  "homepage": "https://github.com/yc-jin/helm#readme",
   "bugs": {
-    "url": "https://github.com/ydan120980-source/helm/issues"
+    "url": "https://github.com/yc-jin/helm/issues"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",

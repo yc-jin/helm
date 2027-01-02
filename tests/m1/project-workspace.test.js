@@ -14,10 +14,10 @@ function git(cwd, ...args) {
 }
 
 test('parseGitRemoteRepo and isSafeOpenableUrl enforce GitHub HTTPS boundaries', () => {
-  assert.equal(workspace.parseGitRemoteRepo('https://github.com/ydan120980-source/helm.git'), 'ydan120980-source/helm');
+  assert.equal(workspace.parseGitRemoteRepo('https://github.com/yc-jin/helm.git'), 'yc-jin/helm');
   assert.equal(workspace.parseGitRemoteRepo('git@github.com:pingdotgg/t3code.git'), 'pingdotgg/t3code');
   assert.equal(workspace.parseGitRemoteRepo('https://gitlab.com/foo/bar.git'), null);
-  assert.equal(workspace.isSafeOpenableUrl('https://github.com/ydan120980-source/helm/pull/1'), 'https://github.com/ydan120980-source/helm/pull/1');
+  assert.equal(workspace.isSafeOpenableUrl('https://github.com/yc-jin/helm/pull/1'), 'https://github.com/yc-jin/helm/pull/1');
   assert.equal(workspace.isSafeOpenableUrl('https://user:secret@github.com/a/b'), null);
   assert.equal(workspace.isSafeOpenableUrl('https://evil.example/a/b'), null);
   assert.equal(workspace.isSafeOpenableUrl('javascript:alert(1)'), null);

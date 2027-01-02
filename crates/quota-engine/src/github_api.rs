@@ -1228,7 +1228,7 @@ mod tests {
         }
         assert!(openable(DEVICE_PAGE, None));
         assert!(openable(
-            "https://github.com/ydan120980-source/helm/releases/tag/v1",
+            "https://github.com/yc-jin/helm/releases/tag/v1",
             None
         ));
         for invalid in [

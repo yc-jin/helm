@@ -96,7 +96,7 @@ test('a rejected token marks the account expired, and disconnecting forgets it a
 });
 
 test('only the fixed GitHub pages may be opened', async () => {
-  assert(openable('https://github.com/login/device')); assert(openable('https://github.com/ydan120980-source/helm/releases/tag/v1'));
+  assert(openable('https://github.com/login/device')); assert(openable('https://github.com/yc-jin/helm/releases/tag/v1'));
   assert(openable('https://github.com/settings/installations'));
   for (const bad of ['http://github.com/login/device', 'https://evil.example/login/device', 'https://github.com/login/device/x', 'https://github.com/other/repo/releases/1', 'https://a@github.com/login/device']) assert(!openable(bad), bad);
 });

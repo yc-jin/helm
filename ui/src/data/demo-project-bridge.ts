@@ -341,7 +341,7 @@ export function getDemoProjectBridge(): ProjectBridge | null {
       conflictCount: 0,
       ahead: 2,
       behind: 0,
-      remoteRepo: "ydan120980-source/helm",
+      remoteRepo: "yc-jin/helm",
       worktreePaths: ["C:\\Users\\demo\\work\\helm", "C:\\Users\\demo\\work\\helm-onboarding"],
       latestSessionAt: now,
     },
@@ -1704,7 +1704,7 @@ export function getDemoProjectBridge(): ProjectBridge | null {
         },
       };
     },
-    async githubCreatePr(_projectId, _req) { return { ok: true, url: "https://github.com/ydan120980-source/helm/pull/43", number: 43 }; },
+    async githubCreatePr(_projectId, _req) { return { ok: true, url: "https://github.com/yc-jin/helm/pull/43", number: 43 }; },
     async collaborationState(projectId: string): Promise<ProjectCollaborationState> {
       const proj = projects.find(p => p.id === projectId) ?? projects[0];
       return {

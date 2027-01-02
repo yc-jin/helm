@@ -75,7 +75,7 @@ function sampleContext() {
       conflictCount: 1,
       ahead: 2,
       behind: 1,
-      remoteRepo: 'ydan120980-source/helm',
+      remoteRepo: 'yc-jin/helm',
       worktreePaths: ['E:/repo/helm', 'E:/repo/helm-feat'],
       latestSessionAt: '2026-12-08T08:00:00Z',
     },
@@ -85,8 +85,8 @@ function sampleContext() {
       projectId: 'proj-helm',
       activeWorktreeId: 'wt-main',
       baseBranch: 'main',
-      remoteUrl: 'https://github.com/ydan120980-source/helm.git',
-      remoteRepo: 'ydan120980-source/helm',
+      remoteUrl: 'https://github.com/yc-jin/helm.git',
+      remoteRepo: 'yc-jin/helm',
       worktrees: [wtMain, wtFeature],
       conflicts: [
         {
@@ -450,7 +450,7 @@ test('all project-wide handoffs (snapshot, git, github, session, overview, stora
     baseRef: 'main',
     createdAt: '2026-12-08T00:00:00Z',
     updatedAt: '2026-12-08T08:00:00Z',
-    url: 'https://github.com/ydan120980-source/helm/pull/77',
+    url: 'https://github.com/yc-jin/helm/pull/77',
     additions: 120,
     deletions: 10,
     reviewDecision: 'CHANGES_REQUESTED',
@@ -469,7 +469,7 @@ test('all project-wide handoffs (snapshot, git, github, session, overview, stora
     commentsCount: 2,
     createdAt: '2026-12-08T00:00:00Z',
     updatedAt: '2026-12-08T08:00:00Z',
-    url: 'https://github.com/ydan120980-source/helm/issues/12',
+    url: 'https://github.com/yc-jin/helm/issues/12',
     body: 'Repro steps here',
   });
   assert.match(issue.compact, /#12/);
@@ -550,7 +550,7 @@ test('R1 regressions: per-mode truncationNote isolation, full command/goal redac
     baseRef: 'main',
     createdAt: '2026-12-08T00:00:00Z',
     updatedAt: '2026-12-08T08:00:00Z',
-    url: 'https://github.com/ydan120980-source/helm/pull/88',
+    url: 'https://github.com/yc-jin/helm/pull/88',
     additions: 10,
     deletions: 2,
     reviewDecision: null,
@@ -630,7 +630,7 @@ test('multi-agent collaboration handoffs: CI failures, PR review threads, and pr
     headRef: 'feat/agent-handoff',
     baseRef: 'main',
     headSha: '827cd97123456789',
-    url: 'https://github.com/ydan120980-source/helm/pull/481',
+    url: 'https://github.com/yc-jin/helm/pull/481',
   };
 
   // 1. CI check failure handoff with secret redaction and zero prescriptive phrases
@@ -639,19 +639,19 @@ test('multi-agent collaboration handoffs: CI failures, PR review threads, and pr
     pr,
     [
       {
-        repoFullName: 'ydan120980-source/helm',
+        repoFullName: 'yc-jin/helm',
         prNumber: 481,
         name: 'ui-tests',
         headSha: '827cd97123456789',
         status: 'COMPLETED',
         conclusion: 'FAILURE',
-        detailsUrl: 'https://github.com/ydan120980-source/helm/runs/100',
+        detailsUrl: 'https://github.com/yc-jin/helm/runs/100',
         summary: 'Assertion failed with leaked token ghp_1234567890abcdefghijklmnop',
         startedAt: '2026-12-09T01:00:00Z',
         completedAt: '2026-12-09T01:02:00Z',
       },
     ],
-    'ydan120980-source/helm',
+    'yc-jin/helm',
   );
   const ciCompact = handoff.resolveHandoffView(ciPack, { detail: 'compact' });
   assert.equal(ciPack.kind, 'ci_check_failure');
@@ -667,7 +667,7 @@ test('multi-agent collaboration handoffs: CI failures, PR review threads, and pr
     pr,
     [
       {
-        repoFullName: 'ydan120980-source/helm',
+        repoFullName: 'yc-jin/helm',
         prNumber: 481,
         name: 'external-ci',
         headSha: 'abc123456789',
@@ -679,7 +679,7 @@ test('multi-agent collaboration handoffs: CI failures, PR review threads, and pr
         completedAt: '2026-12-09T01:02:00Z',
       },
     ],
-    'ydan120980-source/helm',
+    'yc-jin/helm',
   );
   const ciUrlSecretView = handoff.resolveHandoffView(ciUrlSecretPack, { detail: 'compact' });
   assert.equal(ciUrlSecretView.redacted, true);
@@ -693,7 +693,7 @@ test('multi-agent collaboration handoffs: CI failures, PR review threads, and pr
     pr,
     [
       {
-        repoFullName: 'ydan120980-source/helm',
+        repoFullName: 'yc-jin/helm',
         prNumber: 481,
         threadId: 'PRRT_1',
         path: 'ui/src/pages/projects/index.tsx',
@@ -702,12 +702,12 @@ test('multi-agent collaboration handoffs: CI failures, PR review threads, and pr
         body: longBody,
         isResolved: false,
         isOutdated: false,
-        url: 'https://github.com/ydan120980-source/helm/pull/481#discussion_r1',
+        url: 'https://github.com/yc-jin/helm/pull/481#discussion_r1',
         createdAt: '2026-12-09T01:05:00Z',
         updatedAt: '2026-12-09T01:05:00Z',
       },
     ],
-    'ydan120980-source/helm',
+    'yc-jin/helm',
   );
   const revCompact = handoff.resolveHandoffView(revPack, { detail: 'compact' });
   const revFull = handoff.resolveHandoffView(revPack, { detail: 'full' });

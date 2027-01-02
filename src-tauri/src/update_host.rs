@@ -929,7 +929,7 @@ process.stdout.write(JSON.stringify({pubkey, signature}));
         let manifest = |version| {
             json!({
                 "version": version, "signature": fixture["signature"],
-                "url": "https://github.com/ydan120980-source/helm/releases/download/v99.1.0/QuotaDock-setup.exe"
+                "url": "https://github.com/yc-jin/helm/releases/download/v99.1.0/QuotaDock-setup.exe"
             })
         };
         let update = updater
@@ -957,12 +957,13 @@ process.stdout.write(JSON.stringify({pubkey, signature}));
     #[test]
     fn downloads_only_nsis_assets_from_our_release_repository(
     ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        assert!(installer_url(&Url::parse("https://github.com/ydan120980-source/helm/releases/download/v0.2.0/QuotaDock-setup.exe")?));
+        assert!(installer_url(&Url::parse("https://github.com/yc-jin/helm/releases/download/v0.2.0/QuotaDock-setup.exe")?));
         for value in [
-            "http://github.com/ydan120980-source/helm/releases/download/v1/fake-setup.exe",
-            "https://github.com/ydan120980-source/other/releases/download/v1/fake-setup.exe",
-            "https://github.com/ydan120980-source/helm/releases/download/v1/fake.msi",
-            "https://user@github.com/ydan120980-source/helm/releases/download/v1/fake-setup.exe",
+            "http://github.com/yc-jin/helm/releases/download/v1/fake-setup.exe",
+            "https://github.com/yc-jin/other/releases/download/v1/fake-setup.exe",
+            "https://github.com/ydan120980-source/helm/releases/download/v1/fake-setup.exe",
+            "https://github.com/yc-jin/helm/releases/download/v1/fake.msi",
+            "https://user@github.com/yc-jin/helm/releases/download/v1/fake-setup.exe",
         ] {
             assert!(!installer_url(&Url::parse(value)?));
         }
@@ -1010,8 +1011,8 @@ process.stdout.write(JSON.stringify({pubkey, signature}));
             "tag_name": "v0.1.9-preview.4",
             "published_at": "2026-11-21T00:00:00Z",
             "assets": [
-                { "browser_download_url": "https://github.com/ydan120980-source/helm/releases/download/v0.1.9-preview.4/QuotaDock.msi" },
-                { "browser_download_url": "https://github.com/ydan120980-source/helm/releases/download/v0.1.9-preview.4/QuotaDock-setup.exe" }
+                { "browser_download_url": "https://github.com/yc-jin/helm/releases/download/v0.1.9-preview.4/QuotaDock.msi" },
+                { "browser_download_url": "https://github.com/yc-jin/helm/releases/download/v0.1.9-preview.4/QuotaDock-setup.exe" }
             ]
         });
         let selected = select_github_release(&body, "0.1.9-preview.3")?.ok_or(NOT_READY)?;
@@ -1023,7 +1024,7 @@ process.stdout.write(JSON.stringify({pubkey, signature}));
         let stable = json!({
             "tag_name": "v0.1.9",
             "assets": [
-                { "browser_download_url": "https://github.com/ydan120980-source/helm/releases/download/v0.1.9/QuotaDock-setup.exe" }
+                { "browser_download_url": "https://github.com/yc-jin/helm/releases/download/v0.1.9/QuotaDock-setup.exe" }
             ]
         });
         assert!(select_github_release(&stable, "0.1.9-preview.9")?.is_some());
@@ -1031,7 +1032,7 @@ process.stdout.write(JSON.stringify({pubkey, signature}));
         let bad_asset = json!({
             "tag_name": "v0.2.0",
             "assets": [
-                { "browser_download_url": "https://github.com/ydan120980-source/other/releases/download/v0.2.0/QuotaDock-setup.exe" }
+                { "browser_download_url": "https://github.com/yc-jin/other/releases/download/v0.2.0/QuotaDock-setup.exe" }
             ]
         });
         assert_eq!(select_github_release(&bad_asset, "0.1.9-preview.3").err(), Some(VERIFY_FAILED));
@@ -1045,11 +1046,11 @@ process.stdout.write(JSON.stringify({pubkey, signature}));
             "tag_name": "v0.1.9",
             "assets": [
                 {
-                    "browser_download_url": "https://github.com/ydan120980-source/helm/releases/download/v0.1.9/AgentUsage-0.1.9-preview-setup.exe",
+                    "browser_download_url": "https://github.com/yc-jin/helm/releases/download/v0.1.9/AgentUsage-0.1.9-preview-setup.exe",
                     "size": 128_000_000u64
                 },
                 {
-                    "browser_download_url": "https://github.com/ydan120980-source/helm/releases/download/v0.1.9/Helm_0.1.9_x64-setup.exe",
+                    "browser_download_url": "https://github.com/yc-jin/helm/releases/download/v0.1.9/Helm_0.1.9_x64-setup.exe",
                     "size": 8_100_000u64,
                     "digest": digest
                 }
